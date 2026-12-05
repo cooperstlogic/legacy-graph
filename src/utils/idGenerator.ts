@@ -5,16 +5,17 @@ const nanoid8 = customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 8);
 /**
  * Converts a string to a URL-safe slug segment.
  * Normalizes NFD, strips diacritics, lowercases, replaces non-alphanum with '-',
- * collapses multiple dashes, trims leading/trailing dashes.
+ * and trims leading/trailing dashes.
  */
 function slugify(str: string): string {
     return str
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase()
+        // A run of non-alphanumerics becomes exactly one '-', so at most a
+        // single dash remains at either end (linear-time trim, no ReDoS).
         .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .replace(/-+/g, '-');
+        .replace(/^-|-$/g, '');
 }
 
 /**

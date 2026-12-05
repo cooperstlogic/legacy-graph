@@ -40,6 +40,7 @@
 
 - [x] **`maplibre-gl` 5.24.0 → 6.11** (client). Closes Dependabot alert #170 (critical, XSS sanitizer bypass in `DOM.sanitize()`); replaces PR #127. v6 is ESM-only (named imports) and can't find its tile worker through a bundler, so `MapView.tsx` registers a Vite-bundled worker with `setWorkerUrl()`. The visual-regression baselines match unchanged, and `tests/e2e/map-view.test.ts` now fails CI if the basemap doesn't load.
 - [x] **Dependabot grouped update PRs fail CI**: #132 (backend, 21 updates) merged after adapting to js-yaml 5 (`src/core/yaml.ts`). #130 was superseded by #140 (client, 44 updates), which fixes the 32 React Compiler lint errors from `eslint-plugin-react-hooks` 7.1 (refs read during render, unpreservable memoization) and adds e2e coverage for map pin clicks and story create/autosave/discard.
+- [x] **Security alert sweep (Dec 2026)**: closes all 14 open Dependabot alerts and CodeQL #45. Backend lockfile bumps `cross-spawn` 7.1.2, `fast-uri` 3.1.9/4.2.4, `ip-address` 10.7.7. Client gets scoped overrides because upstream ranges pin vulnerable versions: `micromark-extension-math` → `katex ^0.19.1` (it asks for ^0.16), `@tailwindcss/typography` → `postcss-selector-parser ^6.1.5`. Remove them when upstream updates its ranges. `slugify` in `src/utils/idGenerator.ts` no longer uses the polynomial `-+$` trim regex.
 
 ### Phase 5.2 — Map View (`/map`)
 
