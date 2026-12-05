@@ -1,10 +1,35 @@
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
+import { setUserPassword } from '../../src/core/authUsers';
+import { AUTH_E2E_USER, AUTH_E2E_PASSWORD } from './authFixture';
 
 const FIXTURE_SRC = path.resolve('./tests/fixtures/data');
 const E2E_PEOPLE_SRC = path.resolve('./tests/fixtures/e2e-people');
 const E2E_DATA = path.resolve('./tests/fixtures/e2e-data');
+// Data for the self-hosted instance on :3001 (production build + login).
+const E2E_AUTH_DATA = path.resolve('./tests/fixtures/e2e-auth-data');
+
+const GIT_ENV = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'E2E',
+    GIT_AUTHOR_EMAIL: 'e2e@test',
+    GIT_COMMITTER_NAME: 'E2E',
+    GIT_COMMITTER_EMAIL: 'e2e@test',
+};
+
+async function setupAuthData() {
+    fs.rmSync(E2E_AUTH_DATA, { recursive: true, force: true });
+    for (const dir of ['people', 'stories', 'assets', '_meta']) {
+        fs.mkdirSync(path.join(E2E_AUTH_DATA, dir), { recursive: true });
+    }
+    for (const f of fs.readdirSync(E2E_PEOPLE_SRC)) {
+        fs.copyFileSync(path.join(E2E_PEOPLE_SRC, f), path.join(E2E_AUTH_DATA, 'people', f));
+    }
+    await setUserPassword(E2E_AUTH_DATA, AUTH_E2E_USER, AUTH_E2E_PASSWORD);
+    execSync('git init && git add . && git commit -m "e2e auth fixture init"', { cwd: E2E_AUTH_DATA, stdio: 'pipe', env: GIT_ENV });
+    console.log('[e2e setup] e2e-auth-data dir ready:', E2E_AUTH_DATA);
+}
 
 export default async function globalSetup() {
     // Fresh copy of fixture data for each e2e run
@@ -46,17 +71,13 @@ export default async function globalSetup() {
         execSync('git init && git add . && git commit -m "e2e fixture init" --allow-empty', {
             cwd: E2E_DATA,
             stdio: 'pipe',
-            env: {
-                ...process.env,
-                GIT_AUTHOR_NAME: 'E2E',
-                GIT_AUTHOR_EMAIL: 'e2e@test',
-                GIT_COMMITTER_NAME: 'E2E',
-                GIT_COMMITTER_EMAIL: 'e2e@test',
-            },
+            env: GIT_ENV,
         });
     }
 
     console.log('[e2e setup] e2e-data dir ready:', E2E_DATA);
+
+    await setupAuthData();
 }
 
 // Invoked directly via `tsx tests/e2e/setup.ts` (the test:e2e npm script runs

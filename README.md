@@ -243,8 +243,15 @@ Open http://localhost:5173. The graph hydrates in a worker thread while the serv
 responsive; a progress overlay streams the boot over SSE, and the API returns `503` until the
 graph is ready.
 
-> **Note:** there is no production build target yet — the frontend runs on the Vite dev server.
-> Docker and desktop packaging are on the [roadmap](PROGRESS.md).
+For a production build served by the backend itself (one port, no Vite), build the client and
+point `CLIENT_DIST` at it:
+
+```bash
+cd client && npm run build && cd ..
+CLIENT_DIST=./client/dist npm start    # app and API on :3000
+```
+
+To keep it running on a home server, see [Self-hosting with Docker](#self-hosting-with-docker).
 
 ### Import a GEDCOM
 
@@ -273,19 +280,28 @@ strings are preserved under `_gedcom.original_locations`.
 
 ## Authentication
 
-Auth is off by default, which is only appropriate for a single user on `localhost`. Enable it
-for anything reachable by others. To enable it, create `$DATA_DIR/_meta/auth.yaml`:
+Login is off until you add a user, which is fine for a single user on `localhost`. The server
+only listens on `localhost` by default (`HOST`), and **refuses to start on any other address
+without a login**, unless you set `ALLOW_UNAUTHENTICATED=true` because something else (such as
+Cloudflare Access) already restricts who can reach it.
 
-```yaml
-jwt_secret: "a-random-string-of-at-least-32-characters"
-session_expiry: "24h"
-users:
-  - username: dylan
-    password_hash: "$2b$10$..."   # bcrypt
+Add a user, or change a password, with:
+
+```bash
+npm run auth:add-user -- dylan        # prompts for the password (12+ characters)
 ```
 
-The server detects the file on boot and guards every endpoint except `POST /api/auth/login`,
-`GET /api/system/status`, and the hydration SSE stream. Sessions are JWTs in an HttpOnly cookie.
+This creates `$DATA_DIR/_meta/auth.yaml` with a random session secret and a bcrypt hash, readable
+by you only, and adds it to the data folder's `.gitignore` so secrets never reach git history.
+Restart the server afterwards: it reads the file at boot.
+
+With a login, the app shows a sign-in page, and every API endpoint and `/assets/` file requires a
+session, except `POST /api/auth/login`, `GET /api/auth/session`, `GET /api/system/status`, and the
+hydration SSE stream. The app shell itself (HTML, JS, CSS) is public: it holds no family data.
+Sessions are JWTs in an HttpOnly, `SameSite=Strict` cookie, marked `Secure` when the request
+arrived over HTTPS (behind a proxy, that needs `TRUST_PROXY`).
+
+Cross-origin API requests are refused unless you list the origins: `CORS_ORIGINS=https://a.example`.
 
 ### Rate limits and reverse proxies
 
@@ -303,6 +319,67 @@ TRUST_PROXY=10.0.0.5                  # or 172.16.0.0/12, or several: 10.0.0.5,1
 Avoid `TRUST_PROXY=true`. It trusts `X-Forwarded-For` from every client, so anyone can spoof
 their IP and dodge the login limit (the server warns at boot). Hop counts such as `TRUST_PROXY=1`
 are rejected at startup: Fastify can't verify the peer from a count, so it would trust nothing.
+
+---
+
+## Self-hosting with Docker
+
+`compose.yaml` runs LegacyGraph as one container (API plus the built client) on a home server
+such as a Mac mini with [OrbStack](https://orbstack.dev) or Docker Desktop, or a small Linux VPS.
+The data folder stays a normal folder on the host, so you can still read, edit, and back it up
+directly; edits you make there show up in the app live.
+
+1. **Configure.** Copy `.env.example` to `.env` and set `LG_DATA_DIR` (your data folder, a git
+   repository), and `LG_UID`/`LG_GID` (`id -u`, `id -g`) so files the app writes stay yours.
+2. **Build and add a login.** The container listens beyond `localhost`, so it requires one:
+
+   ```bash
+   docker compose build
+   docker compose run --rm legacy-graph npm run auth:add-user -- dylan
+   ```
+
+3. **Start.** `docker compose up -d`, then open http://localhost:3000 (`LG_PORT` to change it).
+   The port is bound to `127.0.0.1` only. GeoNames is read from `~/.legacy-graph` if you built it
+   (`LG_GEONAMES_DIR` to change it).
+
+### Remote access: Cloudflare Tunnel and Access
+
+Nothing needs to listen on the internet. A [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
+makes an outbound connection and publishes the app on your hostname:
+
+1. In Cloudflare Zero Trust, create a tunnel and add a public hostname that points to
+   `http://legacy-graph:3000`.
+2. Put `TUNNEL_TOKEN=...` and `COMPOSE_PROFILES=tunnel` in `.env`, then `docker compose up -d`.
+3. **Add a Cloudflare Access application for the same hostname** with a policy listing the
+   people allowed in (by email). A family tree holds details about living people: Access keeps
+   everyone else from even reaching the login page, and LegacyGraph's own login stays as the
+   second layer.
+
+`TRUST_PROXY` is preset to the `cloudflared` container's fixed address, so rate limits see real
+client IPs and session cookies are marked `Secure`.
+
+### Backups
+
+The data folder is a git repository and the app commits every edit, so a backup is a `git push`
+to a private remote. `backup/backup.sh` pushes nightly and keeps local copies of
+`_meta/auth.yaml` (not in git):
+
+```bash
+git -C "$LG_DATA_DIR" remote add backup git@github.com:you/family-tree-backup.git
+backup/install.sh            # macOS LaunchAgent, nightly at 03:45; `backup/install.sh run` to test
+```
+
+Settings: `LG_BACKUP_REMOTE` (default `backup`) and `LG_BACKUP_LOCAL` (default
+`~/Backups/legacy-graph`). Log: `~/Library/Logs/legacy-graph-backup.log`. Files you change by
+hand outside the app are not committed by it; the log counts them.
+
+### Updating
+
+```bash
+git pull && docker compose build && docker compose up -d
+```
+
+Stopping the container (`docker compose stop`) flushes any pending git commit first.
 
 ---
 
@@ -410,7 +487,7 @@ Everything shown above is implemented. Actively in progress:
 - **Private / guest mode** — per-person `private` flag with unauthenticated filtering
 - **Git history** — semantic commit messages, plus an in-app commit log and restore (single person
   or whole repo)
-- **Distribution** — Docker image, Electron wrapper, GEDCOM export UI
+- **Distribution** — Electron wrapper, GEDCOM export UI
 
 See [`PROGRESS.md`](PROGRESS.md) for the full phase-by-phase status.
 

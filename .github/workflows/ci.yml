@@ -61,6 +61,16 @@ jobs:
       - name: Run client Vitest
         run: cd client && npm test -- --run
 
+  # ── Docker: the self-hosting image builds ───────────────────────────────
+  docker:
+    name: Build Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t legacy-graph:ci .
+
   # ── E2E: Playwright (requires both jobs above to pass first) ──────────────
   e2e:
     name: E2E tests
@@ -82,9 +92,6 @@ jobs:
 
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
-
-      - name: Create empty .env (required by npm start --env-file=.env)
-        run: touch .env
 
       - name: Run Playwright E2E tests
         run: npm run test:e2e

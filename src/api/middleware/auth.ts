@@ -7,17 +7,36 @@ import * as path from 'path';
 import { loadYaml } from '../../core/yaml';
 import { AuthConfig, AuthConfigSchema } from '../../schemas/AuthSchema';
 
-// Routes that do NOT require authentication
+// Routes that do NOT require authentication (method + route pattern)
 const PUBLIC_ROUTES: Array<{ method: string; url: string }> = [
     { method: 'POST', url: '/api/auth/login' },
+    // Tells a signed-out client to show the login page.
+    { method: 'GET', url: '/api/auth/session' },
     { method: 'GET', url: '/api/system/status' },
     { method: 'GET', url: '/api/system/hydration/stream' },
 ];
 
-function isPublicRoute(method: string, url: string): boolean {
-    return PUBLIC_ROUTES.some(
-        route => route.method === method && url.startsWith(route.url)
-    );
+/**
+ * What a request reaches, judged by the route the router matched, never by the raw
+ * URL: the router decodes the path, so `/%61pi/people` is the `/api/people` route.
+ * - `api`: an `/api/*` route; `assets`: data assets under `/assets/`;
+ * - `app`: the client app shell (index.html, build files) or no route at all (404 /
+ *   SPA fallback). Neither holds family data.
+ */
+export function routeKind(request: FastifyRequest): 'api' | 'assets' | 'app' {
+    const pattern = request.routeOptions?.url;
+    if (!pattern) return 'app';
+    if (pattern === '/api' || pattern.startsWith('/api/')) return 'api';
+    if (pattern.startsWith('/assets/')) return 'assets';
+    return 'app';
+}
+
+function isPublicRoute(request: FastifyRequest): boolean {
+    // The client app shell must load to show the login page.
+    if (routeKind(request) === 'app') return true;
+    const pattern = request.routeOptions?.url;
+    const method = request.method === 'HEAD' ? 'GET' : request.method;
+    return PUBLIC_ROUTES.some(route => route.method === method && route.url === pattern);
 }
 
 /**
@@ -92,7 +111,7 @@ export function registerAuthGuard(
     if (!authConfig) return; // Auth disabled — no guard
 
     server.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
-        if (isPublicRoute(request.method, request.url)) {
+        if (isPublicRoute(request)) {
             return; // Skip auth for public routes
         }
 

@@ -1,0 +1,64 @@
+# LegacyGraph, self-hosted: one container (API + client), optionally public through an
+# outbound-only Cloudflare Tunnel. See README "Self-hosting with Docker".
+#
+# Settings come from .env next to this file (see .env.example). Nothing listens on the
+# network directly: the port is bound to 127.0.0.1, and remote access goes through the
+# tunnel, with Cloudflare Access in front and LegacyGraph's own login behind it.
+
+services:
+  legacy-graph:
+    image: legacy-graph:local
+    build: .
+    container_name: legacy-graph
+    restart: unless-stopped
+    init: true
+    # Run as the owner of the data folder, so files written by the app stay yours.
+    # Set LG_UID/LG_GID in .env to the output of `id -u` / `id -g`.
+    user: "${LG_UID:-1000}:${LG_GID:-1000}"
+    ports:
+      - "127.0.0.1:${LG_PORT:-3000}:3000"
+    environment:
+      TZ: ${TZ:-UTC}
+      # Listening on 0.0.0.0 inside the container requires a login (_meta/auth.yaml).
+      # Add one first: docker compose run --rm legacy-graph npm run auth:add-user -- <name>
+      ALLOW_UNAUTHENTICATED: ${ALLOW_UNAUTHENTICATED:-false}
+      # Only cloudflared (fixed address below) may set X-Forwarded-For / -Proto: real
+      # client IPs for rate limiting, and Secure cookies over the tunnel's HTTPS.
+      TRUST_PROXY: 172.31.240.10
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-600}
+    volumes:
+      # The family tree: people/, stories/, assets/, _meta/ and its .git. A plain folder on
+      # the host, so you can still read, edit and back it up directly.
+      - ${LG_DATA_DIR:?Set LG_DATA_DIR in .env to your data folder}:/data
+      # Offline place search (npm run geonames:build makes ~/.legacy-graph/geonames.db).
+      # Optional: without it, place search and reverse geocoding are off.
+      - ${LG_GEONAMES_DIR:-${HOME}/.legacy-graph}:/geonames:ro
+    networks:
+      legacy-graph:
+        ipv4_address: 172.31.240.2
+
+  # Public access through a Cloudflare Tunnel (outbound only, no ports opened). The route
+  # lives in the Cloudflare dashboard (Zero Trust > Networks > Tunnels > Public hostnames):
+  #   <your hostname> (any path) -> http://legacy-graph:3000
+  # Put a Cloudflare Access application on the same hostname (Zero Trust > Access >
+  # Applications) so only the people you list get as far as the login page.
+  # Off until TUNNEL_TOKEN is set: enable with COMPOSE_PROFILES=tunnel in .env.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.1
+    container_name: legacy-graph-cloudflared
+    restart: unless-stopped
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      - legacy-graph
+    networks:
+      legacy-graph:
+        ipv4_address: 172.31.240.10
+
+networks:
+  legacy-graph:
+    ipam:
+      config:
+        - subnet: 172.31.240.0/24

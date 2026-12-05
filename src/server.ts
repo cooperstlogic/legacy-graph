@@ -6,11 +6,12 @@ import compress from '@fastify/compress';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import * as path from 'path';
+import * as fs from 'fs/promises';
 import { GraphEngine } from './core/GraphEngine';
 import { TransactionManager } from './core/TransactionManager';
 import { GeocodingService } from './core/GeocodingService';
 import { JobManager } from './core/JobManager';
-import { loadAuthConfig, registerAuthGuard } from './api/middleware/auth';
+import { loadAuthConfig, registerAuthGuard, routeKind } from './api/middleware/auth';
 import { systemRoutes } from './api/routes/system';
 import { authRoutes } from './api/routes/auth';
 import { searchRoutes } from './api/routes/search';
@@ -35,6 +36,17 @@ export interface ServerConfig {
     rateLimit?: { max: number; timeWindow: string | number };
     /** Fastify `trustProxy`: set when behind a reverse proxy so `request.ip` is the real client. */
     trustProxy?: FastifyServerOptions['trustProxy'];
+    /** Address the server will listen on. A non-loopback host requires `_meta/auth.yaml`
+     *  unless `allowUnauthenticated` is set; createServer throws otherwise. */
+    host?: string;
+    /** Opt out of the login requirement on a non-loopback host (e.g. another gate such as
+     *  Cloudflare Access is in front). */
+    allowUnauthenticated?: boolean;
+    /** Origins allowed to make cross-origin API requests. Default: none (same-origin only). */
+    corsOrigins?: string[];
+    /** Directory of the built client (`client/dist`). When set, the server serves the app
+     *  itself: build files, and index.html for any other non-API GET. */
+    clientDist?: string;
 }
 
 export const DEFAULT_RATE_LIMIT = { max: 600, timeWindow: '1 minute' } as const;
@@ -58,6 +70,23 @@ export function parseTrustProxy(value: string | undefined): ServerConfig['trustP
     return value;
 }
 
+/** True for hosts that only accept connections from this machine. */
+export function isLoopbackHost(host: string): boolean {
+    const h = host.trim().toLowerCase().replace(/^\[(.*)\]$/, '$1');
+    return h === 'localhost' || h === '::1' || /^127(\.\d{1,3}){3}$/.test(h);
+}
+
+/** Parse the CORS_ORIGINS env var: comma-separated origins. */
+export function parseCorsOrigins(value: string | undefined): string[] {
+    if (!value) return [];
+    return value.split(',').map(o => o.trim()).filter(Boolean);
+}
+
+/** Paths served to the browser as the app itself rather than through the API. */
+function isAppShellPath(url: string): boolean {
+    return !url.startsWith('/api/') && url !== '/api' && !url.startsWith('/assets/');
+}
+
 export async function createServer(config: ServerConfig): Promise<FastifyInstance> {
     // Typed up front: an inline union-typed trustProxy steers inference to the HTTP/2 overload
     const options: FastifyServerOptions = {
@@ -73,7 +102,12 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         );
     }
 
-    await server.register(cors, { origin: true });
+    // Same-origin only unless origins are allowlisted: an open CORS policy would let any
+    // site a user visits send PUT/DELETE requests to their tree.
+    const corsOrigins = config.corsOrigins ?? [];
+    if (corsOrigins.length > 0) {
+        await server.register(cors, { origin: corsOrigins, credentials: true });
+    }
     await server.register(multipart, { limits: { fileSize: 50 * 1024 * 1024 } });
     await server.register(cookie);
     await server.register(compress, { global: true, encodings: ['br', 'gzip'] });
@@ -88,7 +122,7 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
             const username = (request as any).user?.username as string | undefined;
             return username ? `user:${username}` : `ip:${request.ip}`;
         },
-        allowList: (request) => request.url.startsWith('/assets/'),
+        allowList: (request) => routeKind(request) !== 'api',
         errorResponseBuilder: (_request, context) => ({
             statusCode: context.statusCode,
             error: `Too many requests, retry in ${context.after}`,
@@ -97,6 +131,15 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     });
 
     const authConfig = await loadAuthConfig(config.dataDir);
+    if (!authConfig && config.host !== undefined && !isLoopbackHost(config.host) && !config.allowUnauthenticated) {
+        throw new Error(
+            `Refusing to listen on ${config.host} without a login: anyone who can reach it could edit `
+            + `or delete the whole tree. Add a user (npm run auth:add-user -- <username>, which creates `
+            + `_meta/auth.yaml), listen on localhost (HOST=localhost), or set ALLOW_UNAUTHENTICATED=true `
+            + `if something else (such as Cloudflare Access) already restricts who can reach it.`
+        );
+    }
+    const indexHtml = config.clientDist ? await readIndexHtml(config.clientDist) : undefined;
     if (authConfig) {
         registerAuthGuard(server, authConfig);
         console.log('[Server] Authentication enabled');
@@ -136,11 +179,14 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     // 503 Loading Gate (spec 2.3C)
     server.addHook('onRequest', async (request, reply) => {
         if (graphEngine.hydrationState !== 'ready') {
-            const url = request.url;
-            if (url === '/api/system/status' ||
-                url === '/api/system/hydration/stream' ||
-                url === '/api/auth/login' ||
-                url === '/api/auth/logout') {
+            const kind = routeKind(request);
+            if (kind === 'app') return; // the app shell shows hydration progress itself
+            const pattern = request.routeOptions?.url;
+            if (pattern === '/api/system/status' ||
+                pattern === '/api/auth/session' ||
+                pattern === '/api/system/hydration/stream' ||
+                pattern === '/api/auth/login' ||
+                pattern === '/api/auth/logout') {
                 return;
             }
             return reply.status(503).send({
@@ -182,7 +228,48 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         }
     });
 
+    if (config.clientDist && indexHtml !== undefined) {
+        const clientDist = path.resolve(config.clientDist);
+        await server.register(fastifyStatic, {
+            root: clientDist,
+            prefix: '/',
+            decorateReply: false,
+            // Routes are registered per file at boot, so unknown paths reach the
+            // not-found handler below (SPA fallback) instead of a static 404.
+            wildcard: false,
+            index: false,
+            setHeaders: (reply, filePath) => {
+                // Vite puts content-hashed build output under static/; everything else
+                // (index.html, icons, basemap) may change between releases.
+                const rel = path.relative(clientDist, filePath);
+                reply.header('Cache-Control', rel.startsWith(`static${path.sep}`)
+                    ? 'public, max-age=31536000, immutable'
+                    : 'no-cache');
+            },
+        });
+
+        server.setNotFoundHandler((request, reply) => {
+            const pathname = request.url.split('?')[0];
+            const isPage = (request.method === 'GET' || request.method === 'HEAD')
+                && isAppShellPath(pathname)
+                && !pathname.startsWith('/static/');
+            if (!isPage) {
+                return reply.status(404).send({ error: `Route ${request.method}:${pathname} not found`, code: 'NOT_FOUND' });
+            }
+            return reply.header('Cache-Control', 'no-cache').type('text/html; charset=utf-8').send(indexHtml);
+        });
+    }
+
     return server;
+}
+
+async function readIndexHtml(clientDist: string): Promise<string> {
+    const indexPath = path.resolve(clientDist, 'index.html');
+    try {
+        return await fs.readFile(indexPath, 'utf-8');
+    } catch (err) {
+        throw new Error(`CLIENT_DIST=${clientDist} has no index.html: build the client first (cd client && npm run build).`, { cause: err });
+    }
 }
 
 export async function closeServer(server: FastifyInstance): Promise<void> {

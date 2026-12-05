@@ -19,6 +19,11 @@ export default defineConfig({
   define: {
     __VERSION__: JSON.stringify('0.16.34'),
   },
+  build: {
+    // Not the default "assets": the backend serves the family's data assets at
+    // /assets/, and serves this build from the same origin when self-hosted.
+    assetsDir: 'static',
+  },
   server: {
     proxy: {
       '/api': {

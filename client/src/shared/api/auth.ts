@@ -1,0 +1,98 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+
+export interface Session {
+    /** False when the server has no _meta/auth.yaml: everyone is let in. */
+    authEnabled: boolean;
+    username: string | null;
+}
+
+export const SESSION_QUERY_KEY = ['auth', 'session'] as const;
+
+async function getSession(): Promise<Session> {
+    const res = await fetch('/api/auth/session');
+    if (!res.ok) throw new Error(`Could not check the session (${res.status})`);
+    return res.json();
+}
+
+export function useSession() {
+    return useQuery({
+        queryKey: SESSION_QUERY_KEY,
+        queryFn: getSession,
+        staleTime: Infinity,
+        retry: 2,
+    });
+}
+
+export class LoginError extends Error {}
+
+export function useLogin() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async ({ username, password }: { username: string; password: string }) => {
+            const res = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password }),
+            });
+            if (!res.ok) {
+                const body = await res.json().catch(() => ({}));
+                throw new LoginError(body.error || `Sign-in failed (${res.status})`);
+            }
+        },
+        onSuccess: async () => {
+            // Drop anything fetched while signed out (401s) before showing the app.
+            queryClient.removeQueries({ predicate: q => q.queryKey[0] !== SESSION_QUERY_KEY[0] });
+            await queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+        },
+    });
+}
+
+export function useLogout() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async () => {
+            await fetch('/api/auth/logout', { method: 'POST' });
+        },
+        onSettled: () => {
+            // Show the login page first (which unmounts the app), then drop the family
+            // data so it doesn't linger in the cache for the next person at this browser.
+            // Not queryClient.clear(): that would detach the gate from the session query.
+            queryClient.setQueryData<Session>(SESSION_QUERY_KEY, { authEnabled: true, username: null });
+            queryClient.removeQueries({ predicate: q => q.queryKey[0] !== SESSION_QUERY_KEY[0] });
+        },
+    });
+}
+
+function requestPath(input: RequestInfo | URL, origin: string): string | null {
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const url = new URL(raw, origin);
+    return url.origin === new URL(origin).origin ? url.pathname : null;
+}
+
+/**
+ * Wrap fetch so that any 401 from this server's API or data assets (an expired or
+ * cleared session) calls `onUnauthorized`. A failed login is not reported: the login
+ * page shows that error itself.
+ */
+export function withUnauthorizedReporting(
+    baseFetch: typeof fetch,
+    onUnauthorized: () => void,
+): (input: RequestInfo | URL, init?: RequestInit, origin?: string) => Promise<Response> {
+    return async (input, init, origin = globalThis.location?.origin ?? 'http://localhost') => {
+        const res = await baseFetch(input, init);
+        if (res.status === 401) {
+            const pathname = requestPath(input, origin);
+            if (pathname && (pathname.startsWith('/api/') || pathname.startsWith('/assets/'))
+                && pathname !== '/api/auth/login') {
+                onUnauthorized();
+            }
+        }
+        return res;
+    };
+}
+
+/** Install the 401 reporting on window.fetch for the whole app. */
+export function installUnauthorizedReporting(onUnauthorized: () => void) {
+    const wrapped = withUnauthorizedReporting(window.fetch.bind(window), onUnauthorized);
+    window.fetch = (input, init) => wrapped(input, init);
+}

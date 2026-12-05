@@ -68,13 +68,13 @@ describe('Fastify API Server', () => {
         expect(server.server.listening).toBe(true);
     });
 
-    it('should have CORS enabled', async () => {
+    it('should not approve cross-origin requests by default (same-origin only; see CORS_ORIGINS)', async () => {
         const response = await request
             .options('/api/search')
             .set('Origin', 'http://localhost:3001')
             .set('Access-Control-Request-Method', 'GET');
 
-        expect(response.headers['access-control-allow-origin']).toBeDefined();
+        expect(response.headers['access-control-allow-origin']).toBeUndefined();
     });
 
     it('should return 404 for undefined routes', async () => {
