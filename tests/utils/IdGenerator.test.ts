@@ -66,4 +66,16 @@ describe('generatePersonId', () => {
         const prefix = withoutPrefix.slice(0, lastDashIdx);
         expect(prefix.length).toBeLessThanOrEqual(24);
     });
+    it('should trim leading/trailing separators and collapse inner runs', () => {
+        const id = generatePersonId({ names: [{ first: '--Mary  Ann--', last: '!!O\'Brien??', primary: true }] });
+        expect(id).toMatch(/^N_mary-ann-o-brien-[0-9a-z]{8}$/);
+    });
+
+    it('should slugify long separator-only input in linear time', () => {
+        const hostile = '-'.repeat(200_000) + '!' + '-'.repeat(200_000);
+        const start = performance.now();
+        const id = generatePersonId({ names: [{ first: hostile, last: 'Smith', primary: true }] });
+        expect(performance.now() - start).toBeLessThan(250);
+        expect(id).toMatch(/^N_smith-[0-9a-z]{8}$/);
+    });
 });
