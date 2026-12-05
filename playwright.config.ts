@@ -30,6 +30,15 @@ export default defineConfig({
             timeout: 90_000,
         },
         {
+            // The self-hosted setup: production client build served by the backend,
+            // with a login (tests/fixtures/e2e-auth-data/_meta/auth.yaml, made by
+            // setup.ts). Used by self-hosted-login.test.ts.
+            command: 'npm --prefix client run build && DATA_DIR=./tests/fixtures/e2e-auth-data PORT=3001 CLIENT_DIST=./client/dist npm start',
+            url: 'http://localhost:3001/api/system/status',
+            reuseExistingServer: false,
+            timeout: 240_000,
+        },
+        {
             command: 'cd client && npm run dev',
             url: 'http://localhost:5173',
             reuseExistingServer: !process.env.CI,

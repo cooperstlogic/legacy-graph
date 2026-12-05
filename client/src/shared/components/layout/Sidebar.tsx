@@ -1,8 +1,9 @@
 import { Link } from '@tanstack/react-router';
-import { Network, Users, BookOpen, Image, Settings, Search, Globe } from 'lucide-react';
+import { Network, Users, BookOpen, Image, Settings, Search, Globe, LogOut } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/shared/ui/tooltip';
 import { useUIStore } from '@/shared/store/uiStore';
 import { cn } from '@/shared/lib/cn';
+import { useSession, useLogout } from '@/shared/api/auth';
 
 const navItems = [
     { icon: Network, label: 'Graph', to: '/' },
@@ -18,6 +19,8 @@ const bottomItems = [
 
 export function Sidebar() {
     const { sidebarOpen, toggleSidebar, setSearchOpen } = useUIStore();
+    const { data: session } = useSession();
+    const logout = useLogout();
 
     function handleNavClick() {
         if (window.innerWidth < 768) {
@@ -79,6 +82,21 @@ export function Sidebar() {
                             <TooltipContent side="right">{item.label}</TooltipContent>
                         </Tooltip>
                     ))}
+                    {session?.username && (
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <button
+                                    onClick={() => logout.mutate()}
+                                    disabled={logout.isPending}
+                                    className="flex items-center justify-center rounded-md px-3 py-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:bg-muted/80"
+                                    aria-label="Sign out"
+                                >
+                                    <LogOut className="h-5 w-5 shrink-0" />
+                                </button>
+                            </TooltipTrigger>
+                            <TooltipContent side="right">Sign out {session.username}</TooltipContent>
+                        </Tooltip>
+                    )}
                 </TooltipProvider>
             </div>
         </div>

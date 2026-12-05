@@ -1,4 +1,4 @@
-import { createServer, closeServer, parseTrustProxy } from './server';
+import { createServer, closeServer, parseTrustProxy, parseCorsOrigins } from './server';
 
 if (!process.env.DATA_DIR) {
     console.error('[Boot] FATAL: DATA_DIR environment variable is not set. Please set DATA_DIR to the path of your data directory.');
@@ -8,6 +8,14 @@ const dataDir = process.env.DATA_DIR;
 const port = parseInt(process.env.PORT || '3000', 10);
 const geonamesDb = process.env.GEONAMES_DB;
 const rateLimitMax = process.env.RATE_LIMIT_MAX ? parseInt(process.env.RATE_LIMIT_MAX, 10) : undefined;
+// Loopback by default. Listening anywhere else (e.g. HOST=0.0.0.0 in Docker) requires a
+// login (_meta/auth.yaml) unless ALLOW_UNAUTHENTICATED=true.
+const host = process.env.HOST || 'localhost';
+const allowUnauthenticated = process.env.ALLOW_UNAUTHENTICATED === 'true';
+const corsOrigins = parseCorsOrigins(process.env.CORS_ORIGINS);
+// Built client (client/dist) to serve from this server, as in Docker. Unset in development,
+// where Vite serves the client and proxies /api.
+const clientDist = process.env.CLIENT_DIST || undefined;
 
 async function bootstrap() {
     console.log(`[Boot] Starting LegacyGraph server...`);
@@ -23,12 +31,16 @@ async function bootstrap() {
             port,
             geonamesDb,
             trustProxy,
+            host,
+            allowUnauthenticated,
+            corsOrigins,
+            clientDist,
             ...(rateLimitMax && { rateLimit: { max: rateLimitMax, timeWindow: '1 minute' } }),
             awaitHydration: false // Run hydration in background while server accepts early connections
         });
 
-        await server.listen({ port, host: '0.0.0.0' });
-        console.log(`[Boot] Server listening on http://0.0.0.0:${port}`);
+        await server.listen({ port, host });
+        console.log(`[Boot] Server listening on http://${host.includes(':') ? `[${host}]` : host}:${port}`);
 
         // Graceful Shutdown Handlers (Phase 3.9.2)
         const shutdown = async (signal: string) => {

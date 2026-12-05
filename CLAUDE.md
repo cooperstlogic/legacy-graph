@@ -12,7 +12,7 @@ Self-hosted genealogy platform. File-system-first, Git-versioned, in-memory grap
 ```bash
 # Testing
 npm test              # Vitest (excludes tests/e2e)
-npm run test:e2e      # Playwright (stop dev backend first — e2e starts its own on :3000)
+npm run test:e2e      # Playwright (stop dev backend first — e2e starts its own on :3000, plus a production build with login on :3001)
 
 # Backend
 npm run build         # tsc --noEmit (type-check only)
@@ -30,6 +30,13 @@ npm run geonames:build    # Downloads ~580 MB, builds ~/.legacy-graph/geonames.d
 
 # Synthetic data
 npm run generate:synthetic-data
+
+# Logins (_meta/auth.yaml)
+npm run auth:add-user -- <username>
+
+# Self-hosting (Docker; settings in .env, see .env.example)
+docker compose build && docker compose up -d
+docker compose run --rm legacy-graph npm run auth:add-user -- <username>
 
 # Kill stale backend
 lsof -ti :3000 | xargs kill
@@ -53,6 +60,7 @@ lsof -ti :3000 | xargs kill
 **Dual-Head Pattern:**
 - **Persistence**: File system — `people/*.yaml`, `stories/*.md`, `assets/*`, `_meta/*.yaml`. Git-versioned.
 - **Runtime**: Fastify + Graphology in-memory multigraph. Worker thread hydration on boot, hot-patching via `@parcel/watcher`. 503 during hydration.
+- **Serving**: In development Vite serves the client and proxies `/api`. Self-hosted (`CLIENT_DIST`, Docker), the backend serves the built client too. Listening beyond localhost requires a login (`_meta/auth.yaml`).
 
 **Key backend modules** (`src/core/`): `GraphEngine` (graph + hydration + watcher), `BootLoader` (YAML parse + Zod validate), `GraphLogic` (computed relationships), `SearchService` (FlexSearch), `TimelineSlicer`, `TransactionManager` (debounced git commits via isomorphic-git), `GeocodingService` + `GeonamesDb` (forward + reverse geocoding).
 
@@ -99,6 +107,7 @@ client/src/
                  and layout composition only.
   features/      Feature-scoped pages, components, and state. Pages
                  render into shared PageShell for consistent layout.
+    auth/        LoginPage, AuthGate (session check, 401 → login)
     assets/      AssetsPage + components/ (AssetLightbox,
                  AssetPickerDialog, AssetSearchBar, BulkUploadDialog)
     dashboard/   FamilyGraphPanel/ (force graph), FanChartPanel,

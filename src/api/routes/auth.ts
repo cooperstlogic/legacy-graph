@@ -1,8 +1,14 @@
-import { FastifyInstance } from 'fastify';
-import { authenticateUser, issueToken } from '../middleware/auth';
+import { FastifyInstance, FastifyRequest } from 'fastify';
+import { authenticateUser, issueToken, verifyToken } from '../middleware/auth';
 import type { AppInstance } from '../types';
 
 const isProduction = process.env.NODE_ENV === 'production';
+
+/** Mark the cookie Secure when the client reached us over HTTPS. `request.protocol`
+ *  honours X-Forwarded-Proto only from a proxy listed in TRUST_PROXY. */
+function isSecure(request: FastifyRequest): boolean {
+    return isProduction || request.protocol === 'https';
+}
 
 export async function authRoutes(server: FastifyInstance) {
     const { authConfig } = (server as AppInstance).appServices;
@@ -43,20 +49,28 @@ export async function authRoutes(server: FastifyInstance) {
             httpOnly: true,
             path: '/',
             sameSite: 'strict',
-            secure: isProduction
+            secure: isSecure(request)
         });
 
         return { message: 'Login successful', username: authenticatedUser };
     });
 
-    server.post('/api/auth/logout', async (_request, reply) => {
+    server.post('/api/auth/logout', async (request, reply) => {
         reply.clearCookie('token', {
             path: '/',
             httpOnly: true,
             sameSite: 'strict',
-            secure: isProduction
+            secure: isSecure(request)
         });
 
         return { message: 'Logout successful' };
+    });
+
+    // Public: lets the client decide whether to show the login page.
+    server.get('/api/auth/session', async (request) => {
+        if (!authConfig) return { authEnabled: false, username: null };
+        const token = request.cookies?.token;
+        const decoded = token ? verifyToken(authConfig, token) : null;
+        return { authEnabled: true, username: decoded?.username ?? null };
     });
 }

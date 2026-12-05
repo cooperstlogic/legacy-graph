@@ -11,3 +11,4 @@ thumbnails-test/
 
 # Logs
 *.log
+e2e-auth-data/
