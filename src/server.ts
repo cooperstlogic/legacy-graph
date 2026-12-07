@@ -49,6 +49,9 @@ export interface ServerConfig {
     clientDist?: string;
 }
 
+/** Content-Security-Policy for user files served under /assets/ (see setHeaders). */
+export const ASSET_CSP = "sandbox; script-src 'none'; object-src 'none'";
+
 export const DEFAULT_RATE_LIMIT = { max: 600, timeWindow: '1 minute' } as const;
 
 /**
@@ -101,6 +104,12 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
             + 'unless the proxy overwrites (not appends to) X-Forwarded-For and is the only way in.'
         );
     }
+
+    // Never let a browser second-guess a declared content type (e.g. run an
+    // uploaded text file as script).
+    server.addHook('onRequest', async (_request, reply) => {
+        reply.header('X-Content-Type-Options', 'nosniff');
+    });
 
     // Same-origin only unless origins are allowlisted: an open CORS policy would let any
     // site a user visits send PUT/DELETE requests to their tree.
@@ -223,8 +232,16 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         immutable: true,
         // @fastify/static v10 passes a FastifyReply here (v9 passed the raw
         // ServerResponse), so use reply.header() rather than res.setHeader().
-        setHeaders: (reply) => {
+        setHeaders: (reply, filePath) => {
             reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+            // Any editor can upload files, and they are served from the app's origin:
+            // opened directly, an SVG (or an HTML file dropped into the data folder)
+            // would run script with the viewer's session. Sandbox them into an opaque
+            // origin. PDFs are left alone: a sandbox breaks the browser's PDF viewer,
+            // whose scripting never runs on the page's origin anyway.
+            if (path.extname(filePath).toLowerCase() !== '.pdf') {
+                reply.header('Content-Security-Policy', ASSET_CSP);
+            }
         }
     });
 

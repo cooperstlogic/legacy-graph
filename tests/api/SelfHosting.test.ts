@@ -19,6 +19,7 @@ const INDEX_HTML = '<!doctype html><html><body><div id="root"></div></body></htm
 
 describe('Self-hosted server', () => {
     let server: FastifyInstance | undefined;
+    let lastDataDir = '';
     const tempDirs: string[] = [];
 
     async function tempDir(prefix: string) {
@@ -49,6 +50,7 @@ describe('Self-hosted server', () => {
                 users: [{ username: 'alice', password_hash: bcrypt.hashSync('pw', 4) }],
             }));
         }
+        lastDataDir = dataDir;
         server = await createServer({ logger: false, dataDir, ...config });
         return server;
     }
@@ -289,6 +291,48 @@ describe('Self-hosted server', () => {
             const s = await start({ auth: true });
             const res = await s.inject({ method: 'GET', url: '/api/auth/session/../../people' });
             expect(res.statusCode).not.toBe(200);
+        });
+    });
+
+    // Stored XSS (SPECIFICATION.md §7.3 Content Safety): files under /assets/ are
+    // uploaded by any editor and served from the app's own origin, so one that holds
+    // script (an SVG, or an HTML file dropped into the data folder) must not run
+    // with another user's session when opened directly.
+    describe('security headers', () => {
+        async function startWithAssets() {
+            const s = await start({ clientDist: await makeClientDist() });
+            const assetsDir = path.join(lastDataDir, 'assets');
+            await fs.writeFile(path.join(assetsDir, 'evil.svg'),
+                '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>');
+            await fs.writeFile(path.join(assetsDir, 'evil.html'), '<script>alert(1)</script>');
+            await fs.writeFile(path.join(assetsDir, 'doc.pdf'), '%PDF-1.4');
+            return s;
+        }
+
+        it('sends nosniff on the API, the app shell and assets', async () => {
+            const s = await startWithAssets();
+            for (const url of ['/api/system/status', '/', '/people', '/static/app-abc123.js', '/assets/photo.txt', '/assets/evil.svg']) {
+                const res = await s.inject({ method: 'GET', url });
+                expect(res.headers['x-content-type-options'], url).toBe('nosniff');
+            }
+        });
+
+        it('sandboxes assets so script in them cannot run on the app origin', async () => {
+            const s = await startWithAssets();
+            for (const url of ['/assets/evil.svg', '/assets/evil.html', '/assets/photo.txt']) {
+                const res = await s.inject({ method: 'GET', url });
+                expect(res.statusCode, url).toBe(200);
+                const csp = String(res.headers['content-security-policy'] ?? '');
+                expect(csp, url).toMatch(/(^|;)\s*sandbox\s*(;|$)/);
+                expect(csp, url).toMatch(/script-src 'none'/);
+            }
+        });
+
+        it('leaves PDFs unsandboxed so the browser viewer works', async () => {
+            const s = await startWithAssets();
+            const res = await s.inject({ method: 'GET', url: '/assets/doc.pdf' });
+            expect(res.statusCode).toBe(200);
+            expect(res.headers['content-security-policy']).toBeUndefined();
         });
     });
 });
