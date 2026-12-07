@@ -12,7 +12,7 @@ function isSecure(request: FastifyRequest): boolean {
 }
 
 export async function authRoutes(server: FastifyInstance) {
-    const { authConfig } = (server as AppInstance).appServices;
+    const { authStore } = (server as AppInstance).appServices;
 
     server.post<{
         Body: { username?: string; password?: string }
@@ -29,13 +29,15 @@ export async function authRoutes(server: FastifyInstance) {
             });
         }
 
-        if (!authConfig) {
+        if (!authStore) {
             return reply.status(500).send({
                 error: 'Authentication is not configured',
                 code: 'AUTH_NOT_CONFIGURED'
             });
         }
 
+        await authStore.refresh();
+        const authConfig = authStore.config;
         const authenticatedUser = await authenticateUser(authConfig, username, password);
         if (!authenticatedUser) {
             return reply.status(401).send({
@@ -71,10 +73,11 @@ export async function authRoutes(server: FastifyInstance) {
     // Public: lets the client decide whether to show the login page.
     server.get('/api/auth/session', async (request) => {
         // Auth off: no logins, and everyone can do everything.
-        if (!authConfig) return { authEnabled: false, username: null, role: 'admin' };
+        if (!authStore) return { authEnabled: false, username: null, role: 'admin' };
+        await authStore.refresh();
         const token = request.cookies?.token;
-        const decoded = token ? verifyToken(authConfig, token) : null;
-        const user = decoded ? authConfig.users.find(u => u.username === decoded.username) : undefined;
+        const decoded = token ? verifyToken(authStore.config, token) : null;
+        const user = decoded ? authStore.findUser(decoded.username) : undefined;
         return { authEnabled: true, username: user?.username ?? null, role: user ? userRole(user) : null };
     });
 }

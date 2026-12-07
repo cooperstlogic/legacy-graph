@@ -1,6 +1,7 @@
 // src/api/middleware/roles.ts — role enforcement (SPECIFICATION.md §7.3 Roles)
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { roleAtLeast, type AuthConfig, type Role } from '../../schemas/AuthSchema';
+import { roleAtLeast, type Role } from '../../schemas/AuthSchema';
+import type { AuthStore } from '../../core/AuthStore';
 import { isPublicRoute, routeKind } from './auth';
 
 /** A route's required role: fixed, or decided from the request (e.g. a query flag). */
@@ -44,8 +45,8 @@ export function assertRole(request: FastifyRequest, reply: FastifyReply, require
  * Enforce roles on every route, keyed on the matched route. Must be registered after the
  * auth guard, which attaches the user and role. No-op when auth is off.
  */
-export function registerRoleGuard(server: FastifyInstance, authConfig: AuthConfig | null): void {
-    if (!authConfig) return;
+export function registerRoleGuard(server: FastifyInstance, authStore: AuthStore | null): void {
+    if (!authStore) return;
     server.addHook('onRequest', async (request, reply) => {
         if (routeKind(request) === 'app' || isPublicRoute(request)) return;
         const role = requestRole(request);

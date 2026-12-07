@@ -6,6 +6,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { loadYaml } from '../../core/yaml';
 import { currentWriteContext } from '../../core/writeContext';
+import type { AuthStore } from '../../core/AuthStore';
 import { AuthConfig, AuthConfigSchema, userRole, type Role } from '../../schemas/AuthSchema';
 
 // Routes that do NOT require authentication (method + route pattern)
@@ -78,8 +79,9 @@ export async function authenticateUser(
  * Issue a JWT token for the given username.
  */
 export function issueToken(authConfig: AuthConfig, username: string): string {
+    const user = authConfig.users.find(u => u.username === username);
     return jwt.sign(
-        { username },
+        { username, tv: user?.token_version ?? 0 },
         authConfig.jwt_secret,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- jwt.sign expiresIn accepts string but types require number|undefined
         { expiresIn: authConfig.session_expiry as any }
@@ -94,8 +96,11 @@ export function verifyToken(
     token: string
 ): { username: string } | null {
     try {
-        const decoded = jwt.verify(token, authConfig.jwt_secret) as { username: string };
-        return decoded;
+        const decoded = jwt.verify(token, authConfig.jwt_secret) as { username: string; tv?: number };
+        // Revoked: the user is gone, or their password or role changed since it was issued.
+        const user = authConfig.users.find(u => u.username === decoded.username);
+        if (!user || (decoded.tv ?? 0) !== (user.token_version ?? 0)) return null;
+        return { username: decoded.username };
     } catch {
         return null;
     }
@@ -107,14 +112,17 @@ export function verifyToken(
  */
 export function registerAuthGuard(
     server: FastifyInstance,
-    authConfig: AuthConfig | null
+    authStore: AuthStore | null
 ): void {
-    if (!authConfig) return; // Auth disabled — no guard
+    if (!authStore) return; // Auth disabled — no guard
 
     server.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
         if (isPublicRoute(request)) {
             return; // Skip auth for public routes
         }
+
+        await authStore.refresh();
+        const authConfig = authStore.config;
 
         const token = request.cookies?.token;
 
