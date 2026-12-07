@@ -1,0 +1,55 @@
+import { describe, it, expect } from 'vitest';
+import { EditCoordinator, contentVersion, ifMatchSatisfied } from '../../src/core/EditCoordinator';
+
+describe('contentVersion', () => {
+    it('is a 20-char hex hash that changes with the content', () => {
+        expect(contentVersion('a')).toMatch(/^[0-9a-f]{20}$/);
+        expect(contentVersion('a')).toBe(contentVersion(Buffer.from('a')));
+        expect(contentVersion('a')).not.toBe(contentVersion('b'));
+    });
+});
+
+describe('ifMatchSatisfied', () => {
+    it('allows writes without a header', () => {
+        expect(ifMatchSatisfied(undefined, 'v1')).toBe(true);
+    });
+    it('compares quoted, weak, listed and * tokens', () => {
+        expect(ifMatchSatisfied('"v1"', 'v1')).toBe(true);
+        expect(ifMatchSatisfied('W/"v1"', 'v1')).toBe(true);
+        expect(ifMatchSatisfied('"v0", "v1"', 'v1')).toBe(true);
+        expect(ifMatchSatisfied('*', 'v1')).toBe(true);
+        expect(ifMatchSatisfied('"v0"', 'v1')).toBe(false);
+    });
+});
+
+describe('EditCoordinator', () => {
+    it('serializes work per key and runs different keys in parallel', async () => {
+        const ec = new EditCoordinator();
+        const order: string[] = [];
+        let release!: () => void;
+        const gate = new Promise<void>(r => { release = r; });
+
+        const first = ec.runExclusive('a', async () => { order.push('a1 start'); await gate; order.push('a1 end'); });
+        const second = ec.runExclusive('a', async () => { order.push('a2'); });
+        await ec.runExclusive('b', async () => { order.push('b'); });
+        expect(order).toEqual(['a1 start', 'b']);
+
+        release();
+        await Promise.all([first, second]);
+        expect(order).toEqual(['a1 start', 'b', 'a1 end', 'a2']);
+    });
+
+    it('releases the lock when the work throws', async () => {
+        const ec = new EditCoordinator();
+        await expect(ec.runExclusive('a', async () => { throw new Error('boom'); })).rejects.toThrow('boom');
+        await expect(ec.runExclusive('a', async () => 'ok')).resolves.toBe('ok');
+    });
+
+    it('names the last writer only while their write is the current version', () => {
+        const ec = new EditCoordinator();
+        ec.recordWrite('people/x.yaml', 'v2', 'bob');
+        expect(ec.modifiedBy('people/x.yaml', 'v2')).toBe('bob');
+        expect(ec.modifiedBy('people/x.yaml', 'v3')).toBeNull();
+        expect(ec.modifiedBy('people/y.yaml', 'v2')).toBeNull();
+    });
+});

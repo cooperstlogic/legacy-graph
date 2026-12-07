@@ -1,0 +1,33 @@
+// API error type shared by every client request helper.
+
+/** A non-2xx API response. `body` is the parsed JSON error, when there was one. */
+export class ApiError extends Error {
+    readonly status: number;
+    readonly code: string | undefined;
+    readonly body: unknown;
+
+    constructor(status: number, message: string, body: unknown) {
+        super(message);
+        this.name = 'ApiError';
+        this.status = status;
+        this.body = body;
+        this.code = body && typeof body === 'object' && 'code' in body && typeof body.code === 'string'
+            ? body.code
+            : undefined;
+    }
+}
+
+/** Throw an ApiError for a failed response (reads its JSON error body if any). */
+export async function throwApiError(response: Response): Promise<never> {
+    let body: unknown = undefined;
+    let errorMessage = response.statusText;
+    try {
+        body = await response.json();
+        if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') {
+            errorMessage = body.error || errorMessage;
+        }
+    } catch {
+        // Ignore JSON parse errors for non-JSON error responses
+    }
+    throw new ApiError(response.status, errorMessage, body);
+}

@@ -2,7 +2,12 @@ import {
     useState, useEffect, useEffectEvent, useRef, useCallback,
 } from 'react';
 import { useNavigate, useSearch as useRouterSearch, Link, useBlocker } from '@tanstack/react-router';
-import { useStory, useCreateStory, useUpdateStory, useUploadStoryMedia, useDeleteStoryMedia, useDeleteStory } from '@/shared/api/hooks';
+import { useStory, useCreateStory, useUpdateStory, useUploadStoryMedia, useDeleteStoryMedia, useDeleteStory, cachedStoryVersion } from '@/shared/api/hooks';
+import { useSession } from '@/shared/api/auth';
+import { conflictOf, describeConflict, type ConflictBody } from '@/shared/api/versions';
+import { useEditBase } from '@/shared/api/useEditBase';
+import { ConflictDialog } from '@/shared/components/ConflictDialog';
+import { notifyConflict } from '@/shared/lib/conflictToast';
 import { useQueryClient } from '@tanstack/react-query';
 import { storiesApi } from '@/shared/api/stories';
 import {
@@ -36,6 +41,12 @@ interface FrontmatterState {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+/** A story as text for the Conflict dialog: title, then body. */
+function storyAsText(title: string | undefined, content: string | undefined): string {
+    return `${title ?? ''}\n\n${content ?? ''}`.trim();
+}
+
 
 /** Extract person IDs from @N_xxx and [[N_xxx]] patterns in markdown content. */
 function extractMentionIds(content: string): string[] {
@@ -85,6 +96,21 @@ export function StoryDetailPage({ id }: { id: string }) {
 
     const queryClient = useQueryClient();
     const deleteStoryMedia = useDeleteStoryMedia();
+    const me = useSession().data?.username ?? null;
+
+    // When uploading images on a new (unsaved) story, or when auto-saving a new
+    // story for the first time, we silently create it to get an ID.
+    const silentlyCreatedIdRef = useRef<string | null>(null);
+
+    // Optimistic concurrency (§5.5): the version this edit session started from, following
+    // our own writes. Outside edit mode, changes are based on the cached story.
+    const editBase = useEditBase('story', () => (isNew ? silentlyCreatedIdRef.current : id));
+    const baseFor = (targetId: string) => () => editBase.get() ?? cachedStoryVersion(queryClient, targetId);
+
+    // A save that got 409 CONFLICT: shown in the Conflict dialog. Auto-save pauses until the
+    // user overwrites, keeps theirs, or saves again explicitly.
+    const [conflict, setConflict] = useState<{ body: ConflictBody<FullStory>; mine: string; navigateAfter: boolean } | null>(null);
+    const [autoSavePaused, setAutoSavePaused] = useState(false);
     const [deleteAssetTarget, setDeleteAssetTarget] = useState<string | null>(null);
     const [lightboxAsset, setLightboxAsset] = useState<string | null>(null);
 
@@ -113,15 +139,23 @@ export function StoryDetailPage({ id }: { id: string }) {
                 setContent(cleaned);
                 setIsDirty(true);
                 setEditorResetKey((k) => k + 1);
-                await updateStory.mutateAsync({ id, data: { content: cleaned } });
+                await updateStory.mutateAsync({ id, data: { content: cleaned }, baseVersion: baseFor(id) });
             }
             toast.success('Asset deleted');
-        } catch {
+        } catch (error) {
+            if (notifyConflict(error, {
+                subject: 'This story',
+                me,
+                onOverwrite: (version) => {
+                    updateStory.mutate({ id, data: { content: contentRef2.current }, baseVersion: version });
+                },
+            })) return;
             // Roll back the optimistic update on failure
             queryClient.invalidateQueries({ queryKey: ['story', id] });
             toast.error('Failed to delete asset');
         }
-    }, [deleteAssetTarget, deleteStoryMedia, updateStory, queryClient, id, lightboxAsset]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- baseFor reads refs and the query cache
+    }, [deleteAssetTarget, deleteStoryMedia, updateStory, queryClient, id, lightboxAsset, me]);
 
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
@@ -157,9 +191,6 @@ export function StoryDetailPage({ id }: { id: string }) {
     const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const editorRef = useRef<MilkdownEditorHandle>(null);
 
-    // When uploading images on a new (unsaved) story, or when auto-saving a new
-    // story for the first time, we silently create it to get an ID.
-    const silentlyCreatedIdRef = useRef<string | null>(null);
     // True only when user explicitly clicked Save/Create — prevents cleanup on unmount.
     const userExplicitlySavedRef = useRef(false);
     // Set to true immediately before any intentional navigate() call to suppress the
@@ -177,6 +208,7 @@ export function StoryDetailPage({ id }: { id: string }) {
     // The guard prevents re-snapshotting after auto-save updates the cache.
     useEffect(() => {
         if (!isEditMode || isNew || !story || snapRef.current) return;
+        editBase.reset(story._version);
         snapRef.current = {
             content: story.content ?? '',
             fm: {
@@ -191,8 +223,12 @@ export function StoryDetailPage({ id }: { id: string }) {
 
     // Clear snapshot when leaving edit mode (so the next edit session gets a fresh one)
     useEffect(() => {
-        if (!isEditMode) snapRef.current = null;
-    }, [isEditMode]);
+        if (!isEditMode) {
+            snapRef.current = null;
+            editBase.reset(null);
+            setAutoSavePaused(false);
+        }
+    }, [isEditMode, editBase]);
 
     // ── Navigation guard ──────────────────────────────────────────────────────
     // Block all router navigation (sidebar, back, programmatic) when there are
@@ -239,6 +275,8 @@ export function StoryDetailPage({ id }: { id: string }) {
     // (e.g. after auto-save triggers a cache update). An effect event, so toggling
     // edit mode doesn't itself re-sync.
     const syncFromStory = useEffectEvent((loaded: NonNullable<typeof story>) => {
+        // Unsaved title/date/place edits are the user's text too: never overwrite them
+        if (isEditMode && isDirty) return;
         setFm({
             title: loaded.metadata.title ?? '',
             date: loaded.metadata.date ?? '',
@@ -257,7 +295,7 @@ export function StoryDetailPage({ id }: { id: string }) {
     // Auto-save (3s debounce) while in edit mode — covers both new and existing stories.
     // New stories require a title before the first auto-save creates the draft.
     useEffect(() => {
-        if (!isEditMode || !isDirty) return;
+        if (!isEditMode || !isDirty || autoSavePaused || conflict) return;
         if (isNew && !fm.title.trim()) return;
         if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
         autoSaveTimer.current = setTimeout(async () => {
@@ -265,7 +303,7 @@ export function StoryDetailPage({ id }: { id: string }) {
         }, 3000);
         return () => { if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [content, fm, isDirty]);
+    }, [content, fm, isDirty, autoSavePaused, conflict]);
 
     const doSave = async (navigateAfter = true) => {
         if (!fm.title.trim()) { toast.error('Title is required'); return; }
@@ -289,7 +327,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             };
             if (isNew && silentlyCreatedIdRef.current) {
                 const createdId = silentlyCreatedIdRef.current;
-                await updateStory.mutateAsync({ id: createdId, data: payload });
+                await updateStory.mutateAsync({ id: createdId, data: payload, baseVersion: baseFor(createdId) });
                 setIsDirty(false);
                 if (navigateAfter) {
                     toast.success('Story created');
@@ -300,6 +338,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             } else if (isNew) {
                 const created = await createStory.mutateAsync({ ...payload, title: fm.title });
                 silentlyCreatedIdRef.current = created.id;
+                editBase.reset(created._version);
                 setIsDirty(false);
                 if (navigateAfter) {
                     toast.success('Story created');
@@ -308,7 +347,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                     navigate({ to: '/stories/$id', params: { id: created.id } });
                 }
             } else {
-                await updateStory.mutateAsync({ id, data: payload });
+                await updateStory.mutateAsync({ id, data: payload, baseVersion: baseFor(id) });
                 setIsDirty(false);
                 if (navigateAfter) {
                     userExplicitlySavedRef.current = true;
@@ -316,11 +355,49 @@ export function StoryDetailPage({ id }: { id: string }) {
                     navigate({ to: '/stories/$id', params: { id }, search: {} });
                 }
             }
-        } catch {
-            toast.error('Failed to save story');
+            setAutoSavePaused(false);
+        } catch (error) {
+            const body = conflictOf<FullStory>(error);
+            if (body) {
+                // Someone else saved first: keep the user's text and let them choose
+                setAutoSavePaused(true);
+                const latest = editorRef.current?.getMarkdown() ?? content;
+                setConflict({ body, mine: storyAsText(fm.title, latest), navigateAfter });
+            } else {
+                toast.error('Failed to save story');
+            }
         } finally {
             setIsSaving(false);
         }
+    };
+
+    // ── Conflict resolution (§5.5) ────────────────────────────────────────────
+
+    const handleConflictOverwrite = async () => {
+        if (!conflict) return;
+        editBase.reset(conflict.body.current?._version);
+        const navigateAfter = conflict.navigateAfter;
+        setConflict(null);
+        await doSave(navigateAfter);
+    };
+
+    const handleConflictKeepTheirs = () => {
+        const current = conflict?.body.current;
+        setConflict(null);
+        setAutoSavePaused(false);
+        if (!current) return;
+        const targetId = isNew ? silentlyCreatedIdRef.current ?? id : id;
+        queryClient.setQueryData(['story', targetId], current);
+        editBase.reset(current._version);
+        setContent(current.content ?? '');
+        setFm({
+            title: current.metadata.title ?? '',
+            date: current.metadata.date ?? '',
+            place: current.metadata.place,
+            isPrivate: current.metadata.private ?? false,
+        });
+        setIsDirty(false);
+        setEditorResetKey((k) => k + 1);
     };
 
     // ── Discard ───────────────────────────────────────────────────────────────
@@ -369,8 +446,15 @@ export function StoryDetailPage({ id }: { id: string }) {
                             people: extractMentionIds(snap.content),
                             private: snap.fm.isPrivate,
                         },
+                        baseVersion: baseFor(id),
                     });
-                } catch { /* ignore */ } finally {
+                } catch (error) {
+                    const body = conflictOf(error);
+                    if (body) {
+                        // Reverting now would overwrite the other person's change
+                        toast.warning(`Not reverted: ${describeConflict(body, { me })}. Your auto-saved changes stay in the story.`);
+                    }
+                } finally {
                     setIsSaving(false);
                 }
                 setContent(snap.content);
@@ -448,12 +532,25 @@ export function StoryDetailPage({ id }: { id: string }) {
         if (currentAssets[0] === filename) return;
         const reordered = [filename, ...currentAssets.filter((a) => a !== filename)];
         try {
-            await updateStory.mutateAsync({ id: isNew ? (silentlyCreatedIdRef.current ?? id) : id, data: { assets: reordered } });
+            const targetId = isNew ? (silentlyCreatedIdRef.current ?? id) : id;
+            try {
+                await updateStory.mutateAsync({ id: targetId, data: { assets: reordered }, baseVersion: baseFor(targetId) });
+            } catch (error) {
+                if (notifyConflict(error, {
+                    subject: 'This story',
+                    me,
+                    onOverwrite: (version) => {
+                        updateStory.mutate({ id: targetId, data: { assets: reordered }, baseVersion: version });
+                    },
+                })) return;
+                throw error;
+            }
             toast.success('Cover image updated');
         } catch {
             toast.error('Failed to update cover image');
         }
-    }, [story?.metadata.assets, updateStory, id, isNew]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- baseFor reads refs and the query cache
+    }, [story?.metadata.assets, updateStory, id, isNew, me]);
 
     // ── Mention click handler ─────────────────────────────────────────────────
 
@@ -670,6 +767,19 @@ export function StoryDetailPage({ id }: { id: string }) {
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
+            {/* Save conflict (§5.5) */}
+            <ConflictDialog
+                open={!!conflict}
+                subject="this story"
+                changedBy={conflict ? describeConflict(conflict.body, { me }) : ''}
+                theirs={storyAsText(conflict?.body.current?.metadata.title, conflict?.body.current?.content)}
+                mine={conflict?.mine ?? ''}
+                busy={isSaving}
+                onOverwrite={handleConflictOverwrite}
+                onKeepTheirs={handleConflictKeepTheirs}
+                onClose={() => setConflict(null)}
+            />
 
             {/* Discard confirmation */}
             <Dialog open={showDiscardConfirm} onOpenChange={setShowDiscardConfirm}>

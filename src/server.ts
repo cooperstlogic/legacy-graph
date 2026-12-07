@@ -8,6 +8,7 @@ import fastifyStatic from '@fastify/static';
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { GraphEngine } from './core/GraphEngine';
+import { EditCoordinator } from './core/EditCoordinator';
 import { TransactionManager } from './core/TransactionManager';
 import { GeocodingService } from './core/GeocodingService';
 import { JobManager } from './core/JobManager';
@@ -115,7 +116,12 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     // site a user visits send PUT/DELETE requests to their tree.
     const corsOrigins = config.corsOrigins ?? [];
     if (corsOrigins.length > 0) {
-        await server.register(cors, { origin: corsOrigins, credentials: true });
+        await server.register(cors, {
+            origin: corsOrigins,
+            credentials: true,
+            // Optimistic concurrency (§5.5): let allowlisted origins read the versions
+            exposedHeaders: ['ETag', 'X-Previous-Version'],
+        });
     }
     await server.register(multipart, { limits: { fileSize: 50 * 1024 * 1024 } });
     await server.register(cookie);
@@ -182,7 +188,8 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     const jobManager = new JobManager();
 
     // Decorate server with services so route plugins can access them
-    const appServices: AppServices = { graphEngine, txManager, authConfig, dataDir: config.dataDir, geocodingService, jobManager };
+    const editCoordinator = new EditCoordinator();
+    const appServices: AppServices = { graphEngine, txManager, authConfig, dataDir: config.dataDir, geocodingService, jobManager, editCoordinator };
     server.decorate('appServices', appServices);
 
     // 503 Loading Gate (spec 2.3C)

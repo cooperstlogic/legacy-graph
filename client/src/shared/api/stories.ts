@@ -1,4 +1,6 @@
 import { apiFetch } from './client';
+import { ApiError, throwApiError } from './errors';
+import { noteWriteFromResponse, versionedFetch, type BaseVersion } from './versions';
 import type { Place } from './people';
 
 export interface StoryMetadata {
@@ -31,6 +33,8 @@ export interface FullStory {
     metadata: StoryMetadata;
     content: string;
     mentions: string[];
+    /** Version of the story file, for If-Match (§5.5). */
+    _version?: string;
 }
 
 export interface PaginatedStoriesResponse {
@@ -74,40 +78,48 @@ export const storiesApi = {
 
     getStory: (id: string) => apiFetch<FullStory>(`/stories/${id}`),
 
-    createStory: (data: CreateStoryInput) =>
-        apiFetch<FullStory>('/stories', {
+    createStory: async (data: CreateStoryInput): Promise<FullStory> => {
+        const response = await fetch('/api/stories', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(data),
-        }),
+        });
+        if (!response.ok) await throwApiError(response);
+        const story: FullStory = await response.json();
+        noteWriteFromResponse('story', story.id, response);
+        return story;
+    },
 
-    updateStory: (id: string, data: UpdateStoryInput) =>
-        apiFetch<FullStory>(`/stories/${id}`, {
+    /** PUT with If-Match: `baseVersion` is the version the change was made from (§5.5). */
+    updateStory: async (id: string, data: UpdateStoryInput, baseVersion?: BaseVersion): Promise<FullStory> => {
+        const response = await versionedFetch('story', id, `/api/stories/${encodeURIComponent(id)}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(data),
-        }),
+        }, { ifMatch: baseVersion });
+        return response.json();
+    },
 
     deleteStory: (id: string) =>
         apiFetch<void>(`/stories/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
     deleteStoryMedia: async (id: string, filename: string): Promise<void> => {
-        const response = await fetch(`/api/stories/${encodeURIComponent(id)}/media/${encodeURIComponent(filename)}`, { method: 'DELETE' });
-        if (!response.ok && response.status !== 404) {
-            throw new Error(`Failed to delete story media: ${response.statusText}`);
+        try {
+            await versionedFetch('story', id,
+                `/api/stories/${encodeURIComponent(id)}/media/${encodeURIComponent(filename)}`, { method: 'DELETE' });
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 404) return;
+            throw error;
         }
     },
 
     uploadMedia: async (id: string, file: File): Promise<FullStory> => {
         const formData = new FormData();
         formData.append('file', file);
-        const response = await fetch(`/api/stories/${id}/media`, {
+        const response = await versionedFetch('story', id, `/api/stories/${encodeURIComponent(id)}/media`, {
             method: 'PUT',
             body: formData,
         });
-        if (!response.ok) {
-            throw new Error(`Failed to upload media: ${response.statusText}`);
-        }
         return response.json();
     },
 };
