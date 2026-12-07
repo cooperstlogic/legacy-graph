@@ -591,7 +591,7 @@ A dense, 3-column layout. The most critical view in the application.
 │  Parents     │  │ Census 1880   │  │              │
 │    [Chip]    │  │ Story: "The.."│  │ [Scrapbook]  │
 │  Spouses     │  │ Death 1910    │  │              │
-│    [Chip]    │  └────────────────┘  │ [Raw YAML]   │
+│    [Chip]    │  └────────────────┘  │ [GEDCOM]     │
 │  Children    │                      │              │
 │    [Chip]    │  [+ Add Event]       │              │
 │  Siblings    │                      │              │
@@ -645,8 +645,8 @@ The integrated feed of life events, stories, and gaps. **Virtualized** — only 
 Tabbed panel with three tabs:
 
 1. **Assets**: Grid of thumbnails (from `/assets/` static delivery). Click to expand/lightbox. Drag-and-drop upload via `PUT /people/:id/media`. Each thumbnail uses `object-cover` within a square aspect-ratio container (crops to square). Lightbox/full-size view uses `object-contain` to show the full image without cropping. Each thumbnail has a **delete button (×)** — clicking opens a confirmation dialog ("Delete this file permanently? This cannot be undone."). On confirm, calls `DELETE /api/people/:id/media/:filename`; asset removed from YAML and binary deleted from disk. **Optimistic update**: on confirm, immediately remove the asset from the local React Query cache before the API response (reverts on error). If the deleted asset was the primary photo, the avatar in the Identity Panel must immediately fall back to generated initials — no page reload required.
-2. **Notebook**: Rendered Markdown view of `scrapbook_md` (lazy-loaded per spec 2.3B). In view mode, renders Markdown to HTML via `react-markdown` + `remark-gfm`, styled with Tailwind `prose` class. **Theme-aware prose**: use `prose-invert` only when dark mode is active. Click "Edit" button → plain `<textarea>` editor with Save/Cancel. Saves via `PUT /people/:id` with optimistic update.
-3. **Raw YAML**: Read-only syntax-highlighted view of the source YAML file. Useful for power users and debugging.
+2. **Notebook**: `scrapbook_md` (lazy-loaded per spec 2.3B) in a Milkdown Crepe editor (see 6.9.5), readonly until "Edit" is clicked; Save/Cancel while editing. Save reads the editor's current Markdown (not the debounced `onChange` state) and sends it via `PUT /people/:id`, then refetches the person. Content safety: see 7.3.
+3. **GEDCOM**: Read-only JSON view of `_gedcom` (unmapped tags preserved from GEDCOM import). Shows "No GEDCOM data available" when absent.
 
 #### **6.5.5 Event Editor**
 
@@ -1063,7 +1063,7 @@ Shared by both the History Log and Snapshots sections, and by the Person Detail 
   Post-restore: `queryClient.invalidateQueries(['person', personId])` — no full rebuild.
 
 #### **Person Detail — History Tab** (`client/src/features/people/PersonDetailPage.tsx`)
-A 4th tab added to the right Context Panel alongside Assets / Notebook / Raw YAML:
+A 4th tab added to the right Context Panel alongside Assets / Notebook / GEDCOM:
 
 - Backed by `usePersonHistory(personId, { limit: 10, offset })` → `GET /api/people/:id/history`.
 - Compact commit list (10/page; sized for the narrow panel).
@@ -1217,6 +1217,11 @@ The git history is surfaced as a first-class, actionable feature. Users can brow
   - JWT Session (HttpOnly Cookie).
   - `npm run auth:add-user -- <username>` adds a user or changes a password (`src/core/authUsers.ts`): passwords of at least 12 characters, bcrypt cost 12. It creates `auth.yaml` when missing, with a random 48-byte `jwt_secret` and `session_expiry: 24h`, writes it with mode `0600`, keeps an existing secret and `session_expiry`, and adds `_meta/auth.yaml` to the data directory's `.gitignore` (secrets never enter git history). The server reads `auth.yaml` at boot only.
 - **Client**: When `GET /api/auth/session` reports `authEnabled` without a `username`, the client renders a full-screen login page in place of the app, leaving the URL as is so the requested page opens after signing in. Any `401` from `/api/*` or `/assets/*` (other than a failed login) re-checks the session, so an expired session returns to the login page. Signing out removes all cached data from the client. The sidebar shows a Sign out button when signed in.
+- **Content Safety (stored XSS)**: On a shared instance one editor's content is rendered for every other user, so nothing a user writes or uploads may run script on the app's origin.
+  - **Markdown** (story bodies, `scrapbook_md`): rendered by Milkdown Crepe, which shows raw HTML (`<script>`, `<img onerror>`, …) as literal text and empties `javascript:`/`vbscript:`/`data:` link hrefs. Image sources pass through `safeImageSrc` (`client/src/shared/lib/safeUrl.ts`, Crepe's `proxyDomURL`): relative paths, `http(s):`, `blob:` and raster `data:image/*` are kept; any other scheme, including `javascript:` and `data:image/svg+xml`, becomes an empty source. Markdown assets in the lightbox render through `react-markdown` without raw HTML.
+  - **Uploaded files** under `/assets/` are served from the app's origin, and SVG uploads are allowed, so every asset except a `.pdf` carries `Content-Security-Policy: sandbox; script-src 'none'; object-src 'none'`: opened directly, an SVG (or an HTML file dropped into the data folder) runs in an opaque origin with no script. PDFs are exempt because a sandbox breaks the browser's PDF viewer, whose scripting never runs on the page's origin.
+  - Every response carries `X-Content-Type-Options: nosniff`.
+  - `tests/e2e/stored-xss.test.ts` stores HTML, link and image payloads in a story and a scrapbook and asserts none runs, in view and edit mode.
 
 ### **7.4 Deployment (Self-Hosting)**
 

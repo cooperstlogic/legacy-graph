@@ -21,6 +21,7 @@ import { MentionList } from "./MentionList";
 import type { MentionListHandle } from "./MentionList";
 import type { SlimPersonSummary } from "@/shared/api/people";
 import { PersonHoverCard } from "@/shared/components/PersonHoverCard";
+import { safeImageSrc } from "@/shared/lib/safeUrl";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -445,6 +446,8 @@ export function MilkdownEditor({
           },
         },
         [CrepeFeature.ImageBlock]: {
+          // Content is written by other users: never load a script-capable URL.
+          proxyDomURL: safeImageSrc,
           onUpload: async (file: File) => {
             const handler = onImageUploadRef.current;
             if (!handler) return URL.createObjectURL(file);
