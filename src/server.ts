@@ -14,6 +14,7 @@ import { GeocodingService } from './core/GeocodingService';
 import { JobManager } from './core/JobManager';
 import { loadAuthConfig, registerAuthGuard, routeKind } from './api/middleware/auth';
 import { registerRoleGuard } from './api/middleware/roles';
+import { runWithWriteContext } from './core/writeContext';
 import { systemRoutes } from './api/routes/system';
 import { authRoutes } from './api/routes/auth';
 import { searchRoutes } from './api/routes/search';
@@ -156,6 +157,12 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         );
     }
     const indexHtml = config.clientDist ? await readIndexHtml(config.clientDist) : undefined;
+    // Who is writing, for git commit authors: opened before the auth guard, which fills
+    // in the username (SPECIFICATION.md §7.1 Commit Author).
+    server.addHook('onRequest', (_request, _reply, done) => {
+        runWithWriteContext({ username: null }, done);
+    });
+
     if (authConfig) {
         registerAuthGuard(server, authConfig);
         registerRoleGuard(server, authConfig);
@@ -180,7 +187,11 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     const txManager = new TransactionManager(config.dataDir, {
         onFileWritten: (absolutePath: string) => {
             graphEngine.registerSelfWrite(absolutePath);
-        }
+        },
+        authorIdentity: (username) => ({
+            name: username,
+            email: authConfig?.users.find(u => u.username === username)?.email ?? `${username}@legacygraph.local`,
+        }),
     });
 
     const geocodingService = new GeocodingService(config.dataDir, {

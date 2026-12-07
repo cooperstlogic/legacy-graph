@@ -5,6 +5,7 @@ import * as nodeFs from 'fs';
 import * as path from 'path';
 import git from 'isomorphic-git';
 import { TransactionManager } from '../../src/core/TransactionManager';
+import { runWithWriteContext } from '../../src/core/writeContext';
 
 const REPO_DIR = path.join(__dirname, 'temp_repo');
 
@@ -238,5 +239,85 @@ describe('TransactionManager', () => {
             await expect(txManager.trackFile('../tx-escape.txt', 'escape')).rejects.toThrow(/outside/);
             await expect(txManager.removeFile('people/../../tx-escape.txt', 'escape')).rejects.toThrow(/outside/);
         });
+    });
+});
+
+describe('TransactionManager commit authors', () => {
+    const DIR = path.join(__dirname, 'temp_repo_authors');
+    let tx: TransactionManager;
+
+    beforeEach(async () => {
+        if (fs.existsSync(DIR)) fs.rmSync(DIR, { recursive: true, force: true });
+        fs.mkdirSync(DIR, { recursive: true });
+        await git.init({ fs: nodeFs, dir: DIR });
+        await git.setConfig({ fs: nodeFs, dir: DIR, path: 'user.name', value: 'Server' });
+        await git.setConfig({ fs: nodeFs, dir: DIR, path: 'user.email', value: 'server@test' });
+        tx = new TransactionManager(DIR, {
+            debounceMs: 60_000,
+            authorIdentity: (username) => username === 'alice'
+                ? { name: 'alice', email: 'alice@example.com' }
+                : { name: username, email: `${username}@legacygraph.local` },
+        });
+    });
+
+    afterEach(async () => {
+        await tx.destroy();
+        fs.rmSync(DIR, { recursive: true, force: true });
+    });
+
+    const log = async () => (await git.log({ fs: nodeFs, dir: DIR })).reverse();
+    const filesIn = async (oid: string, parent?: string) => {
+        const files: string[] = [];
+        await git.walk({
+            fs: nodeFs, dir: DIR,
+            trees: [git.TREE({ ref: oid }), ...(parent ? [git.TREE({ ref: parent })] : [])],
+            map: async (filepath, entries) => {
+                if (filepath === '.') return;
+                const [a, b] = entries!;
+                if ((await a?.type()) === 'tree') return;
+                if (!parent || (await a?.oid()) !== (await b?.oid())) files.push(filepath);
+            },
+        });
+        return files.sort();
+    };
+
+    it('commits each author’s writes separately, as that author', async () => {
+        await tx.writeFile('people/a.yaml', 'a', 'Person A', 'alice');
+        await tx.writeFile('people/b.yaml', 'b', 'Person B', 'bob');
+        await tx.writeFile('people/c.yaml', 'c', 'Person C', 'alice');
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits).toHaveLength(2);
+        expect(commits[0].commit.author).toMatchObject({ name: 'alice', email: 'alice@example.com' });
+        expect(commits[0].commit.committer).toMatchObject({ name: 'Server', email: 'server@test' });
+        expect(commits[0].commit.message.trim()).toBe('Update 2 files: Person A, Person C');
+        expect(await filesIn(commits[0].oid)).toEqual(['people/a.yaml', 'people/c.yaml']);
+        expect(commits[1].commit.author).toMatchObject({ name: 'bob', email: 'bob@legacygraph.local' });
+        expect(await filesIn(commits[1].oid, commits[0].oid)).toEqual(['people/b.yaml']);
+    });
+
+    it('attributes a path written by two authors to the last writer, once', async () => {
+        await tx.writeFile('people/a.yaml', 'v1', 'Person A', 'alice');
+        await tx.writeFile('people/a.yaml', 'v2', 'Person A', 'bob');
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits).toHaveLength(1);
+        expect(commits[0].commit.author.name).toBe('bob');
+    });
+
+    it('uses the server identity for writes with no author', async () => {
+        await tx.writeFile('people/a.yaml', 'a', 'Person A');
+        await tx.flush();
+        const [commit] = await log();
+        expect(commit.commit.author).toMatchObject({ name: 'Server', email: 'server@test' });
+    });
+
+    it('takes the author from the request context when none is passed', async () => {
+        await runWithWriteContext({ username: 'carol' }, () => tx.writeFile('people/a.yaml', 'a', 'Person A'));
+        await tx.flush();
+        const [commit] = await log();
+        expect(commit.commit.author.name).toBe('carol');
     });
 });

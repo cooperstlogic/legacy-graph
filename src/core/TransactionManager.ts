@@ -5,16 +5,28 @@ import * as nodeFs from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { resolveWithinRoot } from './safePath';
+import { currentWriteContext } from './writeContext';
 
 export interface TransactionManagerOptions {
     debounceMs?: number; // Default: 5000 (5 seconds)
     author?: { name: string; email: string };
     onFileWritten?: (absolutePath: string) => void;
+    /** Git identity for a username (default: `<username> <username@legacygraph.local>`). */
+    authorIdentity?: (username: string) => GitIdentity;
 }
+
+export interface GitIdentity { name: string; email: string }
 
 interface PendingWrite {
     relativePath: string;
     label: string;
+    /** Username, or null for writes with no signed-in user (committed as the server). */
+    author: string | null;
+}
+
+/** An explicit author, else the signed-in user of the request in progress. */
+function resolveAuthor(author: string | null | undefined): string | null {
+    return author !== undefined ? author : currentWriteContext()?.username ?? null;
 }
 
 export class TransactionManager {
@@ -26,6 +38,7 @@ export class TransactionManager {
     private commitMutex: Mutex;
     private author: { name: string; email: string };
     private onFileWritten?: (absolutePath: string) => void;
+    private authorIdentity: (username: string) => GitIdentity;
 
     constructor(rootDir: string, options: TransactionManagerOptions = {}) {
         this.rootDir = rootDir;
@@ -34,13 +47,16 @@ export class TransactionManager {
         this.debounceMs = options.debounceMs ?? 5000;
         this.author = options.author ?? { name: 'LegacyGraph', email: 'legacygraph@localhost' };
         this.onFileWritten = options.onFileWritten;
+        this.authorIdentity = options.authorIdentity
+            ?? (username => ({ name: username, email: `${username}@legacygraph.local` }));
     }
 
     /**
      * Write a file to disk immediately and queue it for the next batched git commit.
      * The commit fires after `debounceMs` of inactivity.
      */
-    async writeFile(relativePath: string, content: string, label: string): Promise<void> {
+    async writeFile(relativePath: string, content: string, label: string, author?: string | null): Promise<void> {
+        const by = resolveAuthor(author);
         // Checked absolute path for the file system (throws if it escapes rootDir)
         const targetPath = resolveWithinRoot(this.rootDir, relativePath);
         // Reported to GraphEngine as a self-write; it canonicalizes the path to match
@@ -59,7 +75,7 @@ export class TransactionManager {
             }
 
             // Queue for commit
-            this.pendingWrites.push({ relativePath, label });
+            this.pendingWrites.push({ relativePath, label, author: by });
 
             // Reset debounce timer
             this.resetDebounce();
@@ -70,10 +86,11 @@ export class TransactionManager {
      * Stage a file deletion for the next batched git commit.
      * The file must already be removed from disk before calling this.
      */
-    async removeFile(relativePath: string, label: string): Promise<void> {
+    async removeFile(relativePath: string, label: string, author?: string | null): Promise<void> {
         resolveWithinRoot(this.rootDir, relativePath);
+        const by = resolveAuthor(author);
         await this.writeMutex.runExclusive(async () => {
-            this.pendingWrites.push({ relativePath, label });
+            this.pendingWrites.push({ relativePath, label, author: by });
             this.resetDebounce();
         });
     }
@@ -82,10 +99,11 @@ export class TransactionManager {
      * Track a file that was already written to disk (e.g., binary uploads).
      * Queues it for git staging in the next batched commit.
      */
-    async trackFile(relativePath: string, label: string): Promise<void> {
+    async trackFile(relativePath: string, label: string, author?: string | null): Promise<void> {
         resolveWithinRoot(this.rootDir, relativePath);
+        const by = resolveAuthor(author);
         await this.writeMutex.runExclusive(async () => {
-            this.pendingWrites.push({ relativePath, label });
+            this.pendingWrites.push({ relativePath, label, author: by });
             this.resetDebounce();
         });
     }
@@ -143,61 +161,78 @@ export class TransactionManager {
             const batch = [...this.pendingWrites];
             this.pendingWrites = [];
 
+            // A path can be queued several times per batch (write, then delete, then write
+            // again), so stage each path once from its final state on disk rather than
+            // replaying the queue. Replaying would `git.add` a file that no longer exists,
+            // fail the whole batch, and re-queue it forever. A path belongs to its last writer.
+            const latestByPath = new Map<string, PendingWrite>();
+            for (const write of batch) {
+                latestByPath.delete(write.relativePath);
+                latestByPath.set(write.relativePath, write);
+            }
+
+            // One commit per author, in the order each author first wrote in the batch.
+            const groups = new Map<string | null, PendingWrite[]>();
+            for (const write of batch) {
+                if (!groups.has(write.author)) groups.set(write.author, []);
+            }
+            for (const write of latestByPath.values()) groups.get(write.author)!.push(write);
+
+            const serverIdentity = await this.serverIdentity();
+            const committedPaths = new Set<string>();
             try {
-                // A path can be queued several times per batch (write, then delete, then
-                // write again), so stage each path once from its final state on disk rather
-                // than replaying the queue. Replaying would `git.add` a file that no longer
-                // exists, fail the whole batch, and re-queue it forever.
-                const latestByPath = new Map<string, PendingWrite>();
-                for (const write of batch) {
-                    latestByPath.delete(write.relativePath);
-                    latestByPath.set(write.relativePath, write);
+                for (const [author, writes] of groups) {
+                    if (writes.length === 0) continue;
+                    await this.commitGroup(writes, author === null ? serverIdentity : this.authorIdentity(author), serverIdentity);
+                    for (const w of writes) committedPaths.add(w.relativePath);
                 }
-                const filepaths = [...latestByPath.keys()];
-
-                for (const filepath of filepaths) {
-                    if (nodeFs.existsSync(path.join(this.rootDir, filepath))) {
-                        await git.add({ fs: nodeFs, dir: this.rootDir, filepath });
-                    } else {
-                        // No-op for a path that was never tracked
-                        await git.remove({ fs: nodeFs, dir: this.rootDir, filepath });
-                    }
-                }
-
-                // Skip the commit if the batch nets out to no change (e.g. a new file
-                // created and deleted inside the debounce window)
-                const matrix = await git.statusMatrix({ fs: nodeFs, dir: this.rootDir, filepaths });
-                const changed = new Set(matrix.filter(([, head, , stage]) => head !== stage).map(([filepath]) => filepath));
-                const committed = [...latestByPath.values()].filter(w => changed.has(w.relativePath));
-                if (committed.length === 0) return;
-
-                // Build commit message (truncated at 72 chars per git convention)
-                const message = this.buildCommitMessage(committed);
-
-                // Read author from git config, falling back to configured default
-                let author = this.author;
-                try {
-                    const configName = await git.getConfig({ fs: nodeFs, dir: this.rootDir, path: 'user.name' });
-                    const configEmail = await git.getConfig({ fs: nodeFs, dir: this.rootDir, path: 'user.email' });
-                    if (configName && configEmail) {
-                        author = { name: configName, email: configEmail };
-                    }
-                } catch {
-                    // Use default author if config is not available
-                }
-
-                await git.commit({
-                    fs: nodeFs,
-                    dir: this.rootDir,
-                    message,
-                    author
-                });
             } catch (err: unknown) {
                 console.error('[TransactionManager] Commit failed:', err instanceof Error ? err.message : String(err));
-                // Re-queue failed writes so they're not lost
-                this.pendingWrites.push(...batch);
+                // Re-queue the writes not yet committed so they're not lost
+                this.pendingWrites.push(...batch.filter(w => !committedPaths.has(w.relativePath)));
             }
         });
+    }
+
+    /** Stage one author's paths from their state on disk and commit them, if anything changed. */
+    private async commitGroup(writes: PendingWrite[], author: GitIdentity, committer: GitIdentity): Promise<void> {
+        const filepaths = writes.map(w => w.relativePath);
+        for (const filepath of filepaths) {
+            if (nodeFs.existsSync(path.join(this.rootDir, filepath))) {
+                await git.add({ fs: nodeFs, dir: this.rootDir, filepath });
+            } else {
+                // No-op for a path that was never tracked
+                await git.remove({ fs: nodeFs, dir: this.rootDir, filepath });
+            }
+        }
+
+        // Skip the commit if the group nets out to no change (e.g. a new file
+        // created and deleted inside the debounce window)
+        const matrix = await git.statusMatrix({ fs: nodeFs, dir: this.rootDir, filepaths });
+        const changed = new Set(matrix.filter(([, head, , stage]) => head !== stage).map(([filepath]) => filepath));
+        const committed = writes.filter(w => changed.has(w.relativePath));
+        if (committed.length === 0) return;
+
+        await git.commit({
+            fs: nodeFs,
+            dir: this.rootDir,
+            // Truncated at 72 chars per git convention
+            message: this.buildCommitMessage(committed),
+            author,
+            committer,
+        });
+    }
+
+    /** The server's git identity: git config user.name/user.email, else the configured default. */
+    private async serverIdentity(): Promise<GitIdentity> {
+        try {
+            const name = await git.getConfig({ fs: nodeFs, dir: this.rootDir, path: 'user.name' });
+            const email = await git.getConfig({ fs: nodeFs, dir: this.rootDir, path: 'user.email' });
+            if (name && email) return { name, email };
+        } catch {
+            // Use the default if config is not available
+        }
+        return this.author;
     }
 
     /**
