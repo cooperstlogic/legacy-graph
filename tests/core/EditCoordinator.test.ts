@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { EditCoordinator, contentVersion, ifMatchSatisfied } from '../../src/core/EditCoordinator';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { EditCoordinator, contentVersion, ifMatchSatisfied, readVersioned } from '../../src/core/EditCoordinator';
 
 describe('contentVersion', () => {
     it('is a 20-char hex hash that changes with the content', () => {
@@ -56,5 +59,30 @@ describe('EditCoordinator', () => {
         expect(ec.modifiedBy('people/x.yaml', 'v2')).toBe('bob');
         expect(ec.modifiedBy('people/x.yaml', 'v3')).toBeNull();
         expect(ec.modifiedBy('people/y.yaml', 'v2')).toBeNull();
+    });
+});
+
+describe('readVersioned', () => {
+    it('reads files inside the root, and refuses paths that leave it', async () => {
+        const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'read-versioned-'));
+        try {
+            const root = path.join(parent, 'data');
+            fs.mkdirSync(path.join(root, 'people'), { recursive: true });
+            fs.writeFileSync(path.join(root, 'people', 'a.yaml'), 'inside');
+            fs.writeFileSync(path.join(parent, 'secret.txt'), 'outside');
+
+            expect(await readVersioned(root, path.join(root, 'people', 'a.yaml')))
+                .toEqual({ content: 'inside', version: contentVersion('inside') });
+            // A relative data dir (DATA_DIR=./data) gives relative file paths, both relative to
+            // the working directory, as path.join(dataDir, 'people', ...) builds them
+            const relRoot = path.relative(process.cwd(), root);
+            expect(await readVersioned(relRoot, path.join(relRoot, 'people', 'a.yaml')))
+                .toEqual({ content: 'inside', version: contentVersion('inside') });
+            expect(await readVersioned(root, path.join(root, 'people', '..', '..', 'secret.txt'))).toBeNull();
+            expect(await readVersioned(relRoot, path.join(relRoot, '..', 'secret.txt'))).toBeNull();
+            expect(await readVersioned(root, root)).toBeNull();
+        } finally {
+            fs.rmSync(parent, { recursive: true, force: true });
+        }
     });
 });

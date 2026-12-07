@@ -38,7 +38,7 @@ export async function loadFullPerson(
     if (!graph.hasNode(id)) return null;
     const slim = graph.getNodeAttributes(id).data as SlimPerson;
     const filePath = graphEngine.getFilePathForPerson(id) ?? path.join(dataDir, personKey(id));
-    const file = await readVersioned(filePath);
+    const file = await readVersioned(dataDir, filePath);
     let heavy: { scrapbook_md?: string; _gedcom?: Person['_gedcom'] } = {};
     if (file) {
         try {

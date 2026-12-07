@@ -1,6 +1,7 @@
 // src/core/EditCoordinator.ts — optimistic concurrency for person and story files (SPECIFICATION.md §5.5)
 import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
+import * as path from 'path';
 import { Mutex } from 'async-mutex';
 
 /**
@@ -11,10 +12,21 @@ export function contentVersion(content: string | Buffer): string {
     return createHash('sha256').update(content).digest('hex').slice(0, 20);
 }
 
-/** Read a file and its version, or null when it cannot be read. */
-export async function readVersioned(absPath: string): Promise<{ content: string; version: string } | null> {
+/**
+ * Read a file under `rootDir` (the data directory) and its version, or null when it cannot
+ * be read or `filePath` resolves outside `rootDir`. Both paths are absolute or relative to
+ * the working directory, as `path.join(dataDir, ...)` builds them.
+ */
+export async function readVersioned(
+    rootDir: string,
+    filePath: string,
+): Promise<{ content: string; version: string } | null> {
+    // Resolve-then-startsWith: the containment check CodeQL recognizes as a path sanitizer
+    const base = path.resolve(rootDir);
+    const target = path.resolve(filePath);
+    if (!target.startsWith(base + path.sep)) return null;
     try {
-        const content = await fs.readFile(absPath, 'utf8');
+        const content = await fs.readFile(target, 'utf8');
         return { content, version: contentVersion(content) };
     } catch {
         return null;

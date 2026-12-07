@@ -264,7 +264,7 @@ export async function storiesRoutes(server: FastifyInstance) {
         if (!filePath) return reply.status(404).send(STORY_NOT_FOUND);
 
         try {
-            const file = await readVersioned(filePath);
+            const file = await readVersioned(dataDir, filePath);
             if (!file) return reply.status(404).send(STORY_NOT_FOUND);
             const story = parseStory(id, file.content, file.version);
             setVersionHeaders(reply, file.version);
@@ -363,7 +363,7 @@ export async function storiesRoutes(server: FastifyInstance) {
 
         return editCoordinator.runExclusive(storyKey(id), async () => {
             // Load existing
-            const file = await readVersioned(filePath);
+            const file = await readVersioned(dataDir, filePath);
             if (!file) return reply.status(404).send(STORY_NOT_FOUND);
             let existing: { data: Record<string, unknown>; content: string } | null = null;
             try {
@@ -494,7 +494,7 @@ export async function storiesRoutes(server: FastifyInstance) {
         }
 
         return editCoordinator.runExclusive(storyKey(id), async () => {
-            const file = await readVersioned(filePath);
+            const file = await readVersioned(dataDir, filePath);
             if (!file) return reply.status(404).send(STORY_NOT_FOUND);
 
             // Remove asset file from disk (best-effort)
@@ -559,7 +559,7 @@ export async function storiesRoutes(server: FastifyInstance) {
         // Update story frontmatter to include the new asset. Re-read the story under its lock:
         // a save made while the file was uploading must not be overwritten.
         return editCoordinator.runExclusive(storyKey(id), async () => {
-            const file = await readVersioned(filePath);
+            const file = await readVersioned(dataDir, filePath);
             if (!file) return reply.status(404).send(STORY_NOT_FOUND);
             const { data: frontmatter, content } = matter(file.content);
             const currentAssets: string[] = Array.isArray(frontmatter.assets) ? frontmatter.assets : [];
