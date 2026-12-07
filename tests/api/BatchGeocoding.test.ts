@@ -380,6 +380,47 @@ describe('Batch Geocoding API', () => {
             expect(scanBody2.stats.alreadyResolved).toBeGreaterThan(scanBody.stats.alreadyResolved);
         });
 
+        it('leaves the graph and the file unchanged when the update is invalid', async () => {
+            const id = 'N_alice-smith-1900-test1234';
+            const filePath = path.join(dataDir, 'people', `${id}.yaml`);
+            const before = fs.readFileSync(filePath, 'utf8');
+
+            const res = await request.post('/api/geocoding/batch/apply').send({
+                updates: [{
+                    locationString: 'Fresno, California, USA',
+                    place: { name: 'Fresno', lat: 999, lng: -119.7871 },
+                    siteName: 'Bogus site',
+                }],
+            });
+            expect(res.status).toBeGreaterThanOrEqual(400);
+
+            expect(fs.readFileSync(filePath, 'utf8')).toBe(before);
+            const person = (await request.get(`/api/people/${id}`).expect(200)).body;
+            const birth = person.events.find((e: any) => e.id === 'evt-1');
+            expect(birth.location).toEqual({ name: 'Fresno, California, USA' });
+            expect(birth.site_name).toBeUndefined();
+        });
+
+        it('gives each updated event its own place object', async () => {
+            const scanBody = await startAndWaitForScan();
+            const fresnoResult = scanBody.results.find((r: any) => r.locationString === 'Fresno, California, USA');
+            const place = { ...fresnoResult.match.place };
+            delete place.resolvedAt;
+
+            await request.post('/api/geocoding/batch/apply').send({
+                updates: [{ locationString: 'Fresno, California, USA', place, siteName: null }],
+            }).expect(200);
+
+            // Editing one person's resolved place must not change the other's in memory.
+            const alice = (await request.get('/api/people/N_alice-smith-1900-test1234').expect(200)).body;
+            const aliceEvents = alice.events.map((e: any) => e.id === 'evt-1'
+                ? { ...e, location: { ...e.location, name: 'Fresno City' } } : e);
+            await request.put('/api/people/N_alice-smith-1900-test1234').send({ events: aliceEvents }).expect(200);
+
+            const bob = (await request.get('/api/people/N_bob-jones-1910-test5678').expect(200)).body;
+            expect(bob.events.find((e: any) => e.id === 'evt-3').location.name).toBe('Fresno');
+        });
+
         it('returns 400 for empty updates', async () => {
             await request.post('/api/geocoding/batch/apply').send({ updates: [] }).expect(400);
             await request.post('/api/geocoding/batch/apply').send({}).expect(400);
