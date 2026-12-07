@@ -591,7 +591,7 @@ A dense, 3-column layout. The most critical view in the application.
 │  Parents     │  │ Census 1880   │  │              │
 │    [Chip]    │  │ Story: "The.."│  │ [Scrapbook]  │
 │  Spouses     │  │ Death 1910    │  │              │
-│    [Chip]    │  └────────────────┘  │ [Raw YAML]   │
+│    [Chip]    │  └────────────────┘  │ [GEDCOM]     │
 │  Children    │                      │              │
 │    [Chip]    │  [+ Add Event]       │              │
 │  Siblings    │                      │              │
@@ -645,8 +645,8 @@ The integrated feed of life events, stories, and gaps. **Virtualized** — only 
 Tabbed panel with three tabs:
 
 1. **Assets**: Grid of thumbnails (from `/assets/` static delivery). Click to expand/lightbox. Drag-and-drop upload via `PUT /people/:id/media`. Each thumbnail uses `object-cover` within a square aspect-ratio container (crops to square). Lightbox/full-size view uses `object-contain` to show the full image without cropping. Each thumbnail has a **delete button (×)** — clicking opens a confirmation dialog ("Delete this file permanently? This cannot be undone."). On confirm, calls `DELETE /api/people/:id/media/:filename`; asset removed from YAML and binary deleted from disk. **Optimistic update**: on confirm, immediately remove the asset from the local React Query cache before the API response (reverts on error). If the deleted asset was the primary photo, the avatar in the Identity Panel must immediately fall back to generated initials — no page reload required.
-2. **Notebook**: Rendered Markdown view of `scrapbook_md` (lazy-loaded per spec 2.3B). In view mode, renders Markdown to HTML via `react-markdown` + `remark-gfm`, styled with Tailwind `prose` class. **Theme-aware prose**: use `prose-invert` only when dark mode is active. Click "Edit" button → plain `<textarea>` editor with Save/Cancel. Saves via `PUT /people/:id` with optimistic update.
-3. **Raw YAML**: Read-only syntax-highlighted view of the source YAML file. Useful for power users and debugging.
+2. **Notebook**: `scrapbook_md` (lazy-loaded per spec 2.3B) in a Milkdown Crepe editor (see 6.9.5), readonly until "Edit" is clicked; Save/Cancel while editing. Save reads the editor's current Markdown (not the debounced `onChange` state) and sends it via `PUT /people/:id`, then refetches the person. Content safety: see 7.3.
+3. **GEDCOM**: Read-only JSON view of `_gedcom` (unmapped tags preserved from GEDCOM import). Shows "No GEDCOM data available" when absent.
 
 #### **6.5.5 Event Editor**
 
@@ -1063,7 +1063,7 @@ Shared by both the History Log and Snapshots sections, and by the Person Detail 
   Post-restore: `queryClient.invalidateQueries(['person', personId])` — no full rebuild.
 
 #### **Person Detail — History Tab** (`client/src/features/people/PersonDetailPage.tsx`)
-A 4th tab added to the right Context Panel alongside Assets / Notebook / Raw YAML:
+A 4th tab added to the right Context Panel alongside Assets / Notebook / GEDCOM:
 
 - Backed by `usePersonHistory(personId, { limit: 10, offset })` → `GET /api/people/:id/history`.
 - Compact commit list (10/page; sized for the narrow panel).
