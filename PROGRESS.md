@@ -29,6 +29,7 @@
 | 5.9.4 | Roles: `role: admin \| editor \| viewer` per user in `auth.yaml` (absent = `admin`, so existing installs keep working); `auth:add-user --role` (first user admin, later editor). One `onRequest` role guard keyed on the matched route (`src/api/middleware/roles.ts`): `viewer` for reads, `editor` for writes, `admin` for GEDCOM replace import, rebuild, person deletion and asset-file deletion (route `config.role`; GEDCOM checks its multipart `mode` in the handler). Role read from `auth.yaml` per request; a token for a removed user gets 401. `GET /api/auth/session` returns `role`. Client hides controls by role (`usePermissions`) and toasts any 403. Tests: `tests/api/Roles.test.ts`, `tests/core/authUsers.test.ts`, `client/src/shared/api/auth.test.ts`, `tests/e2e/roles.test.ts`. See `SPECIFICATION.md §7.3`. |
 | 5.9.7 | Git commits by the signed-in user: `writeFile`/`removeFile`/`trackFile` take an optional author, defaulting to the request's user from an `AsyncLocalStorage` write context (`src/core/writeContext.ts`, opened per request before the auth guard). A batch splits into one commit per author (a path written by several goes to its last writer); author `<username> <email>` with optional `email` in `auth.yaml` (default `<username>@legacygraph.local`), committer the server identity. Tests: `tests/core/TransactionManager.test.ts`, `tests/api/GitAuthors.test.ts`. See `SPECIFICATION.md §7.1`. |
 | 5.9.9 | Session revocation: per-user `token_version` in `auth.yaml`, carried in the JWT (`tv`) and checked by `verifyToken`; a password or role change bumps it (CLI and API), so that user's sessions end at once; a removed user's token is rejected. `AuthStore` (`src/core/AuthStore.ts`) holds the live config: API changes apply in-process, on-disk changes (CLI, hand edits) are reloaded by mtime at most once a second, invalid files are ignored, and deleting the file never turns auth off while running. Sign out stays cookie-only. Tests: `tests/api/SessionRevocation.test.ts`, `tests/core/authUsers.test.ts`. See `SPECIFICATION.md §7.3`. |
+| 5.9.8 | In-app user management: admin-only `GET/POST /api/users`, `PATCH/DELETE /api/users/:username` (role, password reset, email, remove); `POST /api/auth/password` for anyone signed in (current password required, `400 WRONG_PASSWORD`, renews this session and ends the others). Same password rules as the CLI; usernames `[A-Za-z0-9._@-]{1,64}`; the last admin can't be removed or demoted (`409 LAST_ADMIN`); password endpoints rate-limited like login; changes go through `AuthStore.update` (serialized, atomic, 0600, never git) and apply without a restart; `409 AUTH_NOT_CONFIGURED` with auth off. Settings → Account (change password) and Settings → Users (admins). Tests: `tests/api/UserManagement.test.ts`, `tests/e2e/user-management.test.ts`. See `SPECIFICATION.md §7.3`. |
 
 ---
 
@@ -111,18 +112,21 @@ LegacyGraph should work as a shared instance where several people can edit, not 
 
 **Attribution & accounts:**
 7. ~~**Git history doesn't show who changed what.**~~ Done (5.9.7, see Completed Phases). Showing the author in the Settings git log and the person History tab waits for Phase 5.8, which builds those views.
-8. **Account management is manual.** Users are added by hand-editing `auth.yaml` with a bcrypt hash. Add user CRUD for admins and self-service password change.
+8. ~~**Account management is manual.**~~ Done (5.9.8, see Completed Phases): users were added by hand-editing `auth.yaml`.
 9. ~~**Sessions can't be revoked.**~~ Done (5.9.9, see Completed Phases): logout only cleared the cookie, and a JWT stayed valid until `session_expiry`.
 
 **Content safety:**
 10. ~~**Stored XSS via story / scrapbook Markdown is unverified.**~~ Done (SEC-2): Milkdown already escaped raw HTML and emptied `javascript:` links, but image sources kept `javascript:` and `data:image/svg+xml` URLs (now filtered by `safeImageSrc`), and uploaded SVGs opened directly from `/assets/` could run script on the app's origin (now sandboxed by CSP). `nosniff` added on every response.
 
-**Suggested order:** ~~5~~ → ~~4~~ → ~~7~~ → ~~9~~ → 8. Handoff prompt for the remaining items (plus the two open bugs from #167): `docs/multi-user-next-steps.md`. (`npm run auth:add-user` now covers adding users and changing passwords from the command line; item 8 is about doing it in the app.)
+All Phase 5.9 items are done. Still open for shared instances (verified while finishing 5.9):
+- **Editors can delete asset files through stories.** `DELETE /api/stories/:id/media/:filename` and `DELETE /api/stories/:id` unlink asset files from disk (the latter when no one else references them), while every other file deletion is admin-only. Git history keeps the files, so it is recoverable; decide whether these should only unlink for editors.
+- **Author shown in the git log UI** waits for Phase 5.8 (no git log or person History views exist yet).
+- **Phase 5.6** (private persons, guest mode) and the two unscheduled notes under Known Bugs.
 
 ### Phase 6 — Distribution & Deployment
 
 1. ~~Docker multi-stage build (frontend + backend).~~ Done, see Completed Phases (6.1).
 2. Electron desktop wrapper.
-3. CI/CD GitHub Action (Vitest + Playwright on PRs).
+3. ~~CI/CD GitHub Action (Vitest + Playwright on PRs).~~ Exists: `.github/workflows/ci.yml` runs on pull requests.
 4. "Living Surname" anonymization (requires Phase 5.6).
 5. GEDCOM Export UI (Command Palette trigger).

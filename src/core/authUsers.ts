@@ -9,7 +9,7 @@ import { randomBytes } from 'crypto';
 import bcrypt from 'bcryptjs';
 import { loadAuthConfig } from '../api/middleware/auth';
 import { writeAuthFile } from './AuthStore';
-import type { AuthConfig, Role } from '../schemas/AuthSchema';
+import { userRole, type AuthConfig, type AuthUser, type Role } from '../schemas/AuthSchema';
 
 export const MIN_PASSWORD_LENGTH = 12;
 const BCRYPT_ROUNDS = 12;
@@ -67,4 +67,128 @@ async function ensureGitignored(dataDir: string): Promise<void> {
     if (lines.includes(GITIGNORE_ENTRY) || lines.includes(`/${GITIGNORE_ENTRY}`)) return;
     const prefix = content === '' || content.endsWith('\n') ? content : `${content}\n`;
     await fs.writeFile(gitignorePath, `${prefix}${GITIGNORE_ENTRY}\n`);
+}
+
+// ── In-app user management (SPECIFICATION.md §7.3 User management) ───────────────────
+// Pure operations on a config: each returns the new config, or throws UserError.
+
+export const USERNAME_PATTERN = /^[A-Za-z0-9._@-]{1,64}$/;
+
+export class UserError extends Error {
+    constructor(readonly status: number, readonly code: string, message: string) {
+        super(message);
+    }
+}
+
+/** What the API shows of a user: never the hash or token version. */
+export function publicUser(user: AuthUser): { username: string; role: Role; email: string | null } {
+    return { username: user.username, role: userRole(user), email: user.email ?? null };
+}
+
+function checkPassword(password: unknown): string {
+    if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+        throw new UserError(400, 'VALIDATION_ERROR', `The password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+    }
+    return password;
+}
+
+function checkRole(role: unknown): Role {
+    if (role !== 'admin' && role !== 'editor' && role !== 'viewer') {
+        throw new UserError(400, 'VALIDATION_ERROR', 'The role must be admin, editor or viewer.');
+    }
+    return role;
+}
+
+function checkEmail(email: unknown): string | undefined {
+    if (email === null || email === undefined || email === '') return undefined;
+    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+$/.test(email)) {
+        throw new UserError(400, 'VALIDATION_ERROR', 'The email address is not valid.');
+    }
+    return email;
+}
+
+function findIndex(config: AuthConfig, username: string): number {
+    const index = config.users.findIndex(u => u.username === username);
+    if (index < 0) throw new UserError(404, 'USER_NOT_FOUND', `No user named ${username}.`);
+    return index;
+}
+
+function assertAnAdminRemains(users: AuthUser[]): void {
+    if (!users.some(u => userRole(u) === 'admin')) {
+        throw new UserError(409, 'LAST_ADMIN', 'There must always be at least one admin.');
+    }
+}
+
+export async function addUser(
+    config: AuthConfig,
+    input: { username?: unknown; password?: unknown; role?: unknown; email?: unknown },
+): Promise<{ config: AuthConfig; user: AuthUser }> {
+    const username = typeof input.username === 'string' ? input.username.trim() : '';
+    if (!USERNAME_PATTERN.test(username)) {
+        throw new UserError(400, 'VALIDATION_ERROR', 'Usernames are 1–64 letters, digits, ".", "_", "@" or "-".');
+    }
+    const password = checkPassword(input.password);
+    const role = checkRole(input.role);
+    const email = checkEmail(input.email);
+    if (config.users.some(u => u.username === username)) {
+        throw new UserError(409, 'USER_EXISTS', `There is already a user named ${username}.`);
+    }
+    const user: AuthUser = {
+        username,
+        password_hash: await bcrypt.hash(password, BCRYPT_ROUNDS),
+        role,
+        ...(email ? { email } : {}),
+    };
+    return { config: { ...config, users: [...config.users, user] }, user };
+}
+
+export async function updateUser(
+    config: AuthConfig,
+    username: string,
+    input: { role?: unknown; password?: unknown; email?: unknown },
+): Promise<{ config: AuthConfig; user: AuthUser }> {
+    const index = findIndex(config, username);
+    const user: AuthUser = { ...config.users[index] };
+    let revoke = false;
+    if (input.role !== undefined) {
+        const role = checkRole(input.role);
+        if (role !== userRole(user)) revoke = true;
+        user.role = role;
+    }
+    if (input.password !== undefined) {
+        user.password_hash = await bcrypt.hash(checkPassword(input.password), BCRYPT_ROUNDS);
+        revoke = true;
+    }
+    if (input.email !== undefined) {
+        const email = checkEmail(input.email);
+        if (email) user.email = email;
+        else delete user.email;
+    }
+    if (revoke) user.token_version = (user.token_version ?? 0) + 1;
+    const users = config.users.map((u, i) => (i === index ? user : u));
+    assertAnAdminRemains(users);
+    return { config: { ...config, users }, user };
+}
+
+export function removeUser(config: AuthConfig, username: string): { config: AuthConfig } {
+    const index = findIndex(config, username);
+    const users = config.users.filter((_, i) => i !== index);
+    assertAnAdminRemains(users);
+    if (users.length === 0) throw new UserError(409, 'LAST_ADMIN', 'There must always be at least one admin.');
+    return { config: { ...config, users } };
+}
+
+/** A user changing their own password: the current one must match. */
+export async function changeOwnPassword(
+    config: AuthConfig,
+    username: string,
+    currentPassword: unknown,
+    newPassword: unknown,
+): Promise<{ config: AuthConfig; user: AuthUser }> {
+    const index = findIndex(config, username);
+    const existing = config.users[index];
+    if (typeof currentPassword !== 'string' || !(await bcrypt.compare(currentPassword, existing.password_hash))) {
+        throw new UserError(400, 'WRONG_PASSWORD', 'The current password is not right.');
+    }
+    return updateUser(config, username, { password: newPassword });
 }

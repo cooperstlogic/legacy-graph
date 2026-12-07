@@ -15,6 +15,8 @@ import {
     DialogDescription,
 } from '@/shared/ui/dialog';
 import { BatchGeocodePanel } from '@/features/settings/BatchGeocodePanel';
+import { AccountPanel } from '@/features/settings/AccountPanel';
+import { UsersPanel } from '@/features/settings/UsersPanel';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import {
     RefreshCw, Camera, Loader2, Server, Database, Clock, Activity,
@@ -193,6 +195,10 @@ export function SettingsPage() {
                     </Button>
                 </div>
             </div>
+
+            {/* Account and user management (signed-in instances only) */}
+            <AccountPanel />
+            <UsersPanel />
 
             {/* Cache Management */}
             {canEdit && <div className="space-y-4 border-t border-border pt-6">

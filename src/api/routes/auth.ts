@@ -1,6 +1,9 @@
-import { FastifyInstance, FastifyRequest } from 'fastify';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { authenticateUser, issueToken, verifyToken } from '../middleware/auth';
 import { userRole } from '../../schemas/AuthSchema';
+import { changeOwnPassword } from '../../core/authUsers';
+import { requestUsername } from '../versioning';
+import { sendUserError } from './users';
 import type { AppInstance } from '../types';
 
 const isProduction = process.env.NODE_ENV === 'production';
@@ -9,6 +12,15 @@ const isProduction = process.env.NODE_ENV === 'production';
  *  honours X-Forwarded-Proto only from a proxy listed in TRUST_PROXY. */
 function isSecure(request: FastifyRequest): boolean {
     return isProduction || request.protocol === 'https';
+}
+
+function setSessionCookie(request: FastifyRequest, reply: FastifyReply, token: string): void {
+    reply.setCookie('token', token, {
+        httpOnly: true,
+        path: '/',
+        sameSite: 'strict',
+        secure: isSecure(request)
+    });
 }
 
 export async function authRoutes(server: FastifyInstance) {
@@ -46,15 +58,7 @@ export async function authRoutes(server: FastifyInstance) {
             });
         }
 
-        const token = issueToken(authConfig, authenticatedUser);
-
-        reply.setCookie('token', token, {
-            httpOnly: true,
-            path: '/',
-            sameSite: 'strict',
-            secure: isSecure(request)
-        });
-
+        setSessionCookie(request, reply, issueToken(authConfig, authenticatedUser));
         return { message: 'Login successful', username: authenticatedUser };
     });
 
@@ -79,5 +83,27 @@ export async function authRoutes(server: FastifyInstance) {
         const decoded = token ? verifyToken(authStore.config, token) : null;
         const user = decoded ? authStore.findUser(decoded.username) : undefined;
         return { authEnabled: true, username: user?.username ?? null, role: user ? userRole(user) : null };
+    });
+
+    // Any signed-in user changes their own password. Ends their other sessions and renews
+    // this one. A wrong current password is 400, since 401 would mean "signed out".
+    server.post<{ Body: { currentPassword?: unknown; newPassword?: unknown } }>('/api/auth/password', {
+        config: { role: 'viewer', rateLimit: { max: 10, timeWindow: '1 minute' } },
+    }, async (request, reply) => {
+        const username = requestUsername(request);
+        if (!authStore || !username) {
+            return reply.status(409).send({ error: 'Login is not set up on this server', code: 'AUTH_NOT_CONFIGURED' });
+        }
+        try {
+            const { currentPassword, newPassword } = request.body ?? {};
+            await authStore.update(async config => ({
+                config: (await changeOwnPassword(config, username, currentPassword, newPassword)).config,
+                result: null,
+            }));
+            setSessionCookie(request, reply, issueToken(authStore.config, username));
+            return { message: 'Password changed' };
+        } catch (err) {
+            return sendUserError(reply, err);
+        }
     });
 }

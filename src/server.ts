@@ -18,6 +18,7 @@ import { registerRoleGuard } from './api/middleware/roles';
 import { runWithWriteContext } from './core/writeContext';
 import { systemRoutes } from './api/routes/system';
 import { authRoutes } from './api/routes/auth';
+import { usersRoutes } from './api/routes/users';
 import { searchRoutes } from './api/routes/search';
 import { peopleRoutes } from './api/routes/people';
 import { gedcomRoutes } from './api/routes/gedcom';
@@ -236,6 +237,7 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     // Register route plugins
     await server.register(systemRoutes);
     await server.register(authRoutes);
+    await server.register(usersRoutes);
     await server.register(searchRoutes);
     await server.register(peopleRoutes);
     await server.register(gedcomRoutes);

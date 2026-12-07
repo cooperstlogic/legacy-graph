@@ -6,6 +6,7 @@
 // a deleted one never turns auth off while the server runs.
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { Mutex } from 'async-mutex';
 import { loadAuthConfig } from '../api/middleware/auth';
 import { dumpYaml } from './yaml';
 import type { AuthConfig, AuthUser } from '../schemas/AuthSchema';
@@ -35,6 +36,7 @@ async function mtimeOf(file: string): Promise<number | null> {
 export class AuthStore {
     private lastCheck = 0;
     private refreshing: Promise<void> | null = null;
+    private readonly writeLock = new Mutex();
 
     private constructor(
         private readonly dataDir: string,
@@ -84,6 +86,20 @@ export class AuthStore {
                 err instanceof Error ? err.message : err);
             this.mtimeMs = mtime; // don't log again until it changes
         }
+    }
+
+    /**
+     * Change the config: serialized, applied to the latest file on disk, written and
+     * enforced at once. `change` may throw to abort without writing.
+     */
+    async update<T>(change: (config: AuthConfig) => Promise<{ config: AuthConfig; result: T }>): Promise<T> {
+        return this.writeLock.runExclusive(async () => {
+            this.lastCheck = 0;
+            await this.refresh();
+            const { config, result } = await change(this.current);
+            await this.save(config);
+            return result;
+        });
     }
 
     /** Write a new config (atomically, 0600) and enforce it at once. */
