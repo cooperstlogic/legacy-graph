@@ -88,8 +88,6 @@ test.describe('Stories', () => {
 
             await page.keyboard.type(' second');
             await expect(editor).toContainText('Original body first second');
-            // Let Milkdown's onChange debounce report the second edit before the save returns.
-            await page.waitForTimeout(500);
             releaseFirstPut();
 
             await expect.poll(async () => (await getStory(request, id)).content, { timeout: 15_000 })

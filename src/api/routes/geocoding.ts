@@ -377,7 +377,7 @@ export async function geocodingRoutes(server: FastifyInstance) {
                     const originalLocations = { ...(gedcom.original_locations as Record<string, string> | undefined) };
                     const resolvedAt = new Date().toISOString();
 
-                    let personModified = false;
+                    let personEventsUpdated = 0;
                     const events = loaded.person.events.map(event => {
                         if (!event.location || event.location.resolvedAt) return event;
                         const locStr = event.location.name;
@@ -385,16 +385,16 @@ export async function geocodingRoutes(server: FastifyInstance) {
 
                         const update = updateMap.get(locStr)!;
                         originalLocations[event.id] = locStr;
-                        personModified = true;
-                        eventsUpdated++;
+                        personEventsUpdated++;
+                        const place = structuredClone(update.place);
                         return {
                             ...event,
-                            location: { ...update.place, resolvedAt: update.place.resolvedAt ?? resolvedAt },
+                            location: { ...place, resolvedAt: place.resolvedAt ?? resolvedAt },
                             ...(update.siteName && !event.site_name ? { site_name: update.siteName } : {}),
                         };
                     });
 
-                    if (personModified) {
+                    if (personEventsUpdated > 0) {
                         const currentPerson = {
                             ...loaded.person,
                             events,
@@ -407,6 +407,7 @@ export async function geocodingRoutes(server: FastifyInstance) {
                             personId, oldSlim, currentPerson, requestUsername(request));
 
                         updatedPeople++;
+                        eventsUpdated += personEventsUpdated;
                     }
                 });
             }
