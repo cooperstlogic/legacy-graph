@@ -3,14 +3,15 @@ import * as nodeFs from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import matter from 'gray-matter';
-import { dumpYaml } from '../../core/yaml';
 import { pipeline } from 'stream/promises';
 import { AssetMetadataSchema } from '../../schemas/AssetSchema';
-import { type Person, PersonSchema, type SlimPerson, toSlimPerson } from '../../schemas/PersonSchema';
+import { type Person, PersonSchema, type SlimPerson } from '../../schemas/PersonSchema';
 import type { AppInstance } from '../types';
 import { loadAssetIndex, saveAssetIndex, upsertAssetEntry, extractExifDate, reverseGeocodeExifGps } from '../../core/assetMetaUtils';
 import type { Place } from '../../schemas/PlaceSchema';
 import { safeChildPath } from '../../core/safePath';
+import { contentVersion } from '../../core/EditCoordinator';
+import { loadFullPerson, personKey, requestUsername, setVersionHeaders, storyKey, writePersonFile } from '../versioning';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.heif', '.tiff', '.tif', '.svg']);
 const ALLOWED_EXTS = new Set([...IMAGE_EXTS, '.pdf', '.txt', '.md']);
@@ -42,7 +43,9 @@ function isImage(filename: string): boolean {
 
 
 export async function assetsRoutes(server: FastifyInstance) {
-    const { graphEngine, txManager, dataDir } = (server as AppInstance).appServices;
+    const { graphEngine, txManager, dataDir, editCoordinator } = (server as AppInstance).appServices;
+    const writePerson = (id: string, oldSlim: SlimPerson | null, person: Person, username: string | null) =>
+        writePersonFile({ graphEngine, txManager, editCoordinator, dataDir }, id, oldSlim, person, username);
     const assetsDir = path.join(dataDir, 'assets');
     const storiesDir = path.join(dataDir, 'stories');
 
@@ -345,44 +348,38 @@ export async function assetsRoutes(server: FastifyInstance) {
             const affectedPersonIds = new Set([...people, ...events.map(e => e.personId)]);
 
             for (const personId of affectedPersonIds) {
-                if (!graph.hasNode(personId)) continue;
-
-                const slimData = graph.getNodeAttributes(personId).data as SlimPerson;
-                const heavyFields = await graphEngine.loadHeavyFields(personId);
-                const fullPerson: Person = {
-                    ...slimData,
-                    scrapbook_md: heavyFields?.scrapbook_md ?? '',
-                    _gedcom: heavyFields?._gedcom,
-                };
-
-                fullPerson.assets = fullPerson.assets.filter(a => a !== filename);
-                fullPerson.events = fullPerson.events.map(e => ({
-                    ...e,
-                    assets: e.assets.filter(a => a !== filename),
-                }));
-                fullPerson.last_modified = new Date().toISOString();
-
-                const primaryName = fullPerson.names?.[0];
-                const label = primaryName ? `${primaryName.first} ${primaryName.last}` : personId;
-                await txManager.writeFile(path.join('people', `${personId}.yaml`), dumpYaml(fullPerson), label);
-
-                const newSlim = toSlimPerson(fullPerson);
-                graph.setNodeAttribute(personId, 'data', newSlim);
-                graphEngine.applyWriteSideEffects(personId, slimData, newSlim, fullPerson.scrapbook_md || '');
+                await editCoordinator.runExclusive(personKey(personId), async () => {
+                    const loaded = await loadFullPerson(graphEngine, dataDir, personId);
+                    if (!loaded) return;
+                    const fullPerson: Person = {
+                        ...loaded.person,
+                        assets: loaded.person.assets.filter(a => a !== filename),
+                        events: loaded.person.events.map(e => ({
+                            ...e,
+                            assets: e.assets.filter(a => a !== filename),
+                        })),
+                        last_modified: new Date().toISOString(),
+                    };
+                    await writePerson(personId, loaded.slim, fullPerson, requestUsername(request));
+                });
             }
 
             for (const storyId of stories) {
                 const storyFilePath = path.join(storiesDir, `${storyId}.md`);
-                try {
-                    const raw = await fs.readFile(storyFilePath, 'utf8');
-                    const parsed = matter(raw);
-                    if (Array.isArray(parsed.data.assets)) {
-                        parsed.data.assets = (parsed.data.assets as string[]).filter(a => a !== filename);
-                        await txManager.writeFile(path.join('stories', `${storyId}.md`), matter.stringify(parsed.content, parsed.data), `story ${storyId}`);
-                        // The watcher skips self-writes, so update the story node here
-                        await graphEngine.applyStoryWriteSideEffects(storyFilePath);
-                    }
-                } catch { /* skip if story missing */ }
+                await editCoordinator.runExclusive(storyKey(storyId), async () => {
+                    try {
+                        const raw = await fs.readFile(storyFilePath, 'utf8');
+                        const parsed = matter(raw);
+                        if (Array.isArray(parsed.data.assets)) {
+                            parsed.data.assets = (parsed.data.assets as string[]).filter(a => a !== filename);
+                            const text = matter.stringify(parsed.content, parsed.data);
+                            await txManager.writeFile(storyKey(storyId), text, `story ${storyId}`);
+                            editCoordinator.recordWrite(storyKey(storyId), contentVersion(text), requestUsername(request));
+                            // The watcher skips self-writes, so update the story node here
+                            await graphEngine.applyStoryWriteSideEffects(storyFilePath);
+                        }
+                    } catch { /* skip if story missing */ }
+                });
             }
         }
 
@@ -469,35 +466,31 @@ export async function assetsRoutes(server: FastifyInstance) {
                 ...(exifGps && { location: exifGps }),
             }, txManager);
 
-            const heavyFields = await graphEngine.loadHeavyFields(id);
-            const fullPerson: Person = {
-                ...slimData,
-                scrapbook_md: heavyFields?.scrapbook_md ?? '',
-                _gedcom: heavyFields?._gedcom,
-            };
-
-            fullPerson.events = fullPerson.events.map((e, i) =>
-                i === eventIdx
-                    ? { ...e, assets: [...e.assets, uniqueFilename] }
-                    : e
-            );
-            // Also link the uploaded file to the person's top-level assets[] (idempotent)
-            if (!fullPerson.assets.includes(uniqueFilename)) {
-                fullPerson.assets = [...fullPerson.assets, uniqueFilename];
+            // Read the person only now, under its lock: the upload may have taken a while
+            const written = await editCoordinator.runExclusive(personKey(id), async () => {
+                const loaded = await loadFullPerson(graphEngine, dataDir, id);
+                if (!loaded || !loaded.person.events.some(e => e.id === eventId)) return null;
+                const fullPerson: Person = {
+                    ...loaded.person,
+                    events: loaded.person.events.map(e =>
+                        e.id === eventId ? { ...e, assets: [...e.assets, uniqueFilename] } : e
+                    ),
+                    // Also link the uploaded file to the person's top-level assets[] (idempotent)
+                    assets: loaded.person.assets.includes(uniqueFilename)
+                        ? loaded.person.assets
+                        : [...loaded.person.assets, uniqueFilename],
+                    last_modified: new Date().toISOString(),
+                };
+                PersonSchema.parse(fullPerson);
+                const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
+                return { fullPerson, version, previous: loaded.version };
+            });
+            if (!written) {
+                return reply.status(404).send({ error: 'Event not found', code: 'EVENT_NOT_FOUND' });
             }
-            fullPerson.last_modified = new Date().toISOString();
 
-            PersonSchema.parse(fullPerson);
-
-            const primaryName = fullPerson.names?.[0];
-            const label = primaryName ? `${primaryName.first} ${primaryName.last}` : id;
-            await txManager.writeFile(path.join('people', `${id}.yaml`), dumpYaml(fullPerson), label);
-
-            const newSlim = toSlimPerson(fullPerson);
-            graph.setNodeAttribute(id, 'data', newSlim);
-            graphEngine.applyWriteSideEffects(id, slimData, newSlim, fullPerson.scrapbook_md || '');
-
-            return { filename: uniqueFilename, events: fullPerson.events };
+            setVersionHeaders(reply, written.version, written.previous);
+            return { filename: uniqueFilename, events: written.fullPerson.events, _version: written.version };
         }
     );
 
@@ -596,32 +589,26 @@ export async function assetsRoutes(server: FastifyInstance) {
             return reply.status(400).send({ error: 'Asset file not found on disk', code: 'ASSET_NOT_FOUND' });
         }
 
-        const slimData = graph.getNodeAttributes(id).data as SlimPerson;
-        const heavyFields = await graphEngine.loadHeavyFields(id);
-        const fullPerson: Person = {
-            ...slimData,
-            scrapbook_md: heavyFields?.scrapbook_md ?? '',
-            _gedcom: heavyFields?._gedcom,
-        };
-
-        // Idempotent
-        if (fullPerson.assets.includes(filename)) {
-            return { assets: fullPerson.assets };
+        const result = await editCoordinator.runExclusive(personKey(id), async () => {
+            const loaded = await loadFullPerson(graphEngine, dataDir, id);
+            if (!loaded) return null;
+            // Idempotent
+            if (loaded.person.assets.includes(filename)) {
+                return { assets: loaded.person.assets, version: loaded.version, previous: null };
+            }
+            const fullPerson: Person = {
+                ...loaded.person,
+                assets: [...loaded.person.assets, filename],
+                last_modified: new Date().toISOString(),
+            };
+            PersonSchema.parse(fullPerson);
+            const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
+            return { assets: fullPerson.assets, version, previous: loaded.version };
+        });
+        if (!result) {
+            return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
         }
-
-        fullPerson.assets = [...fullPerson.assets, filename];
-        fullPerson.last_modified = new Date().toISOString();
-
-        PersonSchema.parse(fullPerson);
-
-        const primaryName = fullPerson.names?.[0];
-        const label = primaryName ? `${primaryName.first} ${primaryName.last}` : id;
-        await txManager.writeFile(path.join('people', `${id}.yaml`), dumpYaml(fullPerson), label);
-
-        const newSlim = toSlimPerson(fullPerson);
-        graph.setNodeAttribute(id, 'data', newSlim);
-        graphEngine.applyWriteSideEffects(id, slimData, newSlim, fullPerson.scrapbook_md || '');
-
-        return { assets: fullPerson.assets };
+        if (result.version) setVersionHeaders(reply, result.version, result.previous);
+        return { assets: result.assets, _version: result.version };
     });
 }

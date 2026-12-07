@@ -3,7 +3,6 @@ import { generatePersonId } from '../../utils/idGenerator';
 import * as nodeFs from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { dumpYaml } from '../../core/yaml';
 import matter from 'gray-matter';
 import { pipeline } from 'stream/promises';
 import { Person, PersonSchema, SlimPerson, toSlimPerson } from '../../schemas/PersonSchema';
@@ -12,6 +11,8 @@ import { invalidateComputed } from '../../core/GraphLogic';
 import type { AppInstance } from '../types';
 import { safeChildPath } from '../../core/safePath';
 import { loadAssetIndex, saveAssetIndex, upsertAssetEntry, extractExifDate, reverseGeocodeExifGps } from '../../core/assetMetaUtils';
+import { ifMatchSatisfied } from '../../core/EditCoordinator';
+import { loadFullPerson, personKey, requestUsername, setVersionHeaders, writePersonFile } from '../versioning';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.heif', '.tiff', '.tif', '.svg']);
 const ALLOWED_EXTS = new Set([...IMAGE_EXTS, '.pdf', '.txt', '.md']);
@@ -26,7 +27,34 @@ const isAllowedFile = (filename: string, mimetype: string) => {
 };
 
 export async function peopleRoutes(server: FastifyInstance) {
-    const { graphEngine, txManager, dataDir } = (server as AppInstance).appServices;
+    const { graphEngine, txManager, dataDir, editCoordinator } = (server as AppInstance).appServices;
+
+    /** Person as `GET /api/people/:id` returns it (default timeline), for 409 bodies. */
+    const personResponse = async (id: string, timeline?: TimelineItem[] | PaginatedTimeline) => {
+        const loaded = await loadFullPerson(graphEngine, dataDir, id);
+        if (!loaded) return null;
+        const graph = graphEngine.getGraph();
+        const computed = graph.getNodeAttributes(id)._computed || {
+            currentSpouse: null,
+            siblings: [],
+            children: [],
+            allSpouses: []
+        };
+        return {
+            body: {
+                ...loaded.slim,
+                scrapbook_md: loaded.person.scrapbook_md ?? '',
+                _gedcom: loaded.person._gedcom,
+                _computed: computed,
+                timeline: timeline ?? sliceTimeline(graph, id),
+                _version: loaded.version,
+            },
+            version: loaded.version,
+        };
+    };
+
+    const writePerson = (id: string, oldSlim: SlimPerson | null, person: Person, username: string | null) =>
+        writePersonFile({ graphEngine, txManager, editCoordinator, dataDir }, id, oldSlim, person, username);
 
     server.get<{
         Querystring: { limit?: string; offset?: string; sort?: string; order?: string }
@@ -120,18 +148,6 @@ export async function peopleRoutes(server: FastifyInstance) {
             });
         }
 
-        const nodeData = graph.getNodeAttributes(id);
-        const slimPerson = nodeData.data;
-
-        const computed = nodeData._computed || {
-            currentSpouse: null,
-            siblings: [],
-            children: [],
-            allSpouses: []
-        };
-
-        const heavyFields = await graphEngine.loadHeavyFields(id);
-
         let timeline: TimelineItem[] | PaginatedTimeline;
         if (limitStr !== undefined || offsetStr !== undefined) {
             const limit = limitStr ? parseInt(limitStr, 10) : 50;
@@ -155,13 +171,12 @@ export async function peopleRoutes(server: FastifyInstance) {
             timeline = sliceTimeline(graph, id);
         }
 
-        return {
-            ...slimPerson,
-            scrapbook_md: heavyFields?.scrapbook_md ?? '',
-            _gedcom: heavyFields?._gedcom,
-            _computed: computed,
-            timeline
-        };
+        const response = await personResponse(id, timeline);
+        if (!response) {
+            return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
+        }
+        if (response.version) setVersionHeaders(reply, response.version);
+        return response.body;
     });
 
     server.post<{
@@ -199,19 +214,23 @@ export async function peopleRoutes(server: FastifyInstance) {
                 _gedcom: body._gedcom,
             });
 
-            const relativePath = path.join('people', `${newPerson.id}.yaml`);
-            const primaryName = newPerson.names[0];
-            const label = `${primaryName.first} ${primaryName.last}`;
-            await txManager.writeFile(relativePath, dumpYaml(newPerson), label);
-
+            const relativePath = personKey(newPerson.id);
             const graph = graphEngine.getGraph();
-            const slim = toSlimPerson(newPerson);
-            graph.addNode(newPerson.id, { type: 'person', data: slim });
+            graph.addNode(newPerson.id, { type: 'person', data: toSlimPerson(newPerson) });
             graphEngine.registerPersonFile(newPerson.id, path.join(dataDir, relativePath));
+            let version: string;
+            try {
+                version = await editCoordinator.runExclusive(relativePath, () =>
+                    writePerson(newPerson.id, null, newPerson, requestUsername(request)));
+            } catch (writeError) {
+                // No file was written: take the person back out of the graph
+                if (graph.hasNode(newPerson.id)) graph.dropNode(newPerson.id);
+                graphEngine.unregisterPersonFile(newPerson.id);
+                throw writeError;
+            }
 
-            graphEngine.applyWriteSideEffects(newPerson.id, null, slim, newPerson.scrapbook_md || '');
-
-            return reply.status(201).send(newPerson);
+            setVersionHeaders(reply, version);
+            return reply.status(201).send({ ...newPerson, _version: version });
         } catch (error: unknown) {
             console.error('[API] Error creating person:', error);
             return reply.status(400).send({
@@ -237,50 +256,59 @@ export async function peopleRoutes(server: FastifyInstance) {
             });
         }
 
-        try {
-            const oldSlim = graph.getNodeAttributes(id).data as SlimPerson;
+        const relativePath = personKey(id);
+        return editCoordinator.runExclusive(relativePath, async () => {
+            const loaded = await loadFullPerson(graphEngine, dataDir, id);
+            if (!loaded) {
+                return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
+            }
+            const { person: currentPerson, slim: oldSlim, version: previous } = loaded;
 
-            // Load heavy fields so we can reconstruct the full person before merging
-            const heavyFields = await graphEngine.loadHeavyFields(id);
-            const currentPerson: Person = {
-                ...oldSlim,
-                scrapbook_md: heavyFields?.scrapbook_md ?? '',
-                _gedcom: heavyFields?._gedcom,
-            };
+            // An unreadable file (previous null) matches only `If-Match: *`
+            if (!ifMatchSatisfied(request.headers['if-match'], previous)) {
+                const current = await personResponse(id);
+                return reply.status(409).send({
+                    error: 'This person was changed by someone else since you loaded it',
+                    code: 'CONFLICT',
+                    current: current?.body,
+                    current_version: previous,
+                    modified_by: previous ? editCoordinator.modifiedBy(relativePath, previous) : null,
+                    modified_at: currentPerson.last_modified ?? null,
+                });
+            }
 
-            // Merge the incoming patch with the existing full person, then validate.
-            // Strip immutable fields from patch to prevent id/filename mismatches.
-            const { id: _pid, created: _pc, version: _pv, ...safePatch } = patch as Record<string, unknown>;
-            const merged: Person = {
-                ...currentPerson,
-                ...safePatch,
-                id,
-                created: currentPerson.created,
-                version: currentPerson.version,
-                last_modified: new Date().toISOString(),
-            };
+            try {
+                // Merge the incoming patch with the existing full person, then validate.
+                // Strip immutable fields from patch to prevent id/filename mismatches, and
+                // response-only fields (§5.5) so they never reach the YAML.
+                const {
+                    id: _pid, created: _pc, version: _pv,
+                    _version: _v, _computed: _c, timeline: _t,
+                    ...safePatch
+                } = patch as Record<string, unknown>;
+                const merged: Person = {
+                    ...currentPerson,
+                    ...safePatch,
+                    id,
+                    created: currentPerson.created,
+                    version: currentPerson.version,
+                    last_modified: new Date().toISOString(),
+                };
 
-            PersonSchema.parse(merged);
+                PersonSchema.parse(merged);
 
-            const relativePath = path.join('people', `${id}.yaml`);
-            const primaryName = merged.names?.[0];
-            const label = primaryName ? `${primaryName.first} ${primaryName.last}` : id;
-            await txManager.writeFile(relativePath, dumpYaml(merged), label);
-
-            const newSlim = toSlimPerson(merged);
-            graph.setNodeAttribute(id, 'data', newSlim);
-
-            graphEngine.applyWriteSideEffects(id, oldSlim, newSlim, merged.scrapbook_md || '');
-
-            return merged;
-        } catch (error: unknown) {
-            console.error('[API] Error updating person:', error);
-            return reply.status(400).send({
-                error: 'Invalid person data',
-                code: 'VALIDATION_ERROR',
-                details: error instanceof Error ? error.message : String(error)
-            });
-        }
+                const version = await writePerson(id, oldSlim, merged, requestUsername(request));
+                setVersionHeaders(reply, version, previous);
+                return { ...merged, _version: version };
+            } catch (error: unknown) {
+                console.error('[API] Error updating person:', error);
+                return reply.status(400).send({
+                    error: 'Invalid person data',
+                    code: 'VALIDATION_ERROR',
+                    details: error instanceof Error ? error.message : String(error)
+                });
+            }
+        });
     });
 
     // DELETE /api/people/:id — remove a person and their assets
@@ -406,32 +434,27 @@ export async function peopleRoutes(server: FastifyInstance) {
                 ...(exifGps && { location: exifGps }),
             }, txManager);
 
-            const heavyFields = await graphEngine.loadHeavyFields(id);
-            const slimData = graph.getNodeAttributes(id).data;
-
-            const fullPerson: Person = {
-                ...slimData,
-                scrapbook_md: heavyFields?.scrapbook_md ?? '',
-                _gedcom: heavyFields?._gedcom,
-            } as Person;
-
-            if (!fullPerson.assets.includes(uniqueFilename)) {
-                fullPerson.assets.push(uniqueFilename);
+            // Read the person only now, under its lock: the upload may have taken a while
+            const written = await editCoordinator.runExclusive(personKey(id), async () => {
+                const loaded = await loadFullPerson(graphEngine, dataDir, id);
+                if (!loaded) return null;
+                const fullPerson = { ...loaded.person, assets: [...loaded.person.assets] };
+                if (!fullPerson.assets.includes(uniqueFilename)) {
+                    fullPerson.assets.push(uniqueFilename);
+                }
+                fullPerson.last_modified = new Date().toISOString();
+                const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
+                return { fullPerson, version, previous: loaded.version };
+            });
+            if (!written) {
+                return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
             }
 
-            fullPerson.last_modified = new Date().toISOString();
-
-            const personRelPath = path.join('people', `${id}.yaml`);
-            const primaryName = fullPerson.names?.[0];
-            const label = primaryName ? `${primaryName.first} ${primaryName.last}` : id;
-            await txManager.writeFile(personRelPath, dumpYaml(fullPerson), label);
-
-            graph.setNodeAttribute(id, 'data', toSlimPerson(fullPerson));
-            invalidateComputed(graphEngine.getGraph(), id);
-
+            setVersionHeaders(reply, written.version, written.previous);
             return {
                 filename: uniqueFilename,
-                assets: fullPerson.assets
+                assets: written.fullPerson.assets,
+                _version: written.version,
             };
         } catch (error: unknown) {
             if (error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'FST_INVALID_MULTIPART_CONTENT_TYPE') {
@@ -465,36 +488,28 @@ export async function peopleRoutes(server: FastifyInstance) {
             });
         }
 
-        const heavyFields = await graphEngine.loadHeavyFields(id);
-        const slimData = graph.getNodeAttributes(id).data as SlimPerson;
-        const fullPerson: Person = {
-            ...slimData,
-            scrapbook_md: heavyFields?.scrapbook_md ?? '',
-            _gedcom: heavyFields?._gedcom,
-        } as Person;
-
         // assets[] is client-supplied, so membership alone doesn't make the name safe to unlink
         const assetPath = safeChildPath(path.join(dataDir, 'assets'), filename);
-        if (!assetPath || !fullPerson.assets.includes(filename)) {
+
+        // Unlink from person.assets[] and persist
+        const unlinked = await editCoordinator.runExclusive(personKey(id), async () => {
+            const loaded = await loadFullPerson(graphEngine, dataDir, id);
+            if (!loaded || !assetPath || !loaded.person.assets.includes(filename)) return null;
+            const fullPerson: Person = {
+                ...loaded.person,
+                assets: loaded.person.assets.filter(a => a !== filename),
+                last_modified: new Date().toISOString(),
+            };
+            const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
+            return { version, previous: loaded.version };
+        });
+        if (!unlinked || !assetPath) {
             return reply.status(404).send({
                 error: 'Asset not found',
                 code: 'ASSET_NOT_FOUND'
             });
         }
-
-        // Unlink from person.assets[] and persist
-        const oldSlim = graph.getNodeAttributes(id).data as SlimPerson;
-        fullPerson.assets = fullPerson.assets.filter(a => a !== filename);
-        fullPerson.last_modified = new Date().toISOString();
-
-        const relativePath = path.join('people', `${id}.yaml`);
-        const primaryName = fullPerson.names?.[0];
-        const label = primaryName ? `${primaryName.first} ${primaryName.last}` : id;
-        await txManager.writeFile(relativePath, dumpYaml(fullPerson), label);
-
-        const newSlim = toSlimPerson(fullPerson);
-        graph.setNodeAttribute(id, 'data', newSlim);
-        graphEngine.applyWriteSideEffects(id, oldSlim, newSlim, fullPerson.scrapbook_md || '');
+        setVersionHeaders(reply, unlinked.version, unlinked.previous);
 
         if (!permanent) {
             return reply.status(204).send();
@@ -575,40 +590,31 @@ export async function peopleRoutes(server: FastifyInstance) {
             return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
         }
 
-        const heavyFields = await graphEngine.loadHeavyFields(id);
-        const slimData = graph.getNodeAttributes(id).data as SlimPerson;
-        const fullPerson: Person = {
-            ...slimData,
-            scrapbook_md: heavyFields?.scrapbook_md ?? '',
-            _gedcom: heavyFields?._gedcom,
-        } as Person;
+        const result = await editCoordinator.runExclusive(personKey(id), async () => {
+            const loaded = await loadFullPerson(graphEngine, dataDir, id);
+            if (!loaded) return null;
+            const current = loaded.person;
+            const inPersonAssets = current.assets.includes(filename);
+            const inEventAssets = current.events.some(e => e.assets.includes(filename));
+            if (!inPersonAssets && !inEventAssets) return null;
 
-        const inPersonAssets = fullPerson.assets.includes(filename);
-        const inEventAssets = fullPerson.events.some(
-            e => e.assets.includes(filename)
-        );
+            const fullPerson: Person = {
+                ...current,
+                assets: current.assets.filter(a => a !== filename),
+                events: current.events.map(e => ({
+                    ...e,
+                    assets: e.assets.filter(a => a !== filename),
+                })),
+                last_modified: new Date().toISOString(),
+            };
+            const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
+            return { version, previous: loaded.version };
+        });
 
-        if (!inPersonAssets && !inEventAssets) {
+        if (!result) {
             return reply.status(404).send({ error: 'Asset not linked to this person', code: 'ASSET_NOT_FOUND' });
         }
-
-        const oldSlim = graph.getNodeAttributes(id).data as SlimPerson;
-        fullPerson.assets = fullPerson.assets.filter(a => a !== filename);
-        fullPerson.events = fullPerson.events.map(e => ({
-            ...e,
-            assets: e.assets.filter(a => a !== filename),
-        }));
-        fullPerson.last_modified = new Date().toISOString();
-
-        const relativePath = path.join('people', `${id}.yaml`);
-        const primaryName = fullPerson.names?.[0];
-        const label = primaryName ? `${primaryName.first} ${primaryName.last}` : id;
-        await txManager.writeFile(relativePath, dumpYaml(fullPerson), label);
-
-        const newSlim = toSlimPerson(fullPerson);
-        graph.setNodeAttribute(id, 'data', newSlim);
-        graphEngine.applyWriteSideEffects(id, oldSlim, newSlim, fullPerson.scrapbook_md || '');
-
+        setVersionHeaders(reply, result.version, result.previous);
         return reply.status(204).send();
     });
 }

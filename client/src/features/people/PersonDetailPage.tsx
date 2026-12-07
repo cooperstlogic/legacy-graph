@@ -1,7 +1,11 @@
 import { useNavigate } from '@tanstack/react-router';
 import { usePerson, useUpdatePerson, useDeleteAsset, useDeleteAssetPermanently, useAssets, useLinkAsset } from '@/shared/api/hooks';
 import type { AssetListItem } from '@/shared/api/client';
-import type { TimelineEventItem } from '@/shared/api/people';
+import type { PersonDetail, TimelineEventItem } from '@/shared/api/people';
+import { conflictOf, describeConflict, overwriteVersion, versionedFetch, type ConflictBody } from '@/shared/api/versions';
+import { useEditBase } from '@/shared/api/useEditBase';
+import { ConflictDialog } from '@/shared/components/ConflictDialog';
+import { useSavePerson } from './useSavePerson';
 import { AssetLightbox } from '@/features/assets/components/AssetLightbox';
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
@@ -48,6 +52,7 @@ export function PersonDetailPage({ id }: { id: string }) {
     const navigate = useNavigate();
     const { data: person, isLoading, isError } = usePerson(id);
     const updatePerson = useUpdatePerson();
+    const { savePerson, me } = useSavePerson();
     const queryClient = useQueryClient();
     const { data: allAssetsData } = useAssets();
     const assetMetaMap = useMemo(() => {
@@ -74,6 +79,9 @@ export function PersonDetailPage({ id }: { id: string }) {
     const [editingNotebook, setEditingNotebook] = useState(false);
     const [notebookContent, setNotebookContent] = useState('');
     const notebookEditorRef = useRef<MilkdownEditorHandle>(null);
+    // Optimistic concurrency (§5.5): the version the notebook edit started from
+    const notebookBase = useEditBase('person', () => id);
+    const [notebookConflict, setNotebookConflict] = useState<{ body: ConflictBody<PersonDetail>; mine: string } | null>(null);
 
     // Drag state for asset upload
     const [isDragOver, setIsDragOver] = useState(false);
@@ -100,6 +108,7 @@ export function PersonDetailPage({ id }: { id: string }) {
         setEventInitialType(undefined);
         setRelationshipDialogOpen(false);
         setEditingNotebook(false);
+        setNotebookConflict(null);
         setLightboxAsset(null);
         setShowCropDialog(false);
         setAvatarCrop(loadAvatarCrop(id));
@@ -171,13 +180,7 @@ export function PersonDetailPage({ id }: { id: string }) {
         } else {
             updatedNames.push({ given: editFirstName.trim(), surname: editLastName.trim(), primary: true });
         }
-        updatePerson.mutate(
-            { id, updates: { names: updatedNames } },
-            {
-                onSuccess: () => toast.success('Name updated.'),
-                onError: () => toast.error('Failed to update name.'),
-            }
-        );
+        savePerson(id, { names: updatedNames }, { success: 'Name updated.', failure: 'Failed to update name.', subject: displayName });
         setEditingName(false);
     };
 
@@ -186,13 +189,7 @@ export function PersonDetailPage({ id }: { id: string }) {
     // --- Sex editing ---
     const saveSex = (newSex: string) => {
         setEditingSex(false);
-        updatePerson.mutate(
-            { id, updates: { sex: newSex } },
-            {
-                onSuccess: () => toast.success('Sex updated.'),
-                onError: () => toast.error('Failed to update sex.'),
-            }
-        );
+        savePerson(id, { sex: newSex }, { success: 'Sex updated.', failure: 'Failed to update sex.', subject: displayName });
     };
 
     // --- Tag editing ---
@@ -201,44 +198,54 @@ export function PersonDetailPage({ id }: { id: string }) {
         if (!tag) return;
         if (tags.includes(tag)) { toast.error('Tag already exists.'); return; }
         const updated = [...tags, tag];
-        updatePerson.mutate(
-            { id, updates: { tags: updated } },
-            {
-                onSuccess: () => toast.success('Tag added.'),
-                onError: () => toast.error('Failed to add tag.'),
-            }
-        );
+        savePerson(id, { tags: updated }, { success: 'Tag added.', failure: 'Failed to add tag.', subject: displayName });
         setNewTag('');
         setAddingTag(false);
     };
 
     const removeTag = (tag: string) => {
         const updated = tags.filter((t: string) => t !== tag);
-        updatePerson.mutate(
-            { id, updates: { tags: updated } },
-            {
-                onSuccess: () => toast.success('Tag removed.'),
-                onError: () => toast.error('Failed to remove tag.'),
-            }
-        );
+        savePerson(id, { tags: updated }, { success: 'Tag removed.', failure: 'Failed to remove tag.', subject: displayName });
     };
 
     // --- Notebook editing ---
     const startEditNotebook = () => {
         setNotebookContent(person.scrapbook_md ?? '');
+        notebookBase.reset(person._version);
         setEditingNotebook(true);
     };
 
+    // The editor stays open until the save succeeds, so a failed save never loses the text
     const saveNotebook = () => {
         // notebookContent trails the editor by Milkdown's onChange debounce
         const latest = notebookEditorRef.current?.getMarkdown() ?? notebookContent;
+        setNotebookContent(latest);
         updatePerson.mutate(
-            { id, updates: { scrapbook_md: latest } },
+            { id, updates: { scrapbook_md: latest }, baseVersion: notebookBase.get },
             {
-                onSuccess: () => toast.success('Notebook saved.'),
-                onError: () => toast.error('Failed to save notebook.'),
+                onSuccess: () => {
+                    toast.success('Notebook saved.');
+                    setNotebookConflict(null);
+                    setEditingNotebook(false);
+                },
+                onError: (error) => {
+                    const body = conflictOf<PersonDetail>(error);
+                    if (body) setNotebookConflict({ body, mine: latest });
+                    else toast.error('Failed to save notebook.');
+                },
             }
         );
+    };
+
+    const overwriteNotebook = () => {
+        if (!notebookConflict) return;
+        notebookBase.reset(overwriteVersion(notebookConflict.body));
+        saveNotebook();
+    };
+
+    const keepTheirNotebook = () => {
+        // The person query was refetched after the 409, so the read-only view shows theirs
+        setNotebookConflict(null);
         setEditingNotebook(false);
     };
 
@@ -250,12 +257,11 @@ export function PersonDetailPage({ id }: { id: string }) {
         for (const file of files) {
             const formData = new FormData();
             formData.append('file', file);
-            const res = await fetch(`/api/people/${id}/media`, { method: 'PUT', body: formData });
-            if (!res.ok) {
-                const body = await res.json().catch(() => ({}));
-                results.push({ ok: false, name: file.name, error: body?.error ?? 'Upload failed' });
-            } else {
+            try {
+                await versionedFetch('person', id, `/api/people/${encodeURIComponent(id)}/media`, { method: 'PUT', body: formData });
                 results.push({ ok: true, name: file.name });
+            } catch (error) {
+                results.push({ ok: false, name: file.name, error: error instanceof Error ? error.message : 'Upload failed' });
             }
         }
         const failed = results.filter(r => !r.ok);
@@ -286,17 +292,15 @@ export function PersonDetailPage({ id }: { id: string }) {
         const currentAssets = (person.assets ?? []) as string[];
         if (currentAssets[0] === filename) return;
         const updated = [filename, ...currentAssets.filter((a) => a !== filename)];
-        updatePerson.mutate(
-            { id, updates: { assets: updated } },
-            {
-                onSuccess: () => {
-                    clearAvatarCrop(id);
-                    setAvatarCrop(null);
-                    toast.success('Primary photo updated.');
-                },
-                onError: () => toast.error('Failed to update primary photo.'),
-            }
-        );
+        savePerson(id, { assets: updated }, {
+            success: 'Primary photo updated.',
+            failure: 'Failed to update primary photo.',
+            subject: displayName,
+            onSuccess: () => {
+                clearAvatarCrop(id);
+                setAvatarCrop(null);
+            },
+        });
     };
 
     // Delete an asset — open confirmation dialog
@@ -780,6 +784,17 @@ export function PersonDetailPage({ id }: { id: string }) {
                                 readOnly={!editingNotebook}
                                 enableMentions={false}
                                 className="rounded-md border border-input bg-transparent text-sm"
+                            />
+                            <ConflictDialog
+                                open={!!notebookConflict}
+                                subject={`${displayName}'s notebook`}
+                                changedBy={notebookConflict ? describeConflict(notebookConflict.body, { me }) : ''}
+                                theirs={notebookConflict?.body.current?.scrapbook_md ?? ''}
+                                mine={notebookConflict?.mine ?? ''}
+                                busy={updatePerson.isPending}
+                                onOverwrite={overwriteNotebook}
+                                onKeepTheirs={keepTheirNotebook}
+                                onClose={() => setNotebookConflict(null)}
                             />
                             {!editingNotebook && !person.scrapbook_md && (
                                 <p className="text-sm text-muted-foreground italic">No notebook entries. Click Edit to add notes.</p>

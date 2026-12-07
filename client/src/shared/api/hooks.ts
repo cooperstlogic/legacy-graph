@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { peopleApi } from './people';
 import type { CreatePersonInput, PersonDetail, SlimPersonSummary } from './people';
 import {
@@ -9,7 +9,34 @@ import {
 import type { AssetListResponse, AssetListItem, AssetsQueryParams, UploadGalleryAssetsResult } from './client';
 import type { Place } from './people';
 import { storiesApi } from './stories';
-import type { CreateStoryInput, UpdateStoryInput, StoryFeedItem } from './stories';
+import type { CreateStoryInput, UpdateStoryInput, StoryFeedItem, FullStory } from './stories';
+import { cacheConflictCurrent, onWrite, versionedFetch, type BaseVersion } from './versions';
+
+// ── Versions (§5.5) ────────────────────────────────────────────────────────
+
+/** The cached person's version (any timeline page), the base for short-lived editors. */
+export function cachedPersonVersion(queryClient: QueryClient, id: string): string | undefined {
+    for (const [, data] of queryClient.getQueriesData<PersonDetail>({ queryKey: ['person', id] })) {
+        if (data?._version) return data._version;
+    }
+    return undefined;
+}
+
+export function cachedStoryVersion(queryClient: QueryClient, id: string): string | undefined {
+    return queryClient.getQueryData<FullStory>(['story', id])?._version;
+}
+
+/**
+ * Keep cached `_version`s in step with this tab's own writes (uploads, unlinks, saves), so
+ * the next save from cached data isn't checked against a version we replaced ourselves.
+ * Call once with the app's QueryClient; returns an unsubscribe function.
+ */
+export function syncCachedVersions(queryClient: QueryClient): () => void {
+    return onWrite(({ kind, id, previous, version }) => {
+        queryClient.setQueriesData<{ _version?: string }>({ queryKey: [kind, id] }, (old) =>
+            old && old._version === previous ? { ...old, _version: version } : old);
+    });
+}
 
 export interface PlaceResult {
     location: string;
@@ -240,14 +267,20 @@ export const useCreateStory = () => {
 export const useUpdateStory = () => {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: ({ id, data }: { id: string; data: UpdateStoryInput }) =>
-            storiesApi.updateStory(id, data),
+        /** `baseVersion`: the version the change was made from; defaults to the cached story's. */
+        mutationFn: ({ id, data, baseVersion }: { id: string; data: UpdateStoryInput; baseVersion?: BaseVersion }) =>
+            storiesApi.updateStory(id, data, baseVersion ?? (() => cachedStoryVersion(queryClient, id))),
         onSuccess: (result, variables) => {
             // Use setQueryData instead of invalidate so the story effect in StoryPage
             // doesn't fire and overwrite the editor's in-progress content.
             queryClient.setQueryData(['story', variables.id], result);
             queryClient.invalidateQueries({ queryKey: ['stories'] });
             queryClient.invalidateQueries({ queryKey: ['search'] });
+        },
+        // 409 CONFLICT (§5.5): show the other person's version. The Story Editor never
+        // copies a refetched story over unsaved edits, so the user's text stays.
+        onError: (error, variables) => {
+            cacheConflictCurrent(queryClient, ['story', variables.id], error);
         },
     });
 };
@@ -292,12 +325,27 @@ export const useUpdatePerson = () => {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: async ({ id, updates }: { id: string; updates: Record<string, unknown> }) => {
-            return apiFetch<PersonDetail>(`/people/${id}`, {
+        /**
+         * `baseVersion`: the version the change was made from (§5.5). Defaults to the cached
+         * person's, read when the request starts, since dialogs build changes from the cache.
+         */
+        mutationFn: async ({ id, updates, baseVersion }: {
+            id: string;
+            updates: Record<string, unknown>;
+            baseVersion?: BaseVersion;
+        }) => {
+            const response = await versionedFetch('person', id, `/api/people/${encodeURIComponent(id)}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(updates)
-            });
+            }, { ifMatch: baseVersion ?? (() => cachedPersonVersion(queryClient, id)) });
+            return response.json() as Promise<PersonDetail>;
+        },
+        onSuccess: (data, variables) => {
+            // Show the saved data at once (keeping _computed / timeline until the refetch),
+            // so a follow-up save builds on it.
+            queryClient.setQueriesData<PersonDetail>({ queryKey: ['person', variables.id] }, (old) =>
+                old ? { ...old, ...data, _computed: old._computed, timeline: old.timeline } : old);
         },
         onSettled: (_data, _error, variables) => {
             queryClient.invalidateQueries({ queryKey: ['person', variables.id] });

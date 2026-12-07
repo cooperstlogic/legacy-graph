@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useEffectEvent, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useUpdatePerson, useSearch, useUploadEventMedia, useAssets, useDeleteGalleryAsset } from '@/shared/api/hooks';
+import { useSearch, useUploadEventMedia, useAssets, useDeleteGalleryAsset } from '@/shared/api/hooks';
+import { useSavePerson } from '../useSavePerson';
 import type { Place } from '@/shared/api/people';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { SmartDateInput, parseToISO } from '@/shared/components/SmartDateInput';
@@ -270,41 +271,45 @@ export function EventEditorDialog({
     const [endDate, setEndDate] = useState((existingEvent?.end_date as string) ?? '');
     const [isRange, setIsRange] = useState(Boolean(existingEvent?.end_date || existingEvent?.sort_end_date));
 
-    // Reset when dialog opens with new event data
-    useEffect(() => {
-        if (isOpen) {
-            setEventType((existingEvent?.type as EventType) ?? initialEventType ?? 'birth');
-            setDate((existingEvent?.date as string) ?? '');
-            setEndDate((existingEvent?.end_date as string) ?? '');
-            setIsRange(Boolean(existingEvent?.end_date || existingEvent?.sort_end_date));
-            const loc = existingEvent?.location;
-            if (loc && typeof loc === 'object' && 'name' in loc) {
-                setLocationQuery(formatPlaceDisplay(loc as Place));
-                setLocationPlace(loc as Place);
-            } else if (typeof loc === 'string') {
-                setLocationQuery(loc);
-                setLocationPlace(null);
-            } else {
-                setLocationQuery('');
-                setLocationPlace(null);
-            }
-            setDescription((existingEvent?.description as string) ?? '');
-            setPartnerId((existingEvent?.partner_id as string) ?? '');
-            setMarriageStatus((existingEvent?.status as string) ?? 'married');
-            setCause((existingEvent?.cause as string) ?? '');
-            setTitle((existingEvent?.title as string) ?? '');
-            setOrganization((existingEvent?.organization as string) ?? '');
-            setInstitution((existingEvent?.institution as string) ?? '');
-            setDegree((existingEvent?.degree as string) ?? '');
-            setHouseholdId((existingEvent?.household_id as string) ?? '');
-            setBranch((existingEvent?.branch as string) ?? '');
-            setRank((existingEvent?.rank as string) ?? '');
-            setSiteName((existingEvent?.site_name as string) ?? '');
-            setEventAssets((existingEvent?.assets as string[]) ?? []);
+    // Reset when the dialog opens, or opens on another event. Not when the cached event
+    // merely changes (e.g. refetched after a save conflict, §5.5): that would wipe the
+    // user's input.
+    const resetForm = useEffectEvent(() => {
+        setEventType((existingEvent?.type as EventType) ?? initialEventType ?? 'birth');
+        setDate((existingEvent?.date as string) ?? '');
+        setEndDate((existingEvent?.end_date as string) ?? '');
+        setIsRange(Boolean(existingEvent?.end_date || existingEvent?.sort_end_date));
+        const loc = existingEvent?.location;
+        if (loc && typeof loc === 'object' && 'name' in loc) {
+            setLocationQuery(formatPlaceDisplay(loc as Place));
+            setLocationPlace(loc as Place);
+        } else if (typeof loc === 'string') {
+            setLocationQuery(loc);
+            setLocationPlace(null);
+        } else {
+            setLocationQuery('');
+            setLocationPlace(null);
         }
-    }, [isOpen, existingEvent, initialEventType]);
+        setDescription((existingEvent?.description as string) ?? '');
+        setPartnerId((existingEvent?.partner_id as string) ?? '');
+        setMarriageStatus((existingEvent?.status as string) ?? 'married');
+        setCause((existingEvent?.cause as string) ?? '');
+        setTitle((existingEvent?.title as string) ?? '');
+        setOrganization((existingEvent?.organization as string) ?? '');
+        setInstitution((existingEvent?.institution as string) ?? '');
+        setDegree((existingEvent?.degree as string) ?? '');
+        setHouseholdId((existingEvent?.household_id as string) ?? '');
+        setBranch((existingEvent?.branch as string) ?? '');
+        setRank((existingEvent?.rank as string) ?? '');
+        setSiteName((existingEvent?.site_name as string) ?? '');
+        setEventAssets((existingEvent?.assets as string[]) ?? []);
+    });
+    const existingEventKey = (existingEvent?.id as string | undefined) ?? existingEventIndex;
+    useEffect(() => {
+        if (isOpen) resetForm();
+    }, [isOpen, existingEventKey, initialEventType]);
 
-    const updatePerson = useUpdatePerson();
+    const { savePerson, isPending: savingPerson } = useSavePerson();
 
     const buildEvent = useCallback((): Record<string, unknown> => {
         const base: Record<string, unknown> = { type: eventType, assets: eventAssets };
@@ -369,17 +374,14 @@ export function EventEditorDialog({
 
     const handleConfirmDelete = () => {
         const updatedEvents = currentEvents.filter((_, i) => i !== existingEventIndex);
-        updatePerson.mutate(
-            { id: personId, updates: { events: updatedEvents } },
-            {
-                onSuccess: () => {
-                    toast.success('Event deleted.');
-                    setConfirmDelete(false);
-                    onClose();
-                },
-                onError: () => toast.error('Failed to delete event.'),
-            }
-        );
+        savePerson(personId, { events: updatedEvents }, {
+            success: 'Event deleted.',
+            failure: 'Failed to delete event.',
+            onSuccess: () => {
+                setConfirmDelete(false);
+                onClose();
+            },
+        });
     };
 
     const handleSave = () => {
@@ -402,16 +404,11 @@ export function EventEditorDialog({
             updatedEvents = [...currentEvents, newEvent];
         }
 
-        updatePerson.mutate(
-            { id: personId, updates: { events: updatedEvents } },
-            {
-                onSuccess: () => {
-                    toast.success(isEdit ? 'Event updated.' : 'Event added.');
-                    onClose();
-                },
-                onError: () => toast.error('Failed to save event.'),
-            }
-        );
+        savePerson(personId, { events: updatedEvents }, {
+            success: isEdit ? 'Event updated.' : 'Event added.',
+            failure: 'Failed to save event.',
+            onSuccess: onClose,
+        });
     };
 
     // Visible assets filtered to only those that still exist in the gallery
@@ -757,7 +754,7 @@ export function EventEditorDialog({
                             size="sm"
                             className="mr-auto"
                             onClick={handleDeleteEvent}
-                            disabled={updatePerson.isPending}
+                            disabled={savingPerson}
                         >
                             <Trash2 className="h-3.5 w-3.5 mr-1" />
                             Delete Event
@@ -767,10 +764,10 @@ export function EventEditorDialog({
                     <Button
                         onClick={handleSave}
                         size="sm"
-                        disabled={updatePerson.isPending || (!!date.trim() && parseToISO(date) === null)}
+                        disabled={savingPerson || (!!date.trim() && parseToISO(date) === null)}
                         title={!!date.trim() && parseToISO(date) === null ? 'Fix the date before saving' : undefined}
                     >
-                        {updatePerson.isPending ? 'Saving…' : isEdit ? 'Update' : 'Add Event'}
+                        {savingPerson ? 'Saving…' : isEdit ? 'Update' : 'Add Event'}
                     </Button>
                 </DialogFooter>
 
@@ -791,9 +788,9 @@ export function EventEditorDialog({
                         variant="destructive"
                         size="sm"
                         onClick={handleConfirmDelete}
-                        disabled={updatePerson.isPending}
+                        disabled={savingPerson}
                     >
-                        {updatePerson.isPending ? 'Deleting…' : 'Delete Event'}
+                        {savingPerson ? 'Deleting…' : 'Delete Event'}
                     </Button>
                 </DialogFooter>
             </DialogContent>
@@ -829,7 +826,7 @@ export function EventEditorDialog({
                         <Button
                             variant="outline"
                             size="sm"
-                            disabled={updatePerson.isPending}
+                            disabled={savingPerson}
                             onClick={() => {
                                 const fn = deleteAssetTarget;
                                 const idx = visibleEventAssets.indexOf(fn);
@@ -843,13 +840,10 @@ export function EventEditorDialog({
                                     const updatedEvents = currentEvents.map((e, i) =>
                                         i === existingEventIndex ? updatedEvent : e
                                     );
-                                    updatePerson.mutate(
-                                        { id: personId, updates: { events: updatedEvents } },
-                                        {
-                                            onSuccess: () => toast.success('Asset removed from event.'),
-                                            onError: () => toast.error('Failed to remove asset from event.'),
-                                        }
-                                    );
+                                    savePerson(personId, { events: updatedEvents }, {
+                                        success: 'Asset removed from event.',
+                                        failure: 'Failed to remove asset from event.',
+                                    });
                                 }
                             }}
                         >

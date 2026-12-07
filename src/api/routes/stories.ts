@@ -12,6 +12,8 @@ import { formatPlaceDisplay, type Place } from '../../schemas/PlaceSchema';
 import type { SlimPerson } from '../../schemas/PersonSchema';
 import type { AppInstance } from '../types';
 import { safeChildPath } from '../../core/safePath';
+import { contentVersion, ifMatchSatisfied, readVersioned } from '../../core/EditCoordinator';
+import { requestUsername, setVersionHeaders, storyKey } from '../versioning';
 
 /** Strip `.md` from a filename to get the API-facing story id. */
 function filenameToId(filename: string): string {
@@ -98,19 +100,26 @@ function toFullStory(id: string, metadata: Record<string, unknown>, content: str
     return { id, metadata: metadata as FullStory['metadata'], content: content.replace(/^\n/, '').trimEnd(), mentions };
 }
 
-/** Write a story file to disk and return its parsed FullStory representation. */
+/** Write a story file to disk and return its parsed FullStory representation and new version. */
 async function writeStoryFile(
     id: string,
     metadata: Record<string, unknown>,
     content: string,
     writeFn: (relativePath: string, fileContent: string) => Promise<void>
-): Promise<FullStory> {
+): Promise<FullStory & { _version: string }> {
     const parsed = StorySchema.parse(metadata);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- gray-matter stringify expects object type incompatible with Zod output
     const fileContent = matter.stringify(content, parsed as any);
-    await writeFn(path.join('stories', `${id}.md`), fileContent);
+    await writeFn(storyKey(id), fileContent);
     const mentions = extractMentions(content);
-    return toFullStory(id, parsed, content, mentions);
+    return { ...toFullStory(id, parsed, content, mentions), _version: contentVersion(fileContent) };
+}
+
+/** Parse a story file as `GET /api/stories/:id` returns it. Throws on invalid frontmatter. */
+function parseStory(id: string, raw: string, version: string): FullStory & { _version: string } {
+    const { data, content } = matter(raw);
+    const metadata = StorySchema.parse(data);
+    return { ...toFullStory(id, metadata, content, extractMentions(content)), _version: version };
 }
 
 const STORY_NOT_FOUND = { error: 'Story not found', code: 'STORY_NOT_FOUND' } as const;
@@ -128,7 +137,18 @@ function makePersonNameResolver(graphEngine: AppInstance['appServices']['graphEn
 }
 
 export async function storiesRoutes(server: FastifyInstance) {
-    const { graphEngine, txManager, dataDir } = (server as AppInstance).appServices;
+    const { graphEngine, txManager, dataDir, editCoordinator } = (server as AppInstance).appServices;
+
+    /** Write a story (caller holds its file lock), record the writer, update the graph. */
+    const writeStory = async (
+        id: string, filePath: string, metadata: Record<string, unknown>, content: string, username: string | null,
+    ) => {
+        const story = await writeStoryFile(id, metadata, content,
+            (rel, fc) => txManager.writeFile(rel, fc, `story ${id}`));
+        editCoordinator.recordWrite(storyKey(id), story._version, username);
+        await graphEngine.applyStoryWriteSideEffects(filePath);
+        return story;
+    };
     const storiesDir = path.join(dataDir, 'stories');
     const assetsDir = path.join(dataDir, 'assets');
 
@@ -244,11 +264,11 @@ export async function storiesRoutes(server: FastifyInstance) {
         if (!filePath) return reply.status(404).send(STORY_NOT_FOUND);
 
         try {
-            const raw = await fs.readFile(filePath, 'utf8');
-            const { data, content } = matter(raw);
-            const metadata = StorySchema.parse(data);
-            const mentions = extractMentions(content);
-            return toFullStory(id, metadata, content, mentions);
+            const file = await readVersioned(dataDir, filePath);
+            if (!file) return reply.status(404).send(STORY_NOT_FOUND);
+            const story = parseStory(id, file.content, file.version);
+            setVersionHeaders(reply, file.version);
+            return story;
         } catch {
             return reply.status(404).send(STORY_NOT_FOUND);
         }
@@ -302,9 +322,9 @@ export async function storiesRoutes(server: FastifyInstance) {
         const content = body.content ?? '';
 
         try {
-            const story = await writeStoryFile(id, metadata, content,
-                (rel, fc) => txManager.writeFile(rel, fc, `story ${id}`));
-            await graphEngine.applyStoryWriteSideEffects(filePath);
+            const story = await editCoordinator.runExclusive(storyKey(id), () =>
+                writeStory(id, filePath, metadata, content, requestUsername(request)));
+            setVersionHeaders(reply, story._version);
             return reply.status(201).send(story);
         } catch (error: unknown) {
             return reply.status(400).send({ error: 'Invalid story data', code: 'VALIDATION_ERROR', details: error instanceof Error ? error.message : String(error) });
@@ -332,16 +352,6 @@ export async function storiesRoutes(server: FastifyInstance) {
         const filePath = safeChildPath(storiesDir, `${id}.md`);
         if (!filePath) return reply.status(404).send(STORY_NOT_FOUND);
 
-        // Load existing
-        let existing: { data: Record<string, unknown>; content: string };
-        try {
-            const raw = await fs.readFile(filePath, 'utf8');
-            const parsed = matter(raw);
-            existing = { data: parsed.data, content: parsed.content };
-        } catch {
-            return reply.status(404).send(STORY_NOT_FOUND);
-        }
-
         // Validate and normalize title if provided
         if (body.title !== undefined) {
             const trimmed = body.title.trim();
@@ -351,28 +361,58 @@ export async function storiesRoutes(server: FastifyInstance) {
             body.title = trimmed;
         }
 
-        // Merge updates — preserve created_at, bump modified_at
-        const metadata: Record<string, unknown> = {
-            ...existing.data,
-            ...(body.title !== undefined && { title: body.title }),
-            ...(body.date !== undefined && { date: body.date }),
-            ...(body.place !== undefined && { place: body.place }),
-            ...(body.people !== undefined && { people: body.people }),
-            ...(body.tags !== undefined && { tags: body.tags }),
-            ...(body.assets !== undefined && { assets: body.assets }),
-            ...(body.private !== undefined && { private: body.private }),
-            modified_at: new Date().toISOString(),
-        };
-        const content = body.content !== undefined ? body.content : existing.content;
+        return editCoordinator.runExclusive(storyKey(id), async () => {
+            // Load existing
+            const file = await readVersioned(dataDir, filePath);
+            if (!file) return reply.status(404).send(STORY_NOT_FOUND);
+            let existing: { data: Record<string, unknown>; content: string } | null = null;
+            try {
+                const parsed = matter(file.content);
+                existing = { data: parsed.data as Record<string, unknown>, content: parsed.content };
+            } catch { /* invalid frontmatter */ }
 
-        try {
-            const story = await writeStoryFile(id, metadata, content,
-                (rel, fc) => txManager.writeFile(rel, fc, `story ${id}`));
-            await graphEngine.applyStoryWriteSideEffects(filePath);
-            return reply.status(200).send(story);
-        } catch (error: unknown) {
-            return reply.status(400).send({ error: 'Invalid story data', code: 'VALIDATION_ERROR', details: error instanceof Error ? error.message : String(error) });
-        }
+            if (!ifMatchSatisfied(request.headers['if-match'], file.version)) {
+                let current: (FullStory & { _version: string }) | undefined;
+                try { current = parseStory(id, file.content, file.version); } catch { /* invalid frontmatter */ }
+                return reply.status(409).send({
+                    error: 'This story was changed by someone else since you loaded it',
+                    code: 'CONFLICT',
+                    current,
+                    // Always present, so a client can overwrite even when `current` is missing
+                    current_version: file.version,
+                    modified_by: editCoordinator.modifiedBy(storyKey(id), file.version),
+                    modified_at: typeof existing?.data.modified_at === 'string' ? existing.data.modified_at : null,
+                });
+            }
+            if (!existing) {
+                return reply.status(400).send({
+                    error: 'The story file has invalid frontmatter',
+                    code: 'VALIDATION_ERROR',
+                });
+            }
+
+            // Merge updates — preserve created_at, bump modified_at
+            const metadata: Record<string, unknown> = {
+                ...existing.data,
+                ...(body.title !== undefined && { title: body.title }),
+                ...(body.date !== undefined && { date: body.date }),
+                ...(body.place !== undefined && { place: body.place }),
+                ...(body.people !== undefined && { people: body.people }),
+                ...(body.tags !== undefined && { tags: body.tags }),
+                ...(body.assets !== undefined && { assets: body.assets }),
+                ...(body.private !== undefined && { private: body.private }),
+                modified_at: new Date().toISOString(),
+            };
+            const content = body.content !== undefined ? body.content : existing.content;
+
+            try {
+                const story = await writeStory(id, filePath, metadata, content, requestUsername(request));
+                setVersionHeaders(reply, story._version, file.version);
+                return reply.status(200).send(story);
+            } catch (error: unknown) {
+                return reply.status(400).send({ error: 'Invalid story data', code: 'VALIDATION_ERROR', details: error instanceof Error ? error.message : String(error) });
+            }
+        });
     });
 
     // ── DELETE /api/stories/:id ───────────────────────────────────────────
@@ -453,32 +493,29 @@ export async function storiesRoutes(server: FastifyInstance) {
             return reply.status(404).send({ error: 'Asset not found', code: 'ASSET_NOT_FOUND' });
         }
 
-        let existingRaw: string;
-        try {
-            existingRaw = await fs.readFile(filePath, 'utf8');
-        } catch {
-            return reply.status(404).send(STORY_NOT_FOUND);
-        }
+        return editCoordinator.runExclusive(storyKey(id), async () => {
+            const file = await readVersioned(dataDir, filePath);
+            if (!file) return reply.status(404).send(STORY_NOT_FOUND);
 
-        // Remove asset file from disk (best-effort)
-        try {
-            await fs.unlink(assetPath);
-            await txManager.removeFile(path.join('assets', filename), `asset ${filename}`);
-        } catch { /* already gone */ }
+            // Remove asset file from disk (best-effort)
+            try {
+                await fs.unlink(assetPath);
+                await txManager.removeFile(path.join('assets', filename), `asset ${filename}`);
+            } catch { /* already gone */ }
 
-        // Remove reference from story frontmatter
-        const { data: frontmatter, content } = matter(existingRaw);
-        const currentAssets: string[] = Array.isArray(frontmatter.assets) ? frontmatter.assets : [];
-        const updatedMetadata = {
-            ...frontmatter,
-            assets: currentAssets.filter((a: string) => a !== filename),
-            modified_at: new Date().toISOString(),
-        };
+            // Remove reference from story frontmatter
+            const { data: frontmatter, content } = matter(file.content);
+            const currentAssets: string[] = Array.isArray(frontmatter.assets) ? frontmatter.assets : [];
+            const updatedMetadata = {
+                ...frontmatter,
+                assets: currentAssets.filter((a: string) => a !== filename),
+                modified_at: new Date().toISOString(),
+            };
 
-        const story = await writeStoryFile(id, updatedMetadata, content,
-            (rel, fc) => txManager.writeFile(rel, fc, `story ${id}`));
-        await graphEngine.applyStoryWriteSideEffects(filePath);
-        return reply.status(200).send(story);
+            const story = await writeStory(id, filePath, updatedMetadata, content, requestUsername(request));
+            setVersionHeaders(reply, story._version, file.version);
+            return reply.status(200).send(story);
+        });
     });
 
     // ── PUT /api/stories/:id/media ────────────────────────────────────────
@@ -490,9 +527,8 @@ export async function storiesRoutes(server: FastifyInstance) {
         if (!filePath) return reply.status(404).send(STORY_NOT_FOUND);
 
         // Verify story exists
-        let existingRaw: string;
         try {
-            existingRaw = await fs.readFile(filePath, 'utf8');
+            await fs.access(filePath);
         } catch {
             return reply.status(404).send(STORY_NOT_FOUND);
         }
@@ -520,19 +556,22 @@ export async function storiesRoutes(server: FastifyInstance) {
         await pipeline(data.file, nodeFs.createWriteStream(destPath));
         await txManager.trackFile(path.join('assets', filename), `asset ${filename}`);
 
-        // Update story frontmatter to include the new asset
-        const { data: frontmatter, content } = matter(existingRaw);
-        const currentAssets: string[] = Array.isArray(frontmatter.assets) ? frontmatter.assets : [];
-        const updatedMetadata = {
-            ...frontmatter,
-            assets: [...currentAssets, filename],
-            modified_at: new Date().toISOString(),
-        };
+        // Update story frontmatter to include the new asset. Re-read the story under its lock:
+        // a save made while the file was uploading must not be overwritten.
+        return editCoordinator.runExclusive(storyKey(id), async () => {
+            const file = await readVersioned(dataDir, filePath);
+            if (!file) return reply.status(404).send(STORY_NOT_FOUND);
+            const { data: frontmatter, content } = matter(file.content);
+            const currentAssets: string[] = Array.isArray(frontmatter.assets) ? frontmatter.assets : [];
+            const updatedMetadata = {
+                ...frontmatter,
+                assets: [...currentAssets, filename],
+                modified_at: new Date().toISOString(),
+            };
 
-        const story = await writeStoryFile(id, updatedMetadata, content,
-            (rel, fc) => txManager.writeFile(rel, fc, `story ${id}`));
-        await graphEngine.applyStoryWriteSideEffects(filePath);
-
-        return reply.status(200).send(story);
+            const story = await writeStory(id, filePath, updatedMetadata, content, requestUsername(request));
+            setVersionHeaders(reply, story._version, file.version);
+            return reply.status(200).send(story);
+        });
     });
 }

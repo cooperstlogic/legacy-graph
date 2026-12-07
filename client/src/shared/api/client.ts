@@ -1,4 +1,8 @@
 import type { Place } from './people';
+import { throwApiError } from './errors';
+import { versionedFetch } from './versions';
+
+export { ApiError, throwApiError } from './errors';
 
 // ── Asset types ────────────────────────────────────────────────────────────
 
@@ -38,50 +42,24 @@ export interface AssetListResponse {
 
 export async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
     const response = await fetch(`/api${path}`, options);
-
-    if (!response.ok) {
-        let errorMessage = response.statusText;
-        try {
-            const errorData = await response.json();
-            errorMessage = errorData.error || errorMessage;
-        } catch {
-            // Ignore JSON parse errors for non-JSON error responses
-        }
-        throw new Error(errorMessage);
-    }
-
+    if (!response.ok) await throwApiError(response);
     return response.json();
 }
 
 // Unlinks the asset from a person's profile (does NOT delete the file from disk).
 export async function deleteAsset(personId: string, filename: string): Promise<void> {
-    const response = await fetch(`/api/people/${personId}/media/${filename}`, { method: 'DELETE' });
-    if (!response.ok) {
-        let errorMessage = response.statusText;
-        try {
-            const errorData = await response.json();
-            errorMessage = errorData.error || errorMessage;
-        } catch { /* ignore */ }
-        throw new Error(errorMessage);
-    }
+    await versionedFetch('person', personId,
+        `/api/people/${encodeURIComponent(personId)}/media/${encodeURIComponent(filename)}`, { method: 'DELETE' });
 }
 
 export async function deleteAssetPermanently(
     personId: string,
     filename: string,
 ): Promise<{ fileDeleted: boolean }> {
-    const response = await fetch(
+    const response = await versionedFetch('person', personId,
         `/api/people/${encodeURIComponent(personId)}/media/${encodeURIComponent(filename)}?permanent=true`,
         { method: 'DELETE' },
     );
-    if (!response.ok) {
-        let errorMessage = response.statusText;
-        try {
-            const errorData = await response.json();
-            errorMessage = errorData.error || errorMessage;
-        } catch { /* ignore */ }
-        throw new Error(errorMessage);
-    }
     return response.json();
 }
 
@@ -132,18 +110,10 @@ export async function unlinkAssetFromPerson(
     personId: string,
     filename: string
 ): Promise<void> {
-    const response = await fetch(
-        `/api/people/${personId}/assets/link/${encodeURIComponent(filename)}`,
+    await versionedFetch('person', personId,
+        `/api/people/${encodeURIComponent(personId)}/assets/link/${encodeURIComponent(filename)}`,
         { method: 'DELETE' }
     );
-    if (!response.ok && response.status !== 204) {
-        let errorMessage = response.statusText;
-        try {
-            const errorData = await response.json();
-            errorMessage = errorData.error || errorMessage;
-        } catch { /* ignore */ }
-        throw new Error(errorMessage);
-    }
 }
 
 export async function deleteGalleryAsset(filename: string, force = false): Promise<void> {
@@ -168,18 +138,9 @@ export async function uploadEventMedia(
 ): Promise<{ filename: string; events: unknown[] }> {
     const formData = new FormData();
     formData.append('file', file);
-    const response = await fetch(`/api/people/${personId}/events/${eventId}/media`, {
-        method: 'PUT',
-        body: formData,
-    });
-    if (!response.ok) {
-        let errorMessage = response.statusText;
-        try {
-            const errorData = await response.json();
-            errorMessage = errorData.error || errorMessage;
-        } catch { /* ignore */ }
-        throw new Error(errorMessage);
-    }
+    const response = await versionedFetch('person', personId,
+        `/api/people/${encodeURIComponent(personId)}/events/${encodeURIComponent(eventId)}/media`,
+        { method: 'PUT', body: formData });
     return response.json();
 }
 
@@ -306,9 +267,10 @@ export async function linkAssetToPerson(
     personId: string,
     filename: string
 ): Promise<{ assets: string[] }> {
-    return apiFetch<{ assets: string[] }>(`/people/${personId}/assets/link`, {
+    const response = await versionedFetch('person', personId, `/api/people/${encodeURIComponent(personId)}/assets/link`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ filename }),
     });
+    return response.json();
 }

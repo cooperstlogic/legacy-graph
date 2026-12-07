@@ -97,6 +97,8 @@ export interface PersonDetail {
         allSpouses: Array<{ id: string; status: string; sortDate: string }>;
     };
     last_modified: string;
+    /** Version of the person file, for If-Match (§5.5). */
+    _version?: string;
 }
 
 export interface PaginatedPeopleResponse {

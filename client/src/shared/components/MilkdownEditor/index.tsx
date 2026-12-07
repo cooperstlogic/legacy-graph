@@ -485,7 +485,18 @@ export function MilkdownEditor({
       });
     });
 
+    // create() is async. If this effect is cleaned up before it resolves (StrictMode's
+    // double mount, or a tab switch), destroying then is a no-op: the late create() would
+    // still attach a second, orphaned editor to the container and take crepeRef, so typing
+    // went to one editor and getMarkdown() read the other. Destroy once create() settles.
+    let disposed = false;
+    let created = false;
     crepe.create().then(() => {
+      if (disposed) {
+        crepe.destroy();
+        return;
+      }
+      created = true;
       crepeRef.current = crepe;
       crepeReadyRef.current = true;
       crepe.setReadonly(readOnlyRef.current);
@@ -504,10 +515,11 @@ export function MilkdownEditor({
     });
 
     return () => {
+      disposed = true;
       crepeReadyRef.current = false;
       contentAppliedRef.current = false;
-      crepeRef.current = null;
-      crepe.destroy();
+      if (crepeRef.current === crepe) crepeRef.current = null;
+      if (created) crepe.destroy();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Only on mount — content/readOnly handled by separate effects

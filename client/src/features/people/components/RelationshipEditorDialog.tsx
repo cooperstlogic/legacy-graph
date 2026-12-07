@@ -14,6 +14,8 @@ import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import { toast } from 'sonner';
+import { notifyConflict } from '@/shared/lib/conflictToast';
+import { useSavePerson } from '../useSavePerson';
 import { X, UserPlus } from 'lucide-react';
 
 const RELATIONSHIP_TYPES = ['biological', 'adopted', 'step', 'foster'] as const;
@@ -160,6 +162,7 @@ export function RelationshipEditorDialog({
     siblings = [],
 }: RelationshipEditorDialogProps) {
     const updatePerson = useUpdatePerson();
+    const { savePerson, me } = useSavePerson();
     const queryClient = useQueryClient();
 
     // --- Parents state ---
@@ -230,24 +233,19 @@ export function RelationshipEditorDialog({
         if (!newParentId) { toast.error('Please select a parent.'); return; }
         if (currentParents.some((p) => p.id === newParentId)) { toast.error('That person is already a parent.'); return; }
         const updated = [...currentParents, { id: newParentId, type: newParentType }];
-        updatePerson.mutate(
-            { id: personId, updates: { relationships: { parents: updated } } },
-            {
-                onSuccess: () => { toast.success('Parent added.'); setNewParentId(''); onClose(); },
-                onError: () => toast.error('Failed to add parent.'),
-            }
-        );
+        savePerson(personId, { relationships: { parents: updated } }, {
+            success: 'Parent added.',
+            failure: 'Failed to add parent.',
+            onSuccess: () => { setNewParentId(''); onClose(); },
+        });
     };
 
     const handleRemoveParent = (parentId: string) => {
         const updated = currentParents.filter((p) => p.id !== parentId);
-        updatePerson.mutate(
-            { id: personId, updates: { relationships: { parents: updated } } },
-            {
-                onSuccess: () => toast.success('Parent removed.'),
-                onError: () => toast.error('Failed to remove parent.'),
-            }
-        );
+        savePerson(personId, { relationships: { parents: updated } }, {
+            success: 'Parent removed.',
+            failure: 'Failed to remove parent.',
+        });
     };
 
     // ─── Children ───────────────────────────────────────────────────────────────
@@ -263,16 +261,20 @@ export function RelationshipEditorDialog({
                 toast.error('Already linked as a parent of that person.');
                 return;
             }
-            await updatePerson.mutateAsync(
-                { id: newChildId, updates: { relationships: { parents: [...childParents, { id: personId, type: newChildType }] } } }
-            );
+            await updatePerson.mutateAsync({
+                id: newChildId,
+                updates: { relationships: { parents: [...childParents, { id: personId, type: newChildType }] } },
+                baseVersion: child._version,
+            });
             // Invalidate the current person so their children list refreshes
             queryClient.invalidateQueries({ queryKey: ['person', personId] });
             toast.success('Child added.');
             setNewChildId('');
             onClose();
-        } catch {
-            toast.error('Failed to add child.');
+        } catch (error) {
+            if (!notifyConflict(error, { subject: 'The child', me, onOverwrite: () => void handleAddChild() })) {
+                toast.error('Failed to add child.');
+            }
         } finally {
             setSaving(false);
         }
@@ -283,11 +285,17 @@ export function RelationshipEditorDialog({
         try {
             const child = await peopleApi.getPerson(childId);
             const updatedParents = (child.relationships?.parents ?? []).filter((p) => p.id !== personId);
-            await updatePerson.mutateAsync({ id: childId, updates: { relationships: { parents: updatedParents } } });
+            await updatePerson.mutateAsync({
+                id: childId,
+                updates: { relationships: { parents: updatedParents } },
+                baseVersion: child._version,
+            });
             queryClient.invalidateQueries({ queryKey: ['person', personId] });
             toast.success('Child removed.');
-        } catch {
-            toast.error('Failed to remove child.');
+        } catch (error) {
+            if (!notifyConflict(error, { subject: 'The child', me, onOverwrite: () => void handleRemoveChild(childId) })) {
+                toast.error('Failed to remove child.');
+            }
         } finally {
             setSaving(false);
         }
@@ -321,15 +329,15 @@ export function RelationshipEditorDialog({
                 (e) => (e.type === 'marriage' || e.type === 'divorce') && e.partner_id === personId
             );
             if (!alreadyLinked) {
-                await updatePerson.mutateAsync({ id: newSpouseId, updates: { events: [...spouseEvents, buildEvent(personId)] } });
+                await updatePerson.mutateAsync({ id: newSpouseId, updates: { events: [...spouseEvents, buildEvent(personId)] }, baseVersion: spouse._version });
             }
 
             toast.success('Spouse added.');
             setNewSpouseId('');
             setNewSpouseDate('');
             onClose();
-        } catch {
-            toast.error('Failed to add spouse.');
+        } catch (error) {
+            if (!notifyConflict(error, { subject: 'A person in this marriage', me })) toast.error('Failed to add spouse.');
         } finally {
             setSaving(false);
         }
@@ -355,12 +363,12 @@ export function RelationshipEditorDialog({
             , -1);
             if (reverseIdx !== -1) {
                 const updatedSpouseEvents = spouseEvents.filter((_, i) => i !== reverseIdx);
-                await updatePerson.mutateAsync({ id: spouseId, updates: { events: updatedSpouseEvents } });
+                await updatePerson.mutateAsync({ id: spouseId, updates: { events: updatedSpouseEvents }, baseVersion: spouse._version });
             }
 
             toast.success('Spouse removed.');
-        } catch {
-            toast.error('Failed to remove spouse.');
+        } catch (error) {
+            if (!notifyConflict(error, { subject: 'A person in this marriage', me })) toast.error('Failed to remove spouse.');
         } finally {
             setSaving(false);
         }
@@ -393,15 +401,18 @@ export function RelationshipEditorDialog({
 
             await updatePerson.mutateAsync({
                 id: newSiblingId,
-                updates: { relationships: { parents: [...siblingParents, ...parentsToAdd] } }
+                updates: { relationships: { parents: [...siblingParents, ...parentsToAdd] } },
+                baseVersion: sibling._version,
             });
             queryClient.invalidateQueries({ queryKey: ['person', personId] });
             toast.success('Sibling added.');
             setNewSiblingId('');
             setSelectedParentIds(new Set());
             onClose();
-        } catch {
-            toast.error('Failed to add sibling.');
+        } catch (error) {
+            if (!notifyConflict(error, { subject: 'The sibling', me, onOverwrite: () => void handleAddSibling() })) {
+                toast.error('Failed to add sibling.');
+            }
         } finally {
             setSaving(false);
         }
