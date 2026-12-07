@@ -5,6 +5,7 @@ import type { SlimPersonSummary } from '@/shared/api/people';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { loadAvatarCrop } from '@/shared/lib/avatarCrop';
 import { CreatePersonDialog } from '@/features/people/components/CreatePersonDialog';
+import { usePermissions } from '@/shared/api/auth';
 import { TopBarActions } from '@/shared/components/layout/TopBarSlotContext';
 import { SearchBar } from '@/shared/components/SearchBar';
 import { Badge } from '@/shared/ui/badge';
@@ -25,6 +26,7 @@ export function PeopleListPage() {
     const [filter, setFilter] = useState('');
     const [debouncedFilter, setDebouncedFilter] = useState('');
     const [createOpen, setCreateOpen] = useState(false);
+    const { canEdit } = usePermissions();
     const navigate = useNavigate();
 
     // Debounce the filter input (300ms)
@@ -106,9 +108,9 @@ export function PeopleListPage() {
                         ? `${totalCount} result${totalCount === 1 ? '' : 's'}`
                         : `${totalCount} people`}
                 </span>
-                <Button size="sm" className="gap-1.5 shrink-0 ml-auto" onClick={() => setCreateOpen(true)}>
+                {canEdit && <Button size="sm" className="gap-1.5 shrink-0 ml-auto" onClick={() => setCreateOpen(true)}>
                     <UserPlus className="h-4 w-4" /> New Person
-                </Button>
+                </Button>}
             </TopBarActions>
 
             <CreatePersonDialog

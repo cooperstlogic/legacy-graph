@@ -287,7 +287,8 @@ export async function assetsRoutes(server: FastifyInstance) {
     server.delete<{
         Params: { filename: string };
         Querystring: { force?: string };
-    }>('/api/assets/:filename', async (request, reply) => {
+    // Always deletes the file (force=true also unlinks it everywhere): admin only.
+    }>('/api/assets/:filename', { config: { role: 'admin' } }, async (request, reply) => {
         const { filename } = request.params;
         const force = request.query.force === 'true';
         const filePath = safeChildPath(assetsDir, filename);

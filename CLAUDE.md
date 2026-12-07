@@ -32,7 +32,7 @@ npm run geonames:build    # Downloads ~580 MB, builds ~/.legacy-graph/geonames.d
 npm run generate:synthetic-data
 
 # Logins (_meta/auth.yaml)
-npm run auth:add-user -- <username>
+npm run auth:add-user -- <username> [--role admin|editor|viewer]
 
 # Self-hosting (Docker; settings in .env, see .env.example)
 docker compose build && docker compose up -d

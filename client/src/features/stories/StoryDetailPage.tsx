@@ -3,7 +3,7 @@ import {
 } from 'react';
 import { useNavigate, useSearch as useRouterSearch, Link, useBlocker } from '@tanstack/react-router';
 import { useStory, useCreateStory, useUpdateStory, useUploadStoryMedia, useDeleteStoryMedia, useDeleteStory, cachedStoryVersion } from '@/shared/api/hooks';
-import { useSession } from '@/shared/api/auth';
+import { usePermissions, useSession } from '@/shared/api/auth';
 import { conflictOf, describeConflict, overwriteVersion, type ConflictBody } from '@/shared/api/versions';
 import { useEditBase } from '@/shared/api/useEditBase';
 import { ConflictDialog } from '@/shared/components/ConflictDialog';
@@ -86,7 +86,9 @@ export function StoryDetailPage({ id }: { id: string }) {
     const navigate = useNavigate();
 
     const isNew = id === 'new';
-    const isEditMode = isNew || routerSearch.mode === 'edit';
+    const { canEdit } = usePermissions();
+    // Viewers only read: a ?mode=edit link opens the story read-only.
+    const isEditMode = canEdit && (isNew || routerSearch.mode === 'edit');
 
     const { data: story, isLoading, isError } = useStory(id);
     const createStory = useCreateStory();
@@ -636,7 +638,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             </nav>
 
             <div className="ml-auto flex items-center gap-2">
-                {!isNew && (
+                {!isNew && canEdit && (
                     <Button
                         variant="ghost"
                         size="icon"
@@ -674,7 +676,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                             {isNew ? 'Create' : 'Save'}
                         </Button>
                     </>
-                ) : (
+                ) : canEdit && (
                     <Button
                         variant="outline"
                         size="sm"

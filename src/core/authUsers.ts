@@ -9,18 +9,20 @@ import { randomBytes } from 'crypto';
 import bcrypt from 'bcryptjs';
 import { loadAuthConfig } from '../api/middleware/auth';
 import { dumpYaml } from './yaml';
-import type { AuthConfig } from '../schemas/AuthSchema';
+import type { AuthConfig, Role } from '../schemas/AuthSchema';
 
 export const MIN_PASSWORD_LENGTH = 12;
 const BCRYPT_ROUNDS = 12;
 const GITIGNORE_ENTRY = '_meta/auth.yaml';
 
 /** Add a user, or set an existing user's password. Creates auth.yaml (with a random
- *  JWT secret) when there is none. */
+ *  JWT secret) when there is none. A new user gets `options.role`, else admin when it is
+ *  the first user and editor otherwise; an existing user's role changes only when given. */
 export async function setUserPassword(
     dataDir: string,
     username: string,
     password: string,
+    options: { role?: Role } = {},
 ): Promise<{ created: boolean; configCreated: boolean }> {
     const name = username.trim();
     if (!name) throw new Error('A username is required.');
@@ -32,8 +34,12 @@ export async function setUserPassword(
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
     const users = existing ? [...existing.users] : [];
     const index = users.findIndex(u => u.username === name);
-    if (index >= 0) users[index] = { ...users[index], password_hash: passwordHash };
-    else users.push({ username: name, password_hash: passwordHash });
+    if (index >= 0) {
+        users[index] = { ...users[index], password_hash: passwordHash, ...(options.role ? { role: options.role } : {}) };
+    } else {
+        const role = options.role ?? (users.length === 0 ? 'admin' : 'editor');
+        users.push({ username: name, password_hash: passwordHash, role });
+    }
 
     const config: AuthConfig = {
         jwt_secret: existing?.jwt_secret ?? randomBytes(48).toString('base64url'),

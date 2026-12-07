@@ -11,7 +11,8 @@ export function PersonTimeline({
     onEditEvent,
 }: {
     timeline: TimelineItem[];
-    onEditEvent: (event: TimelineEventItem) => void;
+    /** Absent when the user may not edit: events are shown read-only. */
+    onEditEvent?: (event: TimelineEventItem) => void;
 }) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const rowVirtualizer = useVirtualizer({
@@ -87,7 +88,7 @@ export function PersonTimeline({
                                 <ChevronRight className="h-4 w-4 text-muted-foreground self-center opacity-0 group-hover:opacity-100 transition-opacity" />
                             </Link>
                         ) : (
-                            <EventRow item={item} onEdit={() => onEditEvent(item)} />
+                            <EventRow item={item} onEdit={onEditEvent && (() => onEditEvent(item))} />
                         )}
                     </div>
                 );
@@ -97,7 +98,7 @@ export function PersonTimeline({
     );
 }
 
-function EventRow({ item, onEdit }: { item: TimelineEventItem; onEdit: () => void }) {
+function EventRow({ item, onEdit }: { item: TimelineEventItem; onEdit?: () => void }) {
     const details = item.data;
     const eventType = (details.type as string | undefined) ?? item.type;
     const IconComp = EVENT_ICONS[eventType] ?? Calendar;
@@ -111,8 +112,9 @@ function EventRow({ item, onEdit }: { item: TimelineEventItem; onEdit: () => voi
 
     return (
         <button
-            className="w-full flex gap-3 p-3 rounded-lg border border-border hover:bg-muted/30 cursor-pointer transition-colors group text-left"
+            className="w-full flex gap-3 p-3 rounded-lg border border-border hover:bg-muted/30 cursor-pointer transition-colors group text-left disabled:cursor-default disabled:hover:bg-transparent"
             onClick={onEdit}
+            disabled={!onEdit}
         >
             <div className="h-9 w-9 rounded-full bg-muted flex items-center justify-center shrink-0 group-hover:bg-primary/10">
                 <IconComp className="h-4 w-4 text-muted-foreground group-hover:text-primary" />

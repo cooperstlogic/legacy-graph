@@ -49,6 +49,29 @@ describe('setUserPassword', () => {
         expect(after!.users.map(u => u.username)).toEqual(['alice', 'bob']);
     });
 
+    it('makes the first user an admin and later users editors by default', async () => {
+        await setUserPassword(dataDir, 'alice', 'correct horse battery');
+        await setUserPassword(dataDir, 'bob', 'another long password');
+        const config = await loadAuthConfig(dataDir);
+        expect(config!.users.map(u => [u.username, u.role])).toEqual([['alice', 'admin'], ['bob', 'editor']]);
+    });
+
+    it('sets the role given', async () => {
+        await setUserPassword(dataDir, 'alice', 'correct horse battery');
+        await setUserPassword(dataDir, 'vic', 'another long password', { role: 'viewer' });
+        const config = await loadAuthConfig(dataDir);
+        expect(config!.users.find(u => u.username === 'vic')!.role).toBe('viewer');
+    });
+
+    it("keeps an existing user's role unless a role is given", async () => {
+        await setUserPassword(dataDir, 'alice', 'correct horse battery');
+        await setUserPassword(dataDir, 'bob', 'another long password', { role: 'viewer' });
+        await setUserPassword(dataDir, 'bob', 'a changed long password');
+        expect((await loadAuthConfig(dataDir))!.users[1].role).toBe('viewer');
+        await setUserPassword(dataDir, 'bob', 'a changed long password', { role: 'admin' });
+        expect((await loadAuthConfig(dataDir))!.users[1].role).toBe('admin');
+    });
+
     it("changes an existing user's password", async () => {
         await setUserPassword(dataDir, 'alice', 'correct horse battery');
         const result = await setUserPassword(dataDir, 'alice', 'a brand new password');

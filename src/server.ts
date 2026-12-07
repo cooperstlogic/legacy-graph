@@ -13,6 +13,7 @@ import { TransactionManager } from './core/TransactionManager';
 import { GeocodingService } from './core/GeocodingService';
 import { JobManager } from './core/JobManager';
 import { loadAuthConfig, registerAuthGuard, routeKind } from './api/middleware/auth';
+import { registerRoleGuard } from './api/middleware/roles';
 import { systemRoutes } from './api/routes/system';
 import { authRoutes } from './api/routes/auth';
 import { searchRoutes } from './api/routes/search';
@@ -157,6 +158,7 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     const indexHtml = config.clientDist ? await readIndexHtml(config.clientDist) : undefined;
     if (authConfig) {
         registerAuthGuard(server, authConfig);
+        registerRoleGuard(server, authConfig);
         console.log('[Server] Authentication enabled');
     } else {
         console.log('[Server] No auth config found — authentication disabled');

@@ -25,6 +25,7 @@ import {
 import { assetType } from '@/shared/lib/assets';
 import { formatPlaceDisplay } from '@/shared/lib/places';
 import { toast } from 'sonner';
+import { usePermissions } from '@/shared/api/auth';
 
 const EVENT_META = {
     birth:            { icon: Sunrise,       label: 'Birth' },
@@ -233,6 +234,7 @@ export function EventEditorDialog({
     const fileInputRef = useRef<HTMLInputElement>(null);
     const uploadEventMedia = useUploadEventMedia();
     const deleteGalleryAsset = useDeleteGalleryAsset();
+    const { isAdmin } = usePermissions();
 
     // All known assets for stale-asset guard in the gallery
     const { data: allAssetsData } = useAssets();
@@ -819,7 +821,7 @@ export function EventEditorDialog({
                     </DialogHeader>
                     <div className="px-6 pb-2 space-y-2 text-sm text-muted-foreground">
                         <p><strong className="text-foreground">Remove from event</strong> — unlinks the file from this event. It stays in the asset gallery.</p>
-                        <p><strong className="text-foreground">Delete asset</strong> — permanently removes the file from disk.</p>
+                        {isAdmin && <p><strong className="text-foreground">Delete asset</strong> — permanently removes the file from disk.</p>}
                     </div>
                     <DialogFooter className="flex-col sm:flex-row gap-2">
                         <Button variant="outline" size="sm" onClick={() => setDeleteAssetTarget(null)}>Cancel</Button>
@@ -849,7 +851,7 @@ export function EventEditorDialog({
                         >
                             Remove from event
                         </Button>
-                        <Button
+                        {isAdmin && <Button
                             variant="destructive"
                             size="sm"
                             disabled={deleteGalleryAsset.isPending}
@@ -867,7 +869,7 @@ export function EventEditorDialog({
                             }}
                         >
                             {deleteGalleryAsset.isPending ? 'Deleting…' : 'Delete asset'}
-                        </Button>
+                        </Button>}
                     </DialogFooter>
                 </DialogContent>
             </Dialog>,

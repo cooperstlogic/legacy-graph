@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyRequest } from 'fastify';
 import { authenticateUser, issueToken, verifyToken } from '../middleware/auth';
+import { userRole } from '../../schemas/AuthSchema';
 import type { AppInstance } from '../types';
 
 const isProduction = process.env.NODE_ENV === 'production';
@@ -55,7 +56,8 @@ export async function authRoutes(server: FastifyInstance) {
         return { message: 'Login successful', username: authenticatedUser };
     });
 
-    server.post('/api/auth/logout', async (request, reply) => {
+    // Anyone signed in may sign out (the default for POST would be editor).
+    server.post('/api/auth/logout', { config: { role: 'viewer' } }, async (request, reply) => {
         reply.clearCookie('token', {
             path: '/',
             httpOnly: true,
@@ -68,9 +70,11 @@ export async function authRoutes(server: FastifyInstance) {
 
     // Public: lets the client decide whether to show the login page.
     server.get('/api/auth/session', async (request) => {
-        if (!authConfig) return { authEnabled: false, username: null };
+        // Auth off: no logins, and everyone can do everything.
+        if (!authConfig) return { authEnabled: false, username: null, role: 'admin' };
         const token = request.cookies?.token;
         const decoded = token ? verifyToken(authConfig, token) : null;
-        return { authEnabled: true, username: decoded?.username ?? null };
+        const user = decoded ? authConfig.users.find(u => u.username === decoded.username) : undefined;
+        return { authEnabled: true, username: user?.username ?? null, role: user ? userRole(user) : null };
     });
 }

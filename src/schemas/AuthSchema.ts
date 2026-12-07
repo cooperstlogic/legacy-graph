@@ -1,10 +1,17 @@
 // src/schemas/AuthSchema.ts
 import { z } from 'zod';
 
+/** Roles, lowest first (SPECIFICATION.md §7.3). */
+export const ROLES = ['viewer', 'editor', 'admin'] as const;
+export const RoleSchema = z.enum(ROLES);
+export type Role = z.infer<typeof RoleSchema>;
+
 // A single user entry in /_meta/auth.yaml
 export const AuthUserSchema = z.object({
     username: z.string().min(1),
     password_hash: z.string().min(1), // BCrypt hash
+    // Absent in files written before roles: such users are admins (see userRole).
+    role: RoleSchema.optional(),
 });
 
 // The auth config file structure
@@ -16,3 +23,13 @@ export const AuthConfigSchema = z.object({
 
 export type AuthUser = z.infer<typeof AuthUserSchema>;
 export type AuthConfig = z.infer<typeof AuthConfigSchema>;
+
+/** A user's role. Users without one predate roles, when everyone could do everything. */
+export function userRole(user: Pick<AuthUser, 'role'>): Role {
+    return user.role ?? 'admin';
+}
+
+/** Whether `role` is at least `required`. */
+export function roleAtLeast(role: Role, required: Role): boolean {
+    return ROLES.indexOf(role) >= ROLES.indexOf(required);
+}

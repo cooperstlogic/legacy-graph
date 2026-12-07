@@ -14,6 +14,7 @@ import { AssetSearchBar } from '@/features/assets/components/AssetSearchBar';
 import type { PersonChipData } from '@/features/assets/components/AssetSearchBar';
 import { PageShell } from '@/shared/components/layout/PageShell';
 import { BulkUploadDialog } from '@/features/assets/components/BulkUploadDialog';
+import { usePermissions } from '@/shared/api/auth';
 import { Badge } from '@/shared/ui/badge';
 import {
     Dialog,
@@ -51,7 +52,8 @@ function fileDisplayName(filename: string, name?: string): string {
 interface AssetCardProps {
     asset: AssetListItem;
     onOpen: (filename: string) => void;
-    onDeleteRequest: (filename: string) => void;
+    /** Absent when the user may not delete assets. */
+    onDeleteRequest?: (filename: string) => void;
 }
 
 function AssetCard({ asset, onOpen, onDeleteRequest }: AssetCardProps) {
@@ -93,14 +95,14 @@ function AssetCard({ asset, onOpen, onDeleteRequest }: AssetCardProps) {
                     >
                         <ZoomIn className="h-4 w-4" />
                     </button>
-                    <button
+                    {onDeleteRequest && <button
                         type="button"
                         title="Delete asset"
                         onClick={() => onDeleteRequest(asset.filename)}
                         className="p-1.5 rounded-full bg-white/20 hover:bg-red-500/70 text-white"
                     >
                         <Trash2 className="h-4 w-4" />
-                    </button>
+                    </button>}
                 </div>
             </div>
 
@@ -178,6 +180,7 @@ export function AssetsPage() {
     const [detailFile, setDetailFile] = useState<string | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
     const [uploadOpen, setUploadOpen] = useState(false);
+    const { canEdit, isAdmin } = usePermissions();
 
     const parentRef = useRef<HTMLDivElement>(null);
 
@@ -314,10 +317,10 @@ export function AssetsPage() {
                         ? ` / ${data?.totalCount ?? 0} assets`
                         : ' assets'}
                 </span>
-                <Button size="sm" className="shrink-0 h-8 gap-1.5" onClick={() => setUploadOpen(true)}>
+                {canEdit && <Button size="sm" className="shrink-0 h-8 gap-1.5" onClick={() => setUploadOpen(true)}>
                     <Upload className="h-3.5 w-3.5" />
                     Upload
-                </Button>
+                </Button>}
         </>
     );
 
@@ -338,7 +341,7 @@ export function AssetsPage() {
                     assetData={detailAsset}
                     onClose={() => setDetailFile(null)}
                     onNavigate={handleNavigate}
-                    onDeleteRequest={setDeleteTarget}
+                    onDeleteRequest={isAdmin ? setDeleteTarget : undefined}
                 />
             )}
 
@@ -419,7 +422,7 @@ export function AssetsPage() {
                                         key={asset.filename}
                                         asset={asset}
                                         onOpen={setDetailFile}
-                                        onDeleteRequest={setDeleteTarget}
+                                        onDeleteRequest={isAdmin ? setDeleteTarget : undefined}
                                     />
                                 ))}
                             </div>

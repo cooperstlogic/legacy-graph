@@ -314,7 +314,7 @@ export async function peopleRoutes(server: FastifyInstance) {
     // DELETE /api/people/:id — remove a person and their assets
     server.delete<{
         Params: { id: string }
-    }>('/api/people/:id', async (request, reply) => {
+    }>('/api/people/:id', { config: { role: 'admin' } }, async (request, reply) => {
         const { id } = request.params;
         const graph = graphEngine.getGraph();
 
@@ -476,7 +476,10 @@ export async function peopleRoutes(server: FastifyInstance) {
     server.delete<{
         Params: { id: string; filename: string };
         Querystring: { permanent?: string };
-    }>('/api/people/:id/media/:filename', async (request, reply) => {
+    }>('/api/people/:id/media/:filename', {
+        // Unlinking is an edit; ?permanent=true also deletes the file.
+        config: { role: (request) => (request.query as { permanent?: string }).permanent === 'true' ? 'admin' : 'editor' },
+    }, async (request, reply) => {
         const { id, filename } = request.params;
         const permanent = request.query.permanent === 'true';
         const graph = graphEngine.getGraph();
