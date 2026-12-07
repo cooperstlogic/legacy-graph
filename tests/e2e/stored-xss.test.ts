@@ -73,6 +73,14 @@ async function assertInert(page: Page, dialogs: string[]) {
     ]);
     expect(urls.filter((u) => UNSAFE_URL.test(u))).toEqual([]);
 
+    // An <img> never runs script from an SVG, so the payloads above can't fail on
+    // execution alone: pin the filter itself. No image source may be an SVG document,
+    // and no image block may keep a javascript:/data: source.
+    const imgSrcs = await editor.locator('.milkdown-image-block img').evaluateAll(
+        (imgs) => imgs.map((i) => i.getAttribute('src') ?? ''),
+    );
+    expect(imgSrcs.filter((u) => /svg/i.test(u) || UNSAFE_URL.test(u))).toEqual([]);
+
     expect(await page.evaluate(() => (window as unknown as { __xssHits: string[] }).__xssHits)).toEqual([]);
     expect(dialogs).toEqual([]);
 }
