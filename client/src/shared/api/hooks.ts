@@ -10,7 +10,7 @@ import type { AssetListResponse, AssetListItem, AssetsQueryParams, UploadGallery
 import type { Place } from './people';
 import { storiesApi } from './stories';
 import type { CreateStoryInput, UpdateStoryInput, StoryFeedItem, FullStory } from './stories';
-import { onWrite, versionedFetch, type BaseVersion } from './versions';
+import { cacheConflictCurrent, onWrite, versionedFetch, type BaseVersion } from './versions';
 
 // ── Versions (§5.5) ────────────────────────────────────────────────────────
 
@@ -276,6 +276,11 @@ export const useUpdateStory = () => {
             queryClient.setQueryData(['story', variables.id], result);
             queryClient.invalidateQueries({ queryKey: ['stories'] });
             queryClient.invalidateQueries({ queryKey: ['search'] });
+        },
+        // 409 CONFLICT (§5.5): show the other person's version. The Story Editor never
+        // copies a refetched story over unsaved edits, so the user's text stays.
+        onError: (error, variables) => {
+            cacheConflictCurrent(queryClient, ['story', variables.id], error);
         },
     });
 };

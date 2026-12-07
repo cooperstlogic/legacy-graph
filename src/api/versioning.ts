@@ -55,24 +55,37 @@ export async function loadFullPerson(
 }
 
 /**
- * Write a full person to `people/<id>.yaml` (the caller holds its lock), update the graph,
- * and record the writer. Returns the new version.
+ * Data-relative path of a person's file: the file it was loaded from (whose name need not be
+ * its id), else `people/<id>.yaml`. Versions are read from this file, so writes must go to it.
+ */
+export function personFilePath(graphEngine: GraphEngine, dataDir: string, id: string): string {
+    const registered = graphEngine.getFilePathForPerson(id);
+    if (registered) {
+        const relative = path.relative(dataDir, registered);
+        if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) return relative;
+    }
+    return personKey(id);
+}
+
+/**
+ * Write a full person to its file (the caller holds its lock), update the graph, and record
+ * the writer. The graph node must exist. Returns the new version.
  */
 export async function writePersonFile(
-    services: Pick<AppServices, 'graphEngine' | 'txManager' | 'editCoordinator'>,
+    services: Pick<AppServices, 'graphEngine' | 'txManager' | 'editCoordinator' | 'dataDir'>,
     id: string,
     oldSlim: SlimPerson | null,
     person: Person,
     username: string | null,
 ): Promise<string> {
-    const { graphEngine, txManager, editCoordinator } = services;
-    const relativePath = personKey(id);
+    const { graphEngine, txManager, editCoordinator, dataDir } = services;
+    const relativePath = personFilePath(graphEngine, dataDir, id);
     const primaryName = person.names?.[0];
     const label = primaryName ? `${primaryName.first} ${primaryName.last}` : id;
     const text = dumpYaml(person);
     await txManager.writeFile(relativePath, text, label);
     const version = contentVersion(text);
-    editCoordinator.recordWrite(relativePath, version, username);
+    editCoordinator.recordWrite(personKey(id), version, username);
 
     const newSlim = toSlimPerson(person);
     graphEngine.getGraph().setNodeAttribute(id, 'data', newSlim);

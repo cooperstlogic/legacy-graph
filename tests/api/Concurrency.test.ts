@@ -1,5 +1,5 @@
 // tests/api/Concurrency.test.ts — optimistic concurrency (SPECIFICATION.md §5.5)
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import supertest from 'supertest';
 import bcrypt from 'bcryptjs';
@@ -16,6 +16,8 @@ const PASSWORD = 'correct horse battery staple';
 function versionOfFile(file: string): string {
     return createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 20);
 }
+
+const HAND_NAMED_ID = 'N_hand-named-1900-x-abcd1234';
 
 const PNG_1PX = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -40,6 +42,19 @@ describe('Optimistic concurrency (§5.5)', () => {
                 { username: 'alice', password_hash: hash },
                 { username: 'bob', password_hash: hash },
             ],
+        }));
+        // A person whose file name is not its id (renamed by hand, or written by another tool)
+        fs.writeFileSync(path.join(dataDir, 'people', 'hand-named.yaml'), dumpYaml({
+            version: '5.1',
+            id: HAND_NAMED_ID,
+            created: '2026-01-01T00:00:00.000Z',
+            last_modified: '2026-01-01T00:00:00.000Z',
+            names: [{ first: 'Hand', last: 'Named', primary: true }],
+            sex: 'F',
+            events: [],
+            relationships: { parents: [] },
+            assets: [],
+            tags: [],
         }));
         server = await createServer({ logger: false, dataDir });
         await server.listen({ port: 0 });
@@ -227,6 +242,67 @@ describe('Optimistic concurrency (§5.5)', () => {
         expect(res.status).toBe(404);
     });
 
+    it('a failed create leaves no person behind in the graph', async () => {
+        const { graphEngine, txManager } = (server as AppInstance).appServices;
+        const before = graphEngine.getGraph().order;
+        const spy = vi.spyOn(txManager, 'writeFile').mockRejectedValueOnce(new Error('disk full'));
+        try {
+            const res = await request.post('/api/people').set('Cookie', aliceCookie)
+                .send({ names: [{ first: 'Ghost', last: 'Person', type: 'birth' }], sex: 'M' });
+            expect(res.status).toBe(400);
+        } finally {
+            spy.mockRestore();
+        }
+        expect(graphEngine.getGraph().order).toBe(before);
+        const list = await request.get('/api/people?limit=1000').set('Cookie', aliceCookie);
+        expect(JSON.stringify(list.body)).not.toContain('Ghost');
+    });
+
+    it('saves a person whose file name is not its id to that file, so each save builds on the last', async () => {
+        const handFile = path.join(dataDir, 'people', 'hand-named.yaml');
+        let v = (await request.get(`/api/people/${HAND_NAMED_ID}`).set('Cookie', aliceCookie)).body._version;
+        expect(v).toBe(versionOfFile(handFile));
+
+        for (const tag of ['first', 'second']) {
+            const res = await request.put(`/api/people/${HAND_NAMED_ID}`).set('Cookie', aliceCookie)
+                .set('If-Match', `"${v}"`).send({ tags: [tag] });
+            expect(res.status).toBe(200);
+            v = res.body._version;
+            expect(v).toBe(versionOfFile(handFile));
+        }
+        expect(fs.existsSync(personFile(HAND_NAMED_ID))).toBe(false);
+    });
+
+    it('PUT person with If-Match conflicts when the file cannot be read, and writes nothing', async () => {
+        const id = await createPerson('Unreadable');
+        const v = (await request.get(`/api/people/${id}`).set('Cookie', aliceCookie)).body._version;
+        const before = fs.readFileSync(personFile(id), 'utf8');
+        const { graphEngine } = (server as AppInstance).appServices;
+        const spy = vi.spyOn(graphEngine, 'getFilePathForPerson')
+            .mockReturnValue(path.join(dataDir, 'nowhere', `${id}.yaml`));
+        try {
+            const res = await request.put(`/api/people/${id}`).set('Cookie', aliceCookie)
+                .set('If-Match', `"${v}"`).send({ scrapbook_md: 'stale write' });
+            expect(res.status).toBe(409);
+            expect(res.body.code).toBe('CONFLICT');
+            expect(res.body.current_version).toBeNull();
+        } finally {
+            spy.mockRestore();
+        }
+        expect(fs.readFileSync(personFile(id), 'utf8')).toBe(before);
+    });
+
+    it('409 bodies carry current_version', async () => {
+        const id = await createPerson('CurrentVersion');
+        const v1 = (await request.get(`/api/people/${id}`).set('Cookie', aliceCookie)).body._version;
+        const bob = await request.put(`/api/people/${id}`).set('Cookie', bobCookie)
+            .set('If-Match', `"${v1}"`).send({ tags: ['bob'] });
+        const res = await request.put(`/api/people/${id}`).set('Cookie', aliceCookie)
+            .set('If-Match', `"${v1}"`).send({ tags: ['alice'] });
+        expect(res.status).toBe(409);
+        expect(res.body.current_version).toBe(bob.body._version);
+    });
+
     // ── Story PUT ────────────────────────────────────────────────────────────
 
     it('PUT story with a stale If-Match returns 409 with the current story', async () => {
@@ -248,6 +324,16 @@ describe('Optimistic concurrency (§5.5)', () => {
         expect(res.body.current.content).toBe('Bob text');
         expect(res.body.current._version).toBe(bob.body._version);
         expect(fs.readFileSync(storyFile(id), 'utf8')).toContain('Bob text');
+    });
+
+    it('a story 409 carries current_version even when the frontmatter does not parse', async () => {
+        const id = await createStory('Broken story');
+        fs.writeFileSync(storyFile(id), '---\ntitle: [unclosed\n---\nBody\n');
+        const res = await request.put(`/api/stories/${id}`).set('Cookie', aliceCookie)
+            .set('If-Match', '"stale"').send({ content: 'Mine' });
+        expect(res.status).toBe(409);
+        expect(res.body.current).toBeUndefined();
+        expect(res.body.current_version).toBe(versionOfFile(storyFile(id)));
     });
 
     it('concurrent story PUTs with the same If-Match: exactly one succeeds', async () => {

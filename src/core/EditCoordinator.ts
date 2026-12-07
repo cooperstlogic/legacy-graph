@@ -24,16 +24,17 @@ export async function readVersioned(absPath: string): Promise<{ content: string;
 /**
  * Does an `If-Match` header allow a write to a file whose version is `current`?
  * No header → yes (last write wins). `W/` prefixes and quotes are ignored, a comma-separated
- * list matches if any entry matches, and `*` matches any existing file.
+ * list matches if any entry matches, and `*` matches any existing file. `current` is null
+ * when the file exists but cannot be read: then only `*` matches.
  */
-export function ifMatchSatisfied(header: string | string[] | undefined, current: string): boolean {
+export function ifMatchSatisfied(header: string | string[] | undefined, current: string | null): boolean {
     if (header === undefined) return true;
     const raw = Array.isArray(header) ? header.join(',') : header;
     const tokens = raw.split(',')
         .map(t => t.trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1'))
         .filter(t => t.length > 0);
     if (tokens.length === 0) return true;
-    return tokens.some(t => t === '*' || t === current);
+    return tokens.some(t => t === '*' || (current !== null && t === current));
 }
 
 export const quoteVersion = (version: string) => `"${version}"`;

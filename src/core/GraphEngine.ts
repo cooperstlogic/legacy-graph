@@ -148,6 +148,15 @@ export class GraphEngine extends EventEmitter {
         this.reverseFileMap.set(personId, filePath);
     }
 
+    /** Forget a person's file mapping (undoes registerPersonFile, e.g. after a failed create). */
+    public unregisterPersonFile(personId: string): void {
+        const filePath = this.reverseFileMap.get(personId);
+        if (filePath === undefined) return;
+        const key = this.canonicalPath(filePath);
+        if (this.fileMap.get(key) === personId) this.fileMap.delete(key);
+        this.reverseFileMap.delete(personId);
+    }
+
     /**
      * Reverse lookup: get the source YAML file path for a person ID.
      * Used by the API to lazy-load heavy fields (scrapbook_md, _gedcom) from disk.

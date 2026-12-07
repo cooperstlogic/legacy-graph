@@ -365,8 +365,11 @@ export async function storiesRoutes(server: FastifyInstance) {
             // Load existing
             const file = await readVersioned(filePath);
             if (!file) return reply.status(404).send(STORY_NOT_FOUND);
-            const parsed = matter(file.content);
-            const existing = { data: parsed.data as Record<string, unknown>, content: parsed.content };
+            let existing: { data: Record<string, unknown>; content: string } | null = null;
+            try {
+                const parsed = matter(file.content);
+                existing = { data: parsed.data as Record<string, unknown>, content: parsed.content };
+            } catch { /* invalid frontmatter */ }
 
             if (!ifMatchSatisfied(request.headers['if-match'], file.version)) {
                 let current: (FullStory & { _version: string }) | undefined;
@@ -375,8 +378,16 @@ export async function storiesRoutes(server: FastifyInstance) {
                     error: 'This story was changed by someone else since you loaded it',
                     code: 'CONFLICT',
                     current,
+                    // Always present, so a client can overwrite even when `current` is missing
+                    current_version: file.version,
                     modified_by: editCoordinator.modifiedBy(storyKey(id), file.version),
-                    modified_at: typeof existing.data.modified_at === 'string' ? existing.data.modified_at : null,
+                    modified_at: typeof existing?.data.modified_at === 'string' ? existing.data.modified_at : null,
+                });
+            }
+            if (!existing) {
+                return reply.status(400).send({
+                    error: 'The story file has invalid frontmatter',
+                    code: 'VALIDATION_ERROR',
                 });
             }
 

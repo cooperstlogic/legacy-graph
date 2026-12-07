@@ -20,6 +20,11 @@ describe('ifMatchSatisfied', () => {
         expect(ifMatchSatisfied('*', 'v1')).toBe(true);
         expect(ifMatchSatisfied('"v0"', 'v1')).toBe(false);
     });
+    it('with an unreadable file (no version) only * or no header allows the write', () => {
+        expect(ifMatchSatisfied(undefined, null)).toBe(true);
+        expect(ifMatchSatisfied('*', null)).toBe(true);
+        expect(ifMatchSatisfied('"v1"', null)).toBe(false);
+    });
 });
 
 describe('EditCoordinator', () => {

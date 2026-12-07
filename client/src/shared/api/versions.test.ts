@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-    advanceBase, conflictOf, describeConflict, onWrite, parseVersionHeader,
-    serializeWrites, versionedFetch, type WriteEvent,
+    advanceBase, cacheConflictCurrent, conflictOf, describeConflict, onWrite, overwriteVersion,
+    parseVersionHeader, serializeWrites, versionedFetch, type WriteEvent,
 } from './versions';
+import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from './client';
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}) {
@@ -24,6 +25,9 @@ describe('advanceBase', () => {
         expect(advanceBase('v1', ev('v1', 'v2'))).toBe('v2');
         expect(advanceBase('v1', ev('v9', 'v10'))).toBe('v1');
         expect(advanceBase(null, ev(null, 'v1'))).toBe('v1');
+    });
+    it('moves on from * (an Overwrite of an unknown version) to the version it wrote', () => {
+        expect(advanceBase('*', ev('v9', 'v10'))).toBe('v10');
     });
 });
 
@@ -107,5 +111,36 @@ describe('describeConflict', () => {
             .toBe('Someone else (or a change outside the app) changed it');
         expect(describeConflict({ modified_by: null, modified_at: '2026-12-06T09:00:00Z' }, { now }))
             .toBe('Someone else (or a change outside the app) changed it 3 hours ago');
+    });
+});
+
+describe('overwriteVersion', () => {
+    it('uses current_version, then current._version', () => {
+        expect(overwriteVersion({ current_version: 'v3', current: { _version: 'v2' }, modified_by: null, modified_at: null })).toBe('v3');
+        expect(overwriteVersion({ current: { _version: 'v2' }, modified_by: null, modified_at: null })).toBe('v2');
+    });
+    it('falls back to * when the version is unknown, so Overwrite cannot conflict forever', () => {
+        expect(overwriteVersion({ current_version: null, modified_by: null, modified_at: null })).toBe('*');
+        expect(overwriteVersion({ modified_by: null, modified_at: null })).toBe('*');
+    });
+});
+
+describe('cacheConflictCurrent', () => {
+    const conflict = (current: unknown) => new ApiError(409, 'changed',
+        { code: 'CONFLICT', current, current_version: 'v2', modified_by: 'bob', modified_at: null });
+
+    it('puts the 409 current entity in the cache', () => {
+        const qc = new QueryClient();
+        qc.setQueryData(['story', 's1'], { id: 's1', content: 'old', _version: 'v1' });
+        expect(cacheConflictCurrent(qc, ['story', 's1'], conflict({ id: 's1', content: 'theirs', _version: 'v2' }))).toBe(true);
+        expect(qc.getQueryData(['story', 's1'])).toEqual({ id: 's1', content: 'theirs', _version: 'v2' });
+    });
+
+    it('leaves the cache alone for other errors or a 409 without current', () => {
+        const qc = new QueryClient();
+        qc.setQueryData(['story', 's1'], { id: 's1', _version: 'v1' });
+        expect(cacheConflictCurrent(qc, ['story', 's1'], new Error('x'))).toBe(false);
+        expect(cacheConflictCurrent(qc, ['story', 's1'], conflict(undefined))).toBe(false);
+        expect(qc.getQueryData(['story', 's1'])).toEqual({ id: 's1', _version: 'v1' });
     });
 });

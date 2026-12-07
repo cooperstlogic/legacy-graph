@@ -7,6 +7,7 @@
 //   - resolves the base version when the request starts (not when it was queued);
 //   - reports every write's previous and new version, so editors can follow their own writes
 //     without also following other people's.
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { ApiError, throwApiError } from './errors';
 
 export type EntityKind = 'person' | 'story';
@@ -51,9 +52,11 @@ export function noteWriteFromResponse(kind: EntityKind, id: string, response: Re
  * Where an editor's base version goes after a write in this tab: forward to the new version
  * when the write replaced the base (it was built on what the editor had), else unchanged
  * (something else changed the file first, so the editor's next save must conflict).
+ * A `*` base (Overwrite when the version was unknown) moves to whatever this tab wrote.
  */
 export function advanceBase(base: string | null, event: WriteEvent): string | null {
-    return event.previous === base ? event.version : base;
+    // `*` is a one-shot Overwrite: after it, follow the version it wrote
+    return event.previous === base || base === '*' ? event.version : base;
 }
 
 // ── Requests ─────────────────────────────────────────────────────────────────
@@ -103,8 +106,10 @@ export function versionedFetch(
 export interface ConflictBody<T = unknown> {
     error?: string;
     code?: 'CONFLICT';
-    /** The entity as it is now, with its `_version`. */
+    /** The entity as it is now, with its `_version` (missing when the file does not parse). */
     current?: T;
+    /** The file's current version; null when it cannot be read. */
+    current_version?: string | null;
     modified_by: string | null;
     modified_at: string | null;
 }
@@ -115,6 +120,29 @@ export function conflictOf<T = unknown>(error: unknown): ConflictBody<T> | null 
         return error.body as ConflictBody<T>;
     }
     return null;
+}
+
+/**
+ * The version an Overwrite should send: the file's current version, or `*` (any version) when
+ * the server could not give one, so Overwrite never conflicts again on its own stale base.
+ */
+export function overwriteVersion(conflict: ConflictBody<{ _version?: string }>): string {
+    return conflict.current_version ?? conflict.current?._version ?? '*';
+}
+
+/**
+ * On a 409 CONFLICT with `current`, put it in the cache under `queryKey` so the page shows
+ * the other person's version (§5.5). Returns whether it did.
+ */
+export function cacheConflictCurrent(
+    queryClient: Pick<QueryClient, 'setQueryData'>,
+    queryKey: QueryKey,
+    error: unknown,
+): boolean {
+    const current = conflictOf(error)?.current;
+    if (!current) return false;
+    queryClient.setQueryData(queryKey, current);
+    return true;
 }
 
 function relativeTime(iso: string, now: Date): string | null {

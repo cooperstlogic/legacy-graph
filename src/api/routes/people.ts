@@ -54,7 +54,7 @@ export async function peopleRoutes(server: FastifyInstance) {
     };
 
     const writePerson = (id: string, oldSlim: SlimPerson | null, person: Person, username: string | null) =>
-        writePersonFile({ graphEngine, txManager, editCoordinator }, id, oldSlim, person, username);
+        writePersonFile({ graphEngine, txManager, editCoordinator, dataDir }, id, oldSlim, person, username);
 
     server.get<{
         Querystring: { limit?: string; offset?: string; sort?: string; order?: string }
@@ -218,8 +218,16 @@ export async function peopleRoutes(server: FastifyInstance) {
             const graph = graphEngine.getGraph();
             graph.addNode(newPerson.id, { type: 'person', data: toSlimPerson(newPerson) });
             graphEngine.registerPersonFile(newPerson.id, path.join(dataDir, relativePath));
-            const version = await editCoordinator.runExclusive(relativePath, () =>
-                writePerson(newPerson.id, null, newPerson, requestUsername(request)));
+            let version: string;
+            try {
+                version = await editCoordinator.runExclusive(relativePath, () =>
+                    writePerson(newPerson.id, null, newPerson, requestUsername(request)));
+            } catch (writeError) {
+                // No file was written: take the person back out of the graph
+                if (graph.hasNode(newPerson.id)) graph.dropNode(newPerson.id);
+                graphEngine.unregisterPersonFile(newPerson.id);
+                throw writeError;
+            }
 
             setVersionHeaders(reply, version);
             return reply.status(201).send({ ...newPerson, _version: version });
@@ -256,13 +264,15 @@ export async function peopleRoutes(server: FastifyInstance) {
             }
             const { person: currentPerson, slim: oldSlim, version: previous } = loaded;
 
-            if (previous && !ifMatchSatisfied(request.headers['if-match'], previous)) {
+            // An unreadable file (previous null) matches only `If-Match: *`
+            if (!ifMatchSatisfied(request.headers['if-match'], previous)) {
                 const current = await personResponse(id);
                 return reply.status(409).send({
                     error: 'This person was changed by someone else since you loaded it',
                     code: 'CONFLICT',
                     current: current?.body,
-                    modified_by: editCoordinator.modifiedBy(relativePath, previous),
+                    current_version: previous,
+                    modified_by: previous ? editCoordinator.modifiedBy(relativePath, previous) : null,
                     modified_at: currentPerson.last_modified ?? null,
                 });
             }

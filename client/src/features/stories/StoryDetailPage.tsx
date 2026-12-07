@@ -4,7 +4,7 @@ import {
 import { useNavigate, useSearch as useRouterSearch, Link, useBlocker } from '@tanstack/react-router';
 import { useStory, useCreateStory, useUpdateStory, useUploadStoryMedia, useDeleteStoryMedia, useDeleteStory, cachedStoryVersion } from '@/shared/api/hooks';
 import { useSession } from '@/shared/api/auth';
-import { conflictOf, describeConflict, type ConflictBody } from '@/shared/api/versions';
+import { conflictOf, describeConflict, overwriteVersion, type ConflictBody } from '@/shared/api/versions';
 import { useEditBase } from '@/shared/api/useEditBase';
 import { ConflictDialog } from '@/shared/components/ConflictDialog';
 import { notifyConflict } from '@/shared/lib/conflictToast';
@@ -375,7 +375,7 @@ export function StoryDetailPage({ id }: { id: string }) {
 
     const handleConflictOverwrite = async () => {
         if (!conflict) return;
-        editBase.reset(conflict.body.current?._version);
+        editBase.reset(overwriteVersion(conflict.body));
         const navigateAfter = conflict.navigateAfter;
         setConflict(null);
         await doSave(navigateAfter);
@@ -434,6 +434,8 @@ export function StoryDetailPage({ id }: { id: string }) {
             // Revert server to the snapshot captured when entering edit mode
             const snap = snapRef.current;
             if (snap) {
+                // On a conflict the server keeps the other person's version: show that, not the snapshot
+                let shown: { content: string; fm: FrontmatterState } = { content: snap.content, fm: snap.fm };
                 setIsSaving(true);
                 try {
                     await updateStory.mutateAsync({
@@ -449,16 +451,30 @@ export function StoryDetailPage({ id }: { id: string }) {
                         baseVersion: baseFor(id),
                     });
                 } catch (error) {
-                    const body = conflictOf(error);
+                    const body = conflictOf<FullStory>(error);
                     if (body) {
                         // Reverting now would overwrite the other person's change
-                        toast.warning(`Not reverted: ${describeConflict(body, { me })}. Your auto-saved changes stay in the story.`);
+                        toast.warning(`Not reverted: ${describeConflict(body, { me })}. The story keeps their version.`);
+                        const current = body.current;
+                        if (current) {
+                            shown = {
+                                content: current.content ?? '',
+                                fm: {
+                                    title: current.metadata.title ?? '',
+                                    date: current.metadata.date ?? '',
+                                    place: current.metadata.place,
+                                    isPrivate: current.metadata.private ?? false,
+                                },
+                            };
+                        } else {
+                            void queryClient.invalidateQueries({ queryKey: ['story', id] });
+                        }
                     }
                 } finally {
                     setIsSaving(false);
                 }
-                setContent(snap.content);
-                setFm(snap.fm);
+                setContent(shown.content);
+                setFm(shown.fm);
             }
             setIsDirty(false);
             setEditorResetKey((k) => k + 1);

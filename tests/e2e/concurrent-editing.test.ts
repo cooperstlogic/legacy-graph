@@ -99,6 +99,28 @@ test.describe('Concurrent editing', () => {
         expect((await getJson(request, `/stories/${id}`)).content).toBe('Their rewrite');
     });
 
+    test('discard after someone else saved does not revert, and shows their version', async ({ page, request }) => {
+        const id = await createStory(request);
+        const editor = await startEditingStory(page, id);
+
+        await editor.click();
+        await page.keyboard.press('End');
+        await page.keyboard.type(' auto-saved');
+        // Wait for my auto-save to land, then someone else saves on top of it
+        await expect.poll(async () => (await getJson(request, `/stories/${id}`)).content, { timeout: 10_000 })
+            .toContain('Original body auto-saved');
+        await saveAsSomeoneElse(request, `/stories/${id}`, { content: 'Their rewrite' });
+
+        await page.getByRole('button', { name: 'Discard' }).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click();
+
+        await expect(page.getByText(/Not reverted/)).toBeVisible();
+        await expect(page).not.toHaveURL(/mode=edit/);
+        await expect(page.getByText('Their rewrite')).toBeVisible();
+        await expect(page.getByText('Original body', { exact: true })).toHaveCount(0);
+        expect((await getJson(request, `/stories/${id}`)).content).toBe('Their rewrite');
+    });
+
     test('my own upload while the notebook is open does not make my notebook save conflict', async ({ page, request }) => {
         const res = await request.post(`${API}/people`, {
             data: { names: [{ first: 'Own', last: 'Upload', primary: true }], sex: 'U' },

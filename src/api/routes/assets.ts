@@ -45,7 +45,7 @@ function isImage(filename: string): boolean {
 export async function assetsRoutes(server: FastifyInstance) {
     const { graphEngine, txManager, dataDir, editCoordinator } = (server as AppInstance).appServices;
     const writePerson = (id: string, oldSlim: SlimPerson | null, person: Person, username: string | null) =>
-        writePersonFile({ graphEngine, txManager, editCoordinator }, id, oldSlim, person, username);
+        writePersonFile({ graphEngine, txManager, editCoordinator, dataDir }, id, oldSlim, person, username);
     const assetsDir = path.join(dataDir, 'assets');
     const storiesDir = path.join(dataDir, 'stories');
 

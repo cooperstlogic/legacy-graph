@@ -1,5 +1,5 @@
 import { toast } from 'sonner';
-import { conflictOf, describeConflict } from '@/shared/api/versions';
+import { conflictOf, describeConflict, overwriteVersion } from '@/shared/api/versions';
 
 /**
  * If `error` is a 409 CONFLICT (§5.5), show "<who> changed <subject> <when>. Your change was
@@ -11,9 +11,9 @@ export function notifyConflict(
     options: {
         subject: string;
         me?: string | null;
-        /** Re-send the same change with If-Match set to the current version. Without it,
-         *  the toast asks the user to try again. */
-        onOverwrite?: (currentVersion: string | undefined) => void;
+        /** Re-send the same change with If-Match set to the current version (`*` when the
+         *  server could not tell it). Without it, the toast asks the user to try again. */
+        onOverwrite?: (currentVersion: string) => void;
     },
 ): boolean {
     const conflict = conflictOf<{ _version?: string }>(error);
@@ -28,7 +28,7 @@ export function notifyConflict(
         ...(onOverwrite && {
             action: {
                 label: 'Overwrite',
-                onClick: () => onOverwrite(conflict.current?._version),
+                onClick: () => onOverwrite(overwriteVersion(conflict)),
             },
         }),
     });

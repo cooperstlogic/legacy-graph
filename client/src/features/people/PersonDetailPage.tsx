@@ -2,7 +2,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { usePerson, useUpdatePerson, useDeleteAsset, useDeleteAssetPermanently, useAssets, useLinkAsset } from '@/shared/api/hooks';
 import type { AssetListItem } from '@/shared/api/client';
 import type { PersonDetail, TimelineEventItem } from '@/shared/api/people';
-import { conflictOf, describeConflict, versionedFetch, type ConflictBody } from '@/shared/api/versions';
+import { conflictOf, describeConflict, overwriteVersion, versionedFetch, type ConflictBody } from '@/shared/api/versions';
 import { useEditBase } from '@/shared/api/useEditBase';
 import { ConflictDialog } from '@/shared/components/ConflictDialog';
 import { useSavePerson } from './useSavePerson';
@@ -239,7 +239,7 @@ export function PersonDetailPage({ id }: { id: string }) {
 
     const overwriteNotebook = () => {
         if (!notebookConflict) return;
-        notebookBase.reset(notebookConflict.body.current?._version);
+        notebookBase.reset(overwriteVersion(notebookConflict.body));
         saveNotebook();
     };
 

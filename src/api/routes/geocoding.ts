@@ -1,14 +1,12 @@
 import { FastifyInstance } from 'fastify';
 import * as path from 'path';
 import * as fs from 'fs/promises';
-import { dumpYaml } from '../../core/yaml';
 import type { AppInstance } from '../types';
 import type { Place } from '../../schemas/PlaceSchema';
 import type { SlimPerson } from '../../schemas/PersonSchema';
-import { PersonSchema, toSlimPerson } from '../../schemas/PersonSchema';
+import { PersonSchema } from '../../schemas/PersonSchema';
 import type { JobProgress } from '../../core/JobManager';
-import { contentVersion } from '../../core/EditCoordinator';
-import { personKey, requestUsername } from '../versioning';
+import { personKey, requestUsername, writePersonFile } from '../versioning';
 
 // ── Shared types ─────────────────────────────────────────────────────────────
 
@@ -407,18 +405,8 @@ export async function geocodingRoutes(server: FastifyInstance) {
                         currentPerson.last_modified = new Date().toISOString();
                         PersonSchema.parse(currentPerson);
 
-                        const relativePath = personKey(personId);
-                        const primaryName = currentPerson.names?.[0];
-                        const label = primaryName
-                            ? `${primaryName.first} ${primaryName.last}`
-                            : personId;
-                        const text = dumpYaml(currentPerson);
-                        await txManager.writeFile(relativePath, text, label);
-                        editCoordinator.recordWrite(relativePath, contentVersion(text), requestUsername(request));
-
-                        const newSlim = toSlimPerson(currentPerson);
-                        graph.setNodeAttribute(personId, 'data', newSlim);
-                        graphEngine.applyWriteSideEffects(personId, oldSlim, newSlim, currentPerson.scrapbook_md || '');
+                        await writePersonFile({ graphEngine, txManager, editCoordinator, dataDir },
+                            personId, oldSlim, currentPerson, requestUsername(request));
 
                         updatedPeople++;
                     }
