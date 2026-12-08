@@ -105,7 +105,7 @@ export async function systemRoutes(server: FastifyInstance) {
         };
     });
 
-    server.post('/api/system/rebuild', async (_request, reply) => {
+    server.post('/api/system/rebuild', { config: { role: 'admin' } }, async (_request, reply) => {
         try {
             await graphEngine.hydrate({ forceFullRebuild: true });
             const graph = graphEngine.getGraph();

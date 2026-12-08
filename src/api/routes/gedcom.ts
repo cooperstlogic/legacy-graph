@@ -3,6 +3,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { loadYaml, dumpYaml } from '../../core/yaml';
 import { GedcomReader } from '../../core/gedcom/Import';
+import { assertRole } from '../middleware/roles';
 import type { AppInstance } from '../types';
 import type { Person } from '../../schemas/PersonSchema';
 
@@ -52,6 +53,10 @@ export async function gedcomRoutes(server: FastifyInstance) {
             gedcomContent = body?.gedcom;
             mode = body?.mode ?? 'replace';
         }
+
+        // Replace mode deletes every person file: admin only. The mode is in the body, so
+        // this is checked here rather than by the role guard (which requires editor).
+        if (mode === 'replace' && !assertRole(request, reply, 'admin')) return reply;
 
         if (!gedcomContent) {
             return reply.status(400).send({

@@ -1,9 +1,31 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 
+export type Role = 'viewer' | 'editor' | 'admin';
+
 export interface Session {
     /** False when the server has no _meta/auth.yaml: everyone is let in. */
     authEnabled: boolean;
     username: string | null;
+    /** Null when signed out; 'admin' when auth is off. */
+    role: Role | null;
+}
+
+export interface Permissions {
+    /** Create, edit, upload, import (additive), delete stories. */
+    canEdit: boolean;
+    /** Replace import, rebuild, delete people, delete asset files. */
+    isAdmin: boolean;
+}
+
+/** What the UI offers. The server enforces roles regardless, so an unknown session
+ *  (the check failed) shows everything and any refusal comes back as a 403 toast. */
+export function permissionsFor(session: Session | undefined): Permissions {
+    const role = session?.role ?? 'admin';
+    return { canEdit: role !== 'viewer', isAdmin: role === 'admin' };
+}
+
+export function usePermissions(): Permissions {
+    return permissionsFor(useSession().data);
 }
 
 export const SESSION_QUERY_KEY = ['auth', 'session'] as const;
@@ -57,7 +79,7 @@ export function useLogout() {
             // Show the login page first (which unmounts the app), then drop the family
             // data so it doesn't linger in the cache for the next person at this browser.
             // Not queryClient.clear(): that would detach the gate from the session query.
-            queryClient.setQueryData<Session>(SESSION_QUERY_KEY, { authEnabled: true, username: null });
+            queryClient.setQueryData<Session>(SESSION_QUERY_KEY, { authEnabled: true, username: null, role: null });
             queryClient.removeQueries({ predicate: q => q.queryKey[0] !== SESSION_QUERY_KEY[0] });
         },
     });
@@ -72,11 +94,13 @@ function requestPath(input: RequestInfo | URL, origin: string): string | null {
 /**
  * Wrap fetch so that any 401 from this server's API or data assets (an expired or
  * cleared session) calls `onUnauthorized`. A failed login is not reported: the login
- * page shows that error itself.
+ * page shows that error itself. A 403 from this server's API (the role doesn't allow
+ * it) calls `onForbidden`.
  */
 export function withUnauthorizedReporting(
     baseFetch: typeof fetch,
     onUnauthorized: () => void,
+    onForbidden: () => void = () => {},
 ): (input: RequestInfo | URL, init?: RequestInit, origin?: string) => Promise<Response> {
     return async (input, init, origin = globalThis.location?.origin ?? 'http://localhost') => {
         const res = await baseFetch(input, init);
@@ -86,13 +110,16 @@ export function withUnauthorizedReporting(
                 && pathname !== '/api/auth/login') {
                 onUnauthorized();
             }
+        } else if (res.status === 403) {
+            const pathname = requestPath(input, origin);
+            if (pathname?.startsWith('/api/')) onForbidden();
         }
         return res;
     };
 }
 
-/** Install the 401 reporting on window.fetch for the whole app. */
-export function installUnauthorizedReporting(onUnauthorized: () => void) {
-    const wrapped = withUnauthorizedReporting(window.fetch.bind(window), onUnauthorized);
+/** Install the 401 / 403 reporting on window.fetch for the whole app. */
+export function installUnauthorizedReporting(onUnauthorized: () => void, onForbidden?: () => void) {
+    const wrapped = withUnauthorizedReporting(window.fetch.bind(window), onUnauthorized, onForbidden);
     window.fetch = (input, init) => wrapped(input, init);
 }

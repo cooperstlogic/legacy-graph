@@ -40,6 +40,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MilkdownEditor, type MilkdownEditorHandle } from '@/shared/components/MilkdownEditor';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { isForbidden, toastFailure } from '@/shared/lib/errorToast';
+import { usePermissions } from '@/shared/api/auth';
 import { PersonTimeline } from './components/PersonTimeline';
 import { RelationshipSection } from './components/RelationshipSection';
 
@@ -53,6 +55,7 @@ export function PersonDetailPage({ id }: { id: string }) {
     const { data: person, isLoading, isError } = usePerson(id);
     const updatePerson = useUpdatePerson();
     const { savePerson, me } = useSavePerson();
+    const { canEdit, isAdmin } = usePermissions();
     const queryClient = useQueryClient();
     const { data: allAssetsData } = useAssets();
     const assetMetaMap = useMemo(() => {
@@ -231,7 +234,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                 onError: (error) => {
                     const body = conflictOf<PersonDetail>(error);
                     if (body) setNotebookConflict({ body, mine: latest });
-                    else toast.error('Failed to save notebook.');
+                    else toastFailure('Failed to save notebook.', error);
                 },
             }
         );
@@ -261,6 +264,8 @@ export function PersonDetailPage({ id }: { id: string }) {
                 await versionedFetch('person', id, `/api/people/${encodeURIComponent(id)}/media`, { method: 'PUT', body: formData });
                 results.push({ ok: true, name: file.name });
             } catch (error) {
+                // A 403 is already toasted (AuthGate)
+                if (isForbidden(error)) continue;
                 results.push({ ok: false, name: file.name, error: error instanceof Error ? error.message : 'Upload failed' });
             }
         }
@@ -322,7 +327,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                     toast.success('Removed from profile.');
                     if (lightboxAsset === filename) setLightboxAsset(nextAsset);
                 },
-                onError: () => toast.error('Failed to remove asset.'),
+                onError: (error) => toastFailure('Failed to remove asset.', error),
             }
         );
     };
@@ -345,7 +350,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                     }
                     if (lightboxAsset === filename) setLightboxAsset(nextAsset);
                 },
-                onError: () => toast.error('Failed to delete asset.'),
+                onError: (error) => toastFailure('Failed to delete asset.', error),
             }
         );
     };
@@ -378,9 +383,9 @@ export function PersonDetailPage({ id }: { id: string }) {
                         {/* Avatar + Name */}
                         <div className="flex flex-col items-center text-center gap-3 pt-2">
                             <div
-                                className={`relative group ${!primaryPhoto ? 'cursor-pointer' : ''}`}
-                                onClick={!primaryPhoto ? () => fileInputRef.current?.click() : undefined}
-                                title={!primaryPhoto ? 'Upload a photo' : undefined}
+                                className={`relative group ${!primaryPhoto && canEdit ? 'cursor-pointer' : ''}`}
+                                onClick={!primaryPhoto && canEdit ? () => fileInputRef.current?.click() : undefined}
+                                title={!primaryPhoto && canEdit ? 'Upload a photo' : undefined}
                             >
                                 <CustomAvatar
                                     firstName={primaryName?.given ?? firstName}
@@ -391,7 +396,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                     sex={person.sex}
                                     onClick={primaryPhoto ? () => setLightboxAsset(primaryPhoto) : undefined}
                                 />
-                                {!primaryPhoto && (
+                                {!primaryPhoto && canEdit && (
                                     <div className="absolute inset-0 rounded-full flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity">
                                         <Upload className="h-5 w-5 text-white" />
                                     </div>
@@ -432,6 +437,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                     </div>
                                 ) : (
                                     <button
+                                        disabled={!canEdit}
                                         onClick={startEditName}
                                         className="group flex items-center justify-center gap-1 w-full"
                                         title="Click to edit name"
@@ -475,6 +481,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                     </div>
                                 ) : (
                                     <button
+                                        disabled={!canEdit}
                                         onClick={() => setEditingSex(true)}
                                         className="group flex items-center gap-1"
                                         title="Click to edit sex"
@@ -487,6 +494,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                             {birthDate ? (
                                 <button
                                     className="group flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
+                                    disabled={!canEdit}
                                     onClick={() => { openEventDialog('birth', events.findIndex((e) => e.type === 'birth')); }}
                                     title="Edit birth event"
                                 >
@@ -494,7 +502,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                     <span>b. {birthDate}</span>
                                     <Pencil className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity" />
                                 </button>
-                            ) : (
+                            ) : canEdit && (
                                 <button
                                     className="flex items-center gap-2 text-sm text-muted-foreground/50 hover:text-muted-foreground transition-colors"
                                     onClick={() => openEventDialog('birth')}
@@ -508,6 +516,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                             {deathDate ? (
                                 <button
                                     className="group flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
+                                    disabled={!canEdit}
                                     onClick={() => { openEventDialog('death', events.findIndex((e) => e.type === 'death')); }}
                                     title="Edit death event"
                                 >
@@ -515,7 +524,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                     <span>d. {deathDate}</span>
                                     <Pencil className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity" />
                                 </button>
-                            ) : (
+                            ) : canEdit && (
                                 <button
                                     className="flex items-center gap-2 text-sm text-muted-foreground/50 hover:text-muted-foreground transition-colors"
                                     onClick={() => openEventDialog('death')}
@@ -538,7 +547,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                     <RelationshipSection title="Siblings" ids={siblingIds} />
                                 </>
                             )}
-                            <Button
+                            {canEdit && <Button
                                 variant="outline"
                                 size="sm"
                                 className="w-full gap-1.5 text-xs"
@@ -546,7 +555,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                             >
                                 <UserPlus className="h-3.5 w-3.5" />
                                 Manage Relationships
-                            </Button>
+                            </Button>}
                         </div>
 
                         {/* Tags */}
@@ -556,13 +565,13 @@ export function PersonDetailPage({ id }: { id: string }) {
                                 {tags.map((tag: string) => (
                                     <div key={tag} className="group flex items-center gap-0.5">
                                         <Badge variant="secondary" className="text-xs pr-1">{tag}</Badge>
-                                        <button
+                                        {canEdit && <button
                                             onClick={() => removeTag(tag)}
                                             className="opacity-0 group-hover:opacity-100 transition-opacity hover:text-destructive"
                                             aria-label={`Remove tag ${tag}`}
                                         >
                                             <X className="h-3 w-3" />
-                                        </button>
+                                        </button>}
                                     </div>
                                 ))}
                                 {addingTag ? (
@@ -585,7 +594,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                             <X className="h-3 w-3 text-muted-foreground" />
                                         </button>
                                     </div>
-                                ) : (
+                                ) : canEdit && (
                                     <button
                                         onClick={() => setAddingTag(true)}
                                         className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-dashed border-border hover:border-primary transition-colors"
@@ -605,7 +614,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                     <div className="h-full flex flex-col">
                         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
                             <h3 className="text-sm font-semibold">Timeline</h3>
-                            <div className="flex flex-col items-end gap-1">
+                            {canEdit && <div className="flex flex-col items-end gap-1">
                                 <Button variant="outline" size="sm" className="gap-1" onClick={openAddEvent}>
                                     <Plus className="h-3 w-3" /> Add Event
                                 </Button>
@@ -615,12 +624,12 @@ export function PersonDetailPage({ id }: { id: string }) {
                                 >
                                     <BookOpen className="h-3 w-3" /> Write a story
                                 </button>
-                            </div>
+                            </div>}
                         </div>
                         <PersonTimeline
                             key={id}
                             timeline={timeline}
-                            onEditEvent={openEditEvent}
+                            onEditEvent={canEdit ? openEditEvent : undefined}
                         />
                     </div>
                 </ResizablePanel>
@@ -653,6 +662,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                 className="hidden"
                                 onChange={handleFileInputChange}
                             />
+                            {canEdit && <>
                             {/* Upload zone */}
                             <div
                                 className={`rounded-lg border-2 border-dashed transition-colors mb-2 flex flex-col items-center justify-center gap-2 py-4 text-xs text-muted-foreground ${
@@ -680,6 +690,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                             >
                                 <Link2 className="h-3.5 w-3.5" /> Search existing assets
                             </button>
+                            </>}
                             {allAssets.length > 0 ? (
                                 <div className="grid grid-cols-2 gap-2">
                                     {allAssets.map((asset) => {
@@ -733,7 +744,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                                     <ZoomIn className="h-4 w-4" />
                                                 </button>
                                                 {/* Set as primary — images only, not already primary */}
-                                                {isImage && !isPrimary && (
+                                                {canEdit && isImage && !isPrimary && (
                                                     <button
                                                         type="button"
                                                         title="Set as primary photo"
@@ -743,14 +754,14 @@ export function PersonDetailPage({ id }: { id: string }) {
                                                         <Star className="h-4 w-4" />
                                                     </button>
                                                 )}
-                                                <button
+                                                {canEdit && <button
                                                     type="button"
                                                     title="Remove from profile"
                                                     onClick={(e) => { e.stopPropagation(); handleDeleteAsset(asset); }}
                                                     className="p-1.5 rounded-full bg-white/20 hover:bg-red-500/70 text-white"
                                                 >
                                                     <Trash2 className="h-4 w-4" />
-                                                </button>
+                                                </button>}
                                             </div>
                                         </div>
                                         );
@@ -771,7 +782,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                         <Button size="sm" className="h-6 px-2 text-xs" onClick={saveNotebook}>Save</Button>
                                         <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => setEditingNotebook(false)}>Cancel</Button>
                                     </div>
-                                ) : (
+                                ) : canEdit && (
                                     <Button size="sm" variant="ghost" className="h-6 px-2 text-xs gap-1" onClick={startEditNotebook}>
                                         <Pencil className="h-3 w-3" /> Edit
                                     </Button>
@@ -823,8 +834,8 @@ export function PersonDetailPage({ id }: { id: string }) {
                         filenames.map(fn => linkAsset.mutateAsync({ personId: id, filename: fn }))
                     ).then(() => {
                         toast.success(filenames.length === 1 ? '1 asset linked.' : `${filenames.length} assets linked.`);
-                    }).catch(() => {
-                        toast.error('Some assets could not be linked.');
+                    }).catch((error) => {
+                        toastFailure('Some assets could not be linked.', error);
                     });
                 }}
                 excludeFilenames={person?.assets as string[] ?? []}
@@ -842,8 +853,8 @@ export function PersonDetailPage({ id }: { id: string }) {
                         assetData={lbAssetData}
                         onClose={() => setLightboxAsset(null)}
                         onNavigate={(fn) => setLightboxAsset(fn)}
-                        onDeleteRequest={(fn) => handleDeleteAsset(fn)}
-                        overlayContent={lightboxAsset === primaryPhoto ? (
+                        onDeleteRequest={canEdit ? (fn) => handleDeleteAsset(fn) : undefined}
+                        overlayContent={lightboxAsset === primaryPhoto && canEdit ? (
                             <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-black/60 backdrop-blur-sm rounded-full px-4 py-2">
                                 <div className="flex items-center gap-1.5 text-white text-xs">
                                     <Star className="h-3.5 w-3.5 text-yellow-400 fill-yellow-400" />
@@ -908,7 +919,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                     </ConfirmDialogHeader>
                     <div className="px-6 pb-2 space-y-2 text-sm text-muted-foreground">
                         <p><strong className="text-foreground">Remove from profile</strong> — unlinks the file from this person. It stays in the asset gallery.</p>
-                        <p><strong className="text-foreground">Delete asset</strong> — permanently removes the file from disk.</p>
+                        {isAdmin && <p><strong className="text-foreground">Delete asset</strong> — permanently removes the file from disk.</p>}
                     </div>
                     <ConfirmDialogFooter className="flex-col sm:flex-row gap-2">
                         <Button variant="outline" size="sm" onClick={() => setDeleteConfirmAsset(null)}>Cancel</Button>
@@ -920,14 +931,14 @@ export function PersonDetailPage({ id }: { id: string }) {
                         >
                             {deleteAssetMutation.isPending ? 'Removing…' : 'Remove from profile'}
                         </Button>
-                        <Button
+                        {isAdmin && <Button
                             variant="destructive"
                             size="sm"
                             onClick={handleDeleteFileEntirely}
                             disabled={deleteAssetMutation.isPending || deleteAssetPermanentlyMutation.isPending}
                         >
                             {deleteAssetPermanentlyMutation.isPending ? 'Deleting…' : 'Delete asset'}
-                        </Button>
+                        </Button>}
                     </ConfirmDialogFooter>
                 </ConfirmDialogContent>
             </ConfirmDialog>

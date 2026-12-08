@@ -1,5 +1,6 @@
 import { useNavigate } from '@tanstack/react-router';
 import { useSystemStatus } from '@/shared/api/hooks';
+import { usePermissions } from '@/shared/api/auth';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
 import { Skeleton } from '@/shared/ui/skeleton';
@@ -30,6 +31,7 @@ export function SettingsPage() {
     const { data: status, isLoading } = useSystemStatus();
     const { theme, toggleTheme } = useUIStore();
     const navigate = useNavigate();
+    const { canEdit, isAdmin } = usePermissions();
 
     // Cache / snapshot state
     const [rebuilding, setRebuilding] = useState(false);
@@ -43,7 +45,10 @@ export function SettingsPage() {
     const [importConfirmOpen, setImportConfirmOpen] = useState(false);
     const [importProgress, setImportProgress] = useState<{ phase?: string; percent?: number } | null>(null);
     const [importError, setImportError] = useState<string | null>(null);
-    const [importMode, setImportMode] = useState<'replace' | 'additive'>('replace');
+    // Replace mode is admin-only (it deletes every person file). Derived, so a user who
+    // loses admin while the page is open falls back to additive.
+    const [chosenImportMode, setImportMode] = useState<'replace' | 'additive'>(isAdmin ? 'replace' : 'additive');
+    const importMode = isAdmin ? chosenImportMode : 'additive';
     const [importResult, setImportResult] = useState<{ imported: number; skipped?: number } | null>(null);
     const evtSourceRef = useRef<EventSource | null>(null);
 
@@ -192,19 +197,19 @@ export function SettingsPage() {
             </div>
 
             {/* Cache Management */}
-            <div className="space-y-4 border-t border-border pt-6">
+            {canEdit && <div className="space-y-4 border-t border-border pt-6">
                 <h2 className="text-lg font-semibold flex items-center gap-2">
                     <RefreshCw className="h-5 w-5" /> Cache Management
                 </h2>
                 <div className="flex gap-3">
-                    <Button variant="outline" disabled={rebuilding} onClick={handleRebuild}>
+                    {isAdmin && <Button variant="outline" disabled={rebuilding} onClick={handleRebuild}>
                         {rebuilding ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Rebuilding...</> : <><RefreshCw className="h-4 w-4 mr-2" /> Force Rebuild</>}
-                    </Button>
+                    </Button>}
                     <Button variant="outline" onClick={() => setSnapshotDialogOpen(true)}>
                         <Camera className="h-4 w-4 mr-2" /> Create Snapshot
                     </Button>
                 </div>
-            </div>
+            </div>}
 
             {/* Data */}
             <div className="space-y-6 border-t border-border pt-6">
@@ -213,7 +218,7 @@ export function SettingsPage() {
                 </h2>
 
                 {/* Import GEDCOM */}
-                <div className="space-y-4">
+                {canEdit && <div className="space-y-4">
                     <div>
                         <h3 className="text-sm font-semibold">Import GEDCOM</h3>
                         <p className="text-xs text-muted-foreground mt-0.5">Upload a GEDCOM (.ged) file to populate the graph.</p>
@@ -248,8 +253,10 @@ export function SettingsPage() {
                             className="space-y-2"
                         >
                             <div className="flex items-center space-x-2">
-                                <RadioGroupItem value="replace" id="mode-replace" />
-                                <Label htmlFor="mode-replace" className="cursor-pointer">Replace existing people</Label>
+                                <RadioGroupItem value="replace" id="mode-replace" disabled={!isAdmin} />
+                                <Label htmlFor="mode-replace" className={isAdmin ? 'cursor-pointer' : 'opacity-50'}>
+                                    Replace existing people{!isAdmin && ' (admins only)'}
+                                </Label>
                             </div>
                             <div className="flex items-center space-x-2">
                                 <RadioGroupItem value="additive" id="mode-additive" />
@@ -306,10 +313,10 @@ export function SettingsPage() {
                             <><Upload className="h-4 w-4 mr-2" /> Import File</>
                         )}
                     </Button>
-                </div>
+                </div>}
 
                 {/* Geocode Locations */}
-                <BatchGeocodePanel />
+                {canEdit && <BatchGeocodePanel />}
 
                 {/* Export GEDCOM */}
                 <div className="space-y-3 border-t border-border/50 pt-4">

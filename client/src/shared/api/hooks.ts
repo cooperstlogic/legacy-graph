@@ -299,8 +299,8 @@ export const useDeleteStory = () => {
 export const useDeleteStoryMedia = () => {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: ({ id, filename }: { id: string; filename: string }) =>
-            storiesApi.deleteStoryMedia(id, filename),
+        mutationFn: ({ id, filename, permanent = false }: { id: string; filename: string; permanent?: boolean }) =>
+            storiesApi.deleteStoryMedia(id, filename, permanent),
         onSuccess: (_result, variables) => {
             queryClient.invalidateQueries({ queryKey: ['story', variables.id] });
             queryClient.invalidateQueries({ queryKey: ['stories'] });

@@ -288,8 +288,15 @@ Cloudflare Access) already restricts who can reach it.
 Add a user, or change a password, with:
 
 ```bash
-npm run auth:add-user -- dylan        # prompts for the password (12+ characters)
+npm run auth:add-user -- dylan                  # prompts for the password (12+ characters)
+npm run auth:add-user -- grandma --role viewer  # roles: admin, editor, viewer
 ```
+
+Each user has a role. **Viewers** can only read, **editors** can create and edit people,
+stories and assets, and **admins** can also do what can't be undone in the app: GEDCOM import
+in replace mode, Force Rebuild, deleting people, and deleting asset files. The first user is an
+admin and later ones are editors unless you pass `--role`; users in an `auth.yaml` written
+before roles existed are admins.
 
 This creates `$DATA_DIR/_meta/auth.yaml` with a random session secret and a bcrypt hash, readable
 by you only, and adds it to the data folder's `.gitignore` so secrets never reach git history.

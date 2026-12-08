@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useUpdateAssetMeta, useLinkAsset, useUnlinkAsset } from '@/shared/api/hooks';
+import { usePermissions } from '@/shared/api/auth';
 import type { AssetListItem } from '@/shared/api/client';
 import type { Place } from '@/shared/api/people';
 import { assetType } from '@/shared/lib/assets';
@@ -17,6 +18,7 @@ import {
     Pencil, Check, Trash2, MapPin,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { toastFailure } from '@/shared/lib/errorToast';
 import ReactMarkdown from 'react-markdown';
 
 import { PlaceSearchCombobox } from '@/shared/components/PlaceSearchCombobox';
@@ -58,6 +60,7 @@ export function AssetLightbox({
     onDeleteRequest,
 }: AssetLightboxProps) {
     const updateMeta = useUpdateAssetMeta();
+    const { canEdit } = usePermissions();
     const linkAsset = useLinkAsset();
     const unlinkAsset = useUnlinkAsset();
 
@@ -122,7 +125,7 @@ export function AssetLightbox({
             { filename, meta: { name: trimmed || undefined } },
             {
                 onSuccess: () => { toast.success('Name saved.'); setEditingName(false); },
-                onError: () => toast.error('Failed to save name.'),
+                onError: (error) => toastFailure('Failed to save name.', error),
             }
         );
     };
@@ -132,7 +135,7 @@ export function AssetLightbox({
             { filename, meta: { description: description.trim() || undefined } },
             {
                 onSuccess: () => { toast.success('Description saved.'); setEditingDesc(false); },
-                onError: () => toast.error('Failed to save description.'),
+                onError: (error) => toastFailure('Failed to save description.', error),
             }
         );
     };
@@ -143,7 +146,7 @@ export function AssetLightbox({
             { filename, meta: { location: place } },
             {
                 onSuccess: () => { toast.success('Location saved.'); setEditingLocation(false); },
-                onError: () => toast.error('Failed to save location.'),
+                onError: (error) => toastFailure('Failed to save location.', error),
             }
         );
     };
@@ -157,7 +160,7 @@ export function AssetLightbox({
             { filename, meta: { date: iso ?? undefined } },
             {
                 onSuccess: () => { toast.success('Date saved.'); setEditingDate(false); },
-                onError: () => toast.error('Failed to save date.'),
+                onError: (error) => toastFailure('Failed to save date.', error),
             }
         );
     };
@@ -318,7 +321,7 @@ export function AssetLightbox({
                                     </button>
                                 </div>
                             ) : (
-                                <button type="button" onClick={() => setEditingName(true)}
+                                <button type="button" disabled={!canEdit} onClick={() => setEditingName(true)}
                                     className="group w-full flex items-center gap-1 text-left">
                                     <span className="text-sm font-medium flex-1 truncate">{displayName}</span>
                                     <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
@@ -363,7 +366,7 @@ export function AssetLightbox({
                                     </div>
                                 </div>
                             ) : (
-                                <button type="button" onClick={() => setEditingDate(true)}
+                                <button type="button" disabled={!canEdit} onClick={() => setEditingDate(true)}
                                     className="group w-full flex items-center gap-1 text-left">
                                     <span className="text-xs flex-1 truncate">
                                         {dateVal || <span className="text-muted-foreground italic">Add date…</span>}
@@ -404,7 +407,7 @@ export function AssetLightbox({
                                     </div>
                                 </div>
                             ) : (
-                                <button type="button" onClick={() => setEditingLocation(true)}
+                                <button type="button" disabled={!canEdit} onClick={() => setEditingLocation(true)}
                                     className="group w-full flex items-start gap-1 text-left">
                                     <MapPin className="h-3 w-3 text-muted-foreground mt-0.5 shrink-0 opacity-60" />
                                     <div className="flex-1 min-w-0">
@@ -444,7 +447,7 @@ export function AssetLightbox({
                                     </div>
                                 </div>
                             ) : (
-                                <button type="button" onClick={() => setEditingDesc(true)}
+                                <button type="button" disabled={!canEdit} onClick={() => setEditingDesc(true)}
                                     className="w-full text-left text-xs text-muted-foreground hover:text-foreground transition-colors">
                                     {description || <span className="italic opacity-50">Add description…</span>}
                                 </button>
@@ -462,30 +465,30 @@ export function AssetLightbox({
                                         assetData.referencedBy.people.map((pid) => (
                                             <div key={pid} className="flex items-center gap-1.5">
                                                 <PersonChip id={pid} className="flex-1 text-xs" />
-                                                <button
+                                                {canEdit && <button
                                                     type="button"
                                                     title="Remove link"
                                                     onClick={() => unlinkAsset.mutate(
                                                         { personId: pid, filename },
-                                                        { onSuccess: () => toast.success('Person unlinked.'), onError: () => toast.error('Failed to unlink.') }
+                                                        { onSuccess: () => toast.success('Person unlinked.'), onError: (error) => toastFailure('Failed to unlink.', error) }
                                                     )}
                                                     className="p-0.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
                                                 >
                                                     <X className="h-3 w-3" />
-                                                </button>
+                                                </button>}
                                             </div>
                                         ))
                                     )}
                                 </div>
-                                <PersonSearchCombobox
+                                {canEdit && <PersonSearchCombobox
                                     onSelect={(pid) => linkAsset.mutate(
                                         { personId: pid, filename },
-                                        { onSuccess: () => toast.success('Person linked.'), onError: () => toast.error('Failed to link.') }
+                                        { onSuccess: () => toast.success('Person linked.'), onError: (error) => toastFailure('Failed to link.', error) }
                                     )}
                                     excludeIds={assetData.referencedBy.people}
                                     placeholder="Link a person…"
                                     className="w-full"
-                                />
+                                />}
                             </div>
                         )}
 

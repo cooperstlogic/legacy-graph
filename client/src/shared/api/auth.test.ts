@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { withUnauthorizedReporting } from './auth';
+import { withUnauthorizedReporting, permissionsFor } from './auth';
 
 function fakeFetch(status: number) {
     return vi.fn(async () => new Response('{}', { status }));
@@ -40,5 +40,37 @@ describe('withUnauthorizedReporting', () => {
         await withUnauthorizedReporting(fakeFetch(403), onUnauthorized)('/api/people');
         await withUnauthorizedReporting(fakeFetch(401), onUnauthorized)('https://tiles.example/api/x', undefined, 'http://localhost');
         expect(onUnauthorized).not.toHaveBeenCalled();
+    });
+});
+
+describe('403 reporting', () => {
+    it('reports a 403 FORBIDDEN from the API', async () => {
+        const onForbidden = vi.fn();
+        const wrapped = withUnauthorizedReporting(fakeFetch(403), vi.fn(), onForbidden);
+        const res = await wrapped('/api/people', { method: 'POST' });
+        expect(res.status).toBe(403);
+        expect(onForbidden).toHaveBeenCalledOnce();
+    });
+
+    it('ignores a 403 from another origin', async () => {
+        const onForbidden = vi.fn();
+        await withUnauthorizedReporting(fakeFetch(403), vi.fn(), onForbidden)('https://example.com/api/x', undefined, 'http://localhost');
+        expect(onForbidden).not.toHaveBeenCalled();
+    });
+});
+
+describe('permissionsFor', () => {
+    it('allows everything when auth is off', () => {
+        expect(permissionsFor({ authEnabled: false, username: null, role: 'admin' })).toEqual({ canEdit: true, isAdmin: true });
+    });
+
+    it('follows the role when signed in', () => {
+        expect(permissionsFor({ authEnabled: true, username: 'a', role: 'admin' })).toEqual({ canEdit: true, isAdmin: true });
+        expect(permissionsFor({ authEnabled: true, username: 'e', role: 'editor' })).toEqual({ canEdit: true, isAdmin: false });
+        expect(permissionsFor({ authEnabled: true, username: 'v', role: 'viewer' })).toEqual({ canEdit: false, isAdmin: false });
+    });
+
+    it('allows everything while the session is unknown (the server still enforces roles)', () => {
+        expect(permissionsFor(undefined)).toEqual({ canEdit: true, isAdmin: true });
     });
 });

@@ -143,7 +143,8 @@ export async function searchRoutes(server: FastifyInstance) {
     });
 
     // POST /api/places/resolve
-    server.post<{ Body: { name?: string } }>('/api/places/resolve', async (request, reply) => {
+    // A lookup that writes nothing: readable by viewers.
+    server.post<{ Body: { name?: string } }>('/api/places/resolve', { config: { role: 'viewer' } }, async (request, reply) => {
         const { name } = request.body ?? {};
         if (!name || !name.trim()) {
             return reply.status(400).send({

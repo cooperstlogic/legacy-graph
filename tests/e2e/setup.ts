@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
 import { setUserPassword } from '../../src/core/authUsers';
-import { AUTH_E2E_USER, AUTH_E2E_PASSWORD } from './authFixture';
+import { AUTH_E2E_USER, AUTH_E2E_PASSWORD, AUTH_E2E_EDITOR, AUTH_E2E_VIEWER } from './authFixture';
 
 const FIXTURE_SRC = path.resolve('./tests/fixtures/data');
 const E2E_PEOPLE_SRC = path.resolve('./tests/fixtures/e2e-people');
@@ -26,7 +26,9 @@ async function setupAuthData() {
     for (const f of fs.readdirSync(E2E_PEOPLE_SRC)) {
         fs.copyFileSync(path.join(E2E_PEOPLE_SRC, f), path.join(E2E_AUTH_DATA, 'people', f));
     }
-    await setUserPassword(E2E_AUTH_DATA, AUTH_E2E_USER, AUTH_E2E_PASSWORD);
+    await setUserPassword(E2E_AUTH_DATA, AUTH_E2E_USER, AUTH_E2E_PASSWORD); // first user: admin
+    await setUserPassword(E2E_AUTH_DATA, AUTH_E2E_EDITOR, AUTH_E2E_PASSWORD, { role: 'editor' });
+    await setUserPassword(E2E_AUTH_DATA, AUTH_E2E_VIEWER, AUTH_E2E_PASSWORD, { role: 'viewer' });
     execSync('git init && git add . && git commit -m "e2e auth fixture init"', { cwd: E2E_AUTH_DATA, stdio: 'pipe', env: GIT_ENV });
     console.log('[e2e setup] e2e-auth-data dir ready:', E2E_AUTH_DATA);
 }

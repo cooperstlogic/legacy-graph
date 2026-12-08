@@ -20,9 +20,11 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Plus, Trash2, MapPin, Users, CalendarDays, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import { toast } from 'sonner';
+import { toastFailure } from '@/shared/lib/errorToast';
 import { useUIStore } from '@/shared/store/uiStore';
 import type { StoriesSortKey } from '@/shared/store/uiStore';
 import { formatPlaceDisplay } from '@/shared/lib/places';
+import { usePermissions } from '@/shared/api/auth';
 
 const SORT_OPTIONS: { key: StoriesSortKey; label: string }[] = [
     { key: 'date', label: 'Date' },
@@ -49,6 +51,7 @@ export function StoriesListPage() {
     const [order, setOrder] = useState<'asc' | 'desc'>(storiesFeedSortOrder);
     const [debouncedFilter, setDebouncedFilter] = useState(storiesFeedFilter);
     const [deleteTarget, setDeleteTarget] = useState<StoryFeedItem | null>(null);
+    const { canEdit } = usePermissions();
     const [chips, setChips] = useState<PersonChipData[]>([]);
 
     // Debounce filter
@@ -93,8 +96,8 @@ export function StoriesListPage() {
         try {
             await deleteStory.mutateAsync(deleteTarget.id);
             toast.success(`Deleted "${deleteTarget.title}"`);
-        } catch {
-            toast.error('Failed to delete story');
+        } catch (error) {
+            toastFailure('Failed to delete story', error);
         } finally {
             setDeleteTarget(null);
         }
@@ -147,14 +150,14 @@ export function StoriesListPage() {
                 <span className="text-xs text-muted-foreground ml-auto shrink-0">
                     {totalCount} {totalCount === 1 ? 'story' : 'stories'}
                 </span>
-                <Button
+                {canEdit && <Button
                     size="sm"
                     className="h-8 gap-1.5 shrink-0"
                     onClick={() => navigate({ to: '/stories/$id', params: { id: 'new' } })}
                 >
                     <Plus className="h-4 w-4" />
                     New Story
-                </Button>
+                </Button>}
             </TopBarActions>
 
             {/* Feed */}
@@ -176,7 +179,7 @@ export function StoriesListPage() {
                                 ? 'No stories match your search.'
                                 : 'No stories yet.'}
                     </p>
-                    {!isSearchMode && !isChipsMode && (
+                    {canEdit && !isSearchMode && !isChipsMode && (
                         <Button
                             variant="outline"
                             size="sm"
@@ -191,7 +194,7 @@ export function StoriesListPage() {
                 <StoryFeedList
                     key={listKey}
                     stories={stories}
-                    onDelete={setDeleteTarget}
+                    onDelete={canEdit ? setDeleteTarget : undefined}
                 />
             )}
 
@@ -229,7 +232,7 @@ function StoryFeedList({
     onDelete,
 }: {
     stories: StoryFeedItem[];
-    onDelete: (story: StoryFeedItem) => void;
+    onDelete?: (story: StoryFeedItem) => void;
 }) {
     const parentRef = useRef<HTMLDivElement>(null);
     const virtualizer = useVirtualizer({
@@ -260,7 +263,7 @@ function StoryFeedList({
                             data-index={vItem.index}
                             ref={virtualizer.measureElement}
                         >
-                            <StoryFeedCard story={story} onDelete={() => onDelete(story)} />
+                            <StoryFeedCard story={story} onDelete={onDelete && (() => onDelete(story))} />
                         </div>
                     );
                 })}
@@ -274,7 +277,7 @@ function StoryFeedCard({
     onDelete,
 }: {
     story: StoryFeedItem;
-    onDelete: () => void;
+    onDelete?: () => void;
 }) {
     const navigate = useNavigate();
 
@@ -354,13 +357,13 @@ function StoryFeedCard({
             </div>
 
             {/* Delete button (hover) */}
-            <button
+            {onDelete && <button
                 className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity p-1.5 rounded-md bg-background/80 hover:bg-destructive/10 hover:text-destructive text-muted-foreground z-10"
                 onClick={(e) => { e.stopPropagation(); onDelete(); }}
                 aria-label="Delete story"
             >
                 <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            </button>}
         </div>
     );
 }

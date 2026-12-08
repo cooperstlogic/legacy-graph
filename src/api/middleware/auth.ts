@@ -5,11 +5,13 @@ import bcrypt from 'bcryptjs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { loadYaml } from '../../core/yaml';
-import { AuthConfig, AuthConfigSchema } from '../../schemas/AuthSchema';
+import { AuthConfig, AuthConfigSchema, userRole, type Role } from '../../schemas/AuthSchema';
 
 // Routes that do NOT require authentication (method + route pattern)
 const PUBLIC_ROUTES: Array<{ method: string; url: string }> = [
     { method: 'POST', url: '/api/auth/login' },
+    // Only clears the cookie, so it must work for an expired token or a removed user.
+    { method: 'POST', url: '/api/auth/logout' },
     // Tells a signed-out client to show the login page.
     { method: 'GET', url: '/api/auth/session' },
     { method: 'GET', url: '/api/system/status' },
@@ -31,7 +33,7 @@ export function routeKind(request: FastifyRequest): 'api' | 'assets' | 'app' {
     return 'app';
 }
 
-function isPublicRoute(request: FastifyRequest): boolean {
+export function isPublicRoute(request: FastifyRequest): boolean {
     // The client app shell must load to show the login page.
     if (routeKind(request) === 'app') return true;
     const pattern = request.routeOptions?.url;
@@ -132,8 +134,18 @@ export function registerAuthGuard(
             });
         }
 
+        // The role comes from auth.yaml, not the token, and a removed user is signed out.
+        const user = authConfig.users.find(u => u.username === decoded.username);
+        if (!user) {
+            return reply.status(401).send({
+                error: 'Invalid or expired token',
+                code: 'INVALID_TOKEN'
+            });
+        }
+
         // Attach user info to request for downstream use
+        const sessionUser: { username: string; role: Role } = { username: user.username, role: userRole(user) };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Fastify request decoration for auth user
-        (request as any).user = decoded;
+        (request as any).user = sessionUser;
     });
 }
