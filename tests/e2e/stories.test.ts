@@ -60,6 +60,41 @@ test.describe('Stories', () => {
             await expect(editor).toContainText('Original body plus an autosaved line');
         });
 
+        test('edits typed while an auto-save is in flight are saved too', async ({ page, request }) => {
+            // Hold the first auto-save PUT until the second edit is in the editor.
+            let releaseFirstPut: () => void = () => {};
+            const firstPutHeld = new Promise<void>((resolve) => { releaseFirstPut = resolve; });
+            let firstPutSeen: () => void = () => {};
+            const firstPutStarted = new Promise<void>((resolve) => { firstPutSeen = resolve; });
+            let puts = 0;
+            await page.route(`**/api/stories/${id}`, async (route) => {
+                if (route.request().method() !== 'PUT') return route.continue();
+                if (++puts === 1) {
+                    firstPutSeen();
+                    await firstPutHeld;
+                }
+                return route.continue();
+            });
+
+            await page.goto(`/stories/${id}`);
+            await page.getByRole('button', { name: 'Edit Story' }).click();
+            await page.waitForURL(/mode=edit/);
+
+            const editor = page.locator('[contenteditable="true"]').first();
+            await editor.click();
+            await page.keyboard.press('End');
+            await page.keyboard.type(' first');
+            await firstPutStarted;
+
+            await page.keyboard.type(' second');
+            await expect(editor).toContainText('Original body first second');
+            releaseFirstPut();
+
+            await expect.poll(async () => (await getStory(request, id)).content, { timeout: 15_000 })
+                .toContain('Original body first second');
+            await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+        });
+
         test('saving right after typing keeps the latest edits', async ({ page, request }) => {
             await page.goto(`/stories/${id}`);
             await page.getByRole('button', { name: 'Edit Story' }).click();

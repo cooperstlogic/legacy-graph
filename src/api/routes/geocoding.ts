@@ -2,11 +2,11 @@ import { FastifyInstance } from 'fastify';
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import type { AppInstance } from '../types';
-import type { Place } from '../../schemas/PlaceSchema';
+import { PlaceSchema, type Place } from '../../schemas/PlaceSchema';
 import type { SlimPerson } from '../../schemas/PersonSchema';
 import { PersonSchema } from '../../schemas/PersonSchema';
 import type { JobProgress } from '../../core/JobManager';
-import { personKey, requestUsername, writePersonFile } from '../versioning';
+import { loadFullPerson, personKey, requestUsername, writePersonFile } from '../versioning';
 
 // ── Shared types ─────────────────────────────────────────────────────────────
 
@@ -319,13 +319,22 @@ export async function geocodingRoutes(server: FastifyInstance) {
             });
         }
 
-        const graph = graphEngine.getGraph();
-
-        // Build lookup: locationString → update
+        // Validate every update before writing anything, so a bad entry can't leave a
+        // batch half-applied.
         const updateMap = new Map<string, ApplyUpdate>();
         for (const u of updates) {
-            updateMap.set(u.locationString, u);
+            const place = PlaceSchema.safeParse(u?.place);
+            if (typeof u?.locationString !== 'string' || !place.success
+                || (u.siteName != null && typeof u.siteName !== 'string')) {
+                return reply.status(400).send({
+                    error: `Invalid update for "${String(u?.locationString)}"`,
+                    code: 'VALIDATION_ERROR',
+                });
+            }
+            updateMap.set(u.locationString, { locationString: u.locationString, place: place.data, siteName: u.siteName ?? null });
         }
+
+        const graph = graphEngine.getGraph();
 
         // Find all people affected by these updates
         const affectedPeople = new Map<string, Set<string>>();
@@ -360,55 +369,45 @@ export async function geocodingRoutes(server: FastifyInstance) {
                 await editCoordinator.runExclusive(personKey(personId), async () => {
                     if (!graph.hasNode(personId)) return;
 
-                    const oldSlim = graph.getNodeAttributes(personId).data as SlimPerson;
-                    const heavyFields = await graphEngine.loadHeavyFields(personId);
-                    if (!heavyFields) return;
+                    // Work on copies: the graph keeps the old data until the write succeeds.
+                    const loaded = await loadFullPerson(graphEngine, dataDir, personId);
+                    if (!loaded) return;
+                    const oldSlim = loaded.slim;
+                    const gedcom = structuredClone(loaded.person._gedcom ?? {}) as Record<string, unknown>;
+                    const originalLocations = { ...(gedcom.original_locations as Record<string, string> | undefined) };
+                    const resolvedAt = new Date().toISOString();
 
-                    const currentPerson = {
-                        ...oldSlim,
-                        scrapbook_md: heavyFields.scrapbook_md ?? '',
-                        _gedcom: heavyFields._gedcom ?? {},
-                    };
-
-                    const gedcom = currentPerson._gedcom as Record<string, unknown>;
-                    if (!gedcom.original_locations) {
-                        gedcom.original_locations = {};
-                    }
-
-                    let personModified = false;
-
-                    for (const event of currentPerson.events) {
-                        if (!event.location) continue;
-                        if (event.location.resolvedAt) continue;
-
+                    let personEventsUpdated = 0;
+                    const events = loaded.person.events.map(event => {
+                        if (!event.location || event.location.resolvedAt) return event;
                         const locStr = event.location.name;
-                        if (!locationStrings.has(locStr)) continue;
+                        if (!locationStrings.has(locStr)) return event;
 
                         const update = updateMap.get(locStr)!;
+                        originalLocations[event.id] = locStr;
+                        personEventsUpdated++;
+                        const place = structuredClone(update.place);
+                        return {
+                            ...event,
+                            location: { ...place, resolvedAt: place.resolvedAt ?? resolvedAt },
+                            ...(update.siteName && !event.site_name ? { site_name: update.siteName } : {}),
+                        };
+                    });
 
-                        (gedcom.original_locations as Record<string, string>)[event.id] = locStr;
-
-                        event.location = update.place;
-                        if (!event.location.resolvedAt) {
-                            event.location.resolvedAt = new Date().toISOString();
-                        }
-
-                        if (update.siteName && !event.site_name) {
-                            event.site_name = update.siteName;
-                        }
-
-                        personModified = true;
-                        eventsUpdated++;
-                    }
-
-                    if (personModified) {
-                        currentPerson.last_modified = new Date().toISOString();
+                    if (personEventsUpdated > 0) {
+                        const currentPerson = {
+                            ...loaded.person,
+                            events,
+                            _gedcom: { ...gedcom, original_locations: originalLocations },
+                            last_modified: new Date().toISOString(),
+                        };
                         PersonSchema.parse(currentPerson);
 
                         await writePersonFile({ graphEngine, txManager, editCoordinator, dataDir },
                             personId, oldSlim, currentPerson, requestUsername(request));
 
                         updatedPeople++;
+                        eventsUpdated += personEventsUpdated;
                     }
                 });
             }

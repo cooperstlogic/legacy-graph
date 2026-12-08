@@ -317,6 +317,15 @@ export function StoryDetailPage({ id }: { id: string }) {
             const latestContent = editorRef.current?.getMarkdown() ?? content;
             const mentionedPeople = extractMentionIds(latestContent);
             const isoDate = parseToISO(fm.date) || undefined;
+            const sentFm = fm;
+            // Edits typed while the save was in flight stay dirty, so auto-save runs again
+            // and leaving the page still warns.
+            const markSaved = () => {
+                const nowContent = editorRef.current?.getMarkdown() ?? contentRef2.current;
+                if (nowContent === latestContent && JSON.stringify(fmRef.current) === JSON.stringify(sentFm)) {
+                    setIsDirty(false);
+                }
+            };
             const payload: UpdateStoryInput = {
                 title: fm.title,
                 content: latestContent,
@@ -328,7 +337,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             if (isNew && silentlyCreatedIdRef.current) {
                 const createdId = silentlyCreatedIdRef.current;
                 await updateStory.mutateAsync({ id: createdId, data: payload, baseVersion: baseFor(createdId) });
-                setIsDirty(false);
+                markSaved();
                 if (navigateAfter) {
                     toast.success('Story created');
                     userExplicitlySavedRef.current = true;
@@ -339,7 +348,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 const created = await createStory.mutateAsync({ ...payload, title: fm.title });
                 silentlyCreatedIdRef.current = created.id;
                 editBase.reset(created._version);
-                setIsDirty(false);
+                markSaved();
                 if (navigateAfter) {
                     toast.success('Story created');
                     userExplicitlySavedRef.current = true;
@@ -348,7 +357,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 }
             } else {
                 await updateStory.mutateAsync({ id, data: payload, baseVersion: baseFor(id) });
-                setIsDirty(false);
+                markSaved();
                 if (navigateAfter) {
                     userExplicitlySavedRef.current = true;
                     allowNavigationRef.current = true;

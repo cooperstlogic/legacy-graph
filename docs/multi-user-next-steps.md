@@ -6,19 +6,8 @@ repository root. Open bugs found during #167 are also listed under PROGRESS.md "
 
 ## Open findings from PR #167
 
-Two bugs to fix (step 1 of the prompt); neither has a failing test yet, so confirm each first:
-
-1. **Batch geocode apply changes the graph before it writes.** In `POST /api/geocoding/batch/apply`
-   (`src/api/routes/geocoding.ts`), `currentPerson = { ...oldSlim, ... }` is a shallow copy, so
-   `event.location = update.place` and `event.site_name = ...` change the event objects held by the
-   in-memory graph node before `PersonSchema.parse` and the write. If either fails, the graph no
-   longer matches disk, and the `oldSlim` passed to `applyWriteSideEffects` is already the new data.
-   The same `update.place` object is also shared by every matching event, and `resolvedAt` is set on
-   it in place.
-2. **Story edits typed during an auto-save may never be saved.** In
-   `client/src/features/stories/StoryDetailPage.tsx`, `doSave` awaits the PUT and then calls
-   `setIsDirty(false)` even if the user typed while the save was in flight, so those edits are not
-   auto-saved and leaving the page doesn't warn.
+The two bugs found during #167 (batch geocode apply mutating the graph before writing, and story
+edits typed during an auto-save never being saved) are fixed (step 1 below is done).
 
 Notes, not scheduled (also in PROGRESS.md "Known Bugs"):
 
