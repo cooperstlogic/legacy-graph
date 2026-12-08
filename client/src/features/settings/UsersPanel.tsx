@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { isForbidden } from '@/shared/lib/errorToast';
 import { UserPlus, Users, Trash2, KeyRound } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
@@ -47,7 +48,7 @@ export function UsersPanel() {
 
     const changeRole = (user: ManagedUser, role: Role) => updateUser.mutate({ username: user.username, role }, {
         onSuccess: () => toast.success(`${user.username} is now ${role === 'viewer' ? 'a' : 'an'} ${role}. Their sessions were signed out.`),
-        onError: (err) => toast.error(errorText(err)),
+        onError: (err) => { if (!isForbidden(err)) toast.error(errorText(err)); },
     });
 
     return (
@@ -107,7 +108,7 @@ export function UsersPanel() {
                             const user = removing!;
                             removeUser.mutate(user.username, {
                                 onSuccess: () => { toast.success(`Removed ${user.username}.`); setRemoving(null); },
-                                onError: (err) => toast.error(errorText(err)),
+                                onError: (err) => { if (!isForbidden(err)) toast.error(errorText(err)); },
                             });
                         }}>Remove</Button>
                     </DialogFooter>
