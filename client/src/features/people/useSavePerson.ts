@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { toast } from 'sonner';
+import { toastFailure } from '@/shared/lib/errorToast';
 import { useUpdatePerson } from '@/shared/api/hooks';
 import { useSession } from '@/shared/api/auth';
 import type { BaseVersion } from '@/shared/api/versions';
@@ -40,7 +41,7 @@ export function useSavePerson() {
                     me,
                     onOverwrite: (version) => run(version),
                 });
-                if (!handled) toast.error(options.failure);
+                if (!handled) toastFailure(options.failure, error);
                 options.onError?.(error);
             },
         });

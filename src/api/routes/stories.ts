@@ -14,6 +14,8 @@ import type { AppInstance } from '../types';
 import { safeChildPath } from '../../core/safePath';
 import { contentVersion, ifMatchSatisfied, readVersioned } from '../../core/EditCoordinator';
 import { requestUsername, setVersionHeaders, storyKey } from '../versioning';
+import { hasRole } from '../middleware/roles';
+import { referencedAssets } from '../../core/assetRefs';
 
 /** Strip `.md` from a filename to get the API-facing story id. */
 function filenameToId(filename: string): string {
@@ -436,45 +438,19 @@ export async function storiesRoutes(server: FastifyInstance) {
         await fs.unlink(filePath);
         await txManager.removeFile(path.join('stories', `${id}.md`), `story ${id}`);
 
-        // Clean up orphaned assets — delete any asset that is no longer referenced
-        // by any remaining story (frontmatter assets list) or any person (assets array).
-        if (storyAssets.length > 0) {
-            // Collect all assets still referenced by remaining stories
-            const referencedByStories = new Set<string>();
-            try {
-                const remainingFiles = (await fs.readdir(storiesDir)).filter(f => f.endsWith('.md'));
-                for (const file of remainingFiles) {
-                    try {
-                        const raw = await fs.readFile(path.join(storiesDir, file), 'utf8');
-                        const { data } = matter(raw);
-                        if (Array.isArray(data.assets)) {
-                            for (const a of data.assets) referencedByStories.add(a);
-                        }
-                    } catch { /* skip malformed */ }
-                }
-            } catch { /* stories dir unreadable */ }
-
-            // Collect all assets referenced by people (from in-memory graph)
-            const referencedByPeople = new Set<string>();
-            const graph = graphEngine.getGraph();
-            graph.forEachNode((_nodeId, attrs) => {
-                const personAssets: unknown[] = (attrs?.data as SlimPerson | undefined)?.assets ?? [];
-                for (const a of personAssets) {
-                    if (typeof a === 'string') referencedByPeople.add(a);
-                }
-            });
-
-            // Delete asset files that are no longer referenced anywhere
-            for (const asset of storyAssets) {
+        // Delete asset files nothing else uses any more. Deleting files is admin-only
+        // (§7.3): an editor's story deletion leaves them in the asset library as orphans.
+        if (storyAssets.length > 0 && hasRole(request, 'admin')) {
+            const stillUsed = await referencedAssets(graphEngine.getGraph(), storiesDir);
+            for (const asset of new Set(storyAssets)) {
+                if (typeof asset !== 'string' || stillUsed.has(asset)) continue;
                 // Asset names come from client-supplied frontmatter; never unlink outside assets/
                 const assetFile = safeChildPath(assetsDir, asset);
                 if (!assetFile) continue;
-                if (!referencedByStories.has(asset) && !referencedByPeople.has(asset)) {
-                    try {
-                        await fs.unlink(assetFile);
-                        await txManager.removeFile(path.join('assets', asset), `asset ${asset}`);
-                    } catch { /* already gone or inaccessible — ignore */ }
-                }
+                try {
+                    await fs.unlink(assetFile);
+                    await txManager.removeFile(path.join('assets', asset), `asset ${asset}`);
+                } catch { /* already gone or inaccessible — ignore */ }
             }
         }
 
@@ -484,28 +460,30 @@ export async function storiesRoutes(server: FastifyInstance) {
 
     // ── DELETE /api/stories/:id/media/:filename ───────────────────────────
 
-    server.delete<{ Params: { id: string; filename: string } }>('/api/stories/:id/media/:filename', async (request, reply) => {
+    server.delete<{
+        Params: { id: string; filename: string };
+        Querystring: { permanent?: string };
+    }>('/api/stories/:id/media/:filename', {
+        // Removing media from a story is an edit; ?permanent=true also deletes the file.
+        config: { role: (request) => (request.query as { permanent?: string }).permanent === 'true' ? 'admin' : 'editor' },
+    }, async (request, reply) => {
         const { id, filename } = request.params;
+        const permanent = request.query.permanent === 'true';
         const filePath = safeChildPath(storiesDir, `${id}.md`);
         if (!filePath) return reply.status(404).send(STORY_NOT_FOUND);
         const assetPath = safeChildPath(assetsDir, filename);
-        if (!assetPath) {
-            return reply.status(404).send({ error: 'Asset not found', code: 'ASSET_NOT_FOUND' });
-        }
+        const assetNotFound = { error: 'Asset not found', code: 'ASSET_NOT_FOUND' };
+        if (!assetPath) return reply.status(404).send(assetNotFound);
 
         return editCoordinator.runExclusive(storyKey(id), async () => {
             const file = await readVersioned(dataDir, filePath);
             if (!file) return reply.status(404).send(STORY_NOT_FOUND);
 
-            // Remove asset file from disk (best-effort)
-            try {
-                await fs.unlink(assetPath);
-                await txManager.removeFile(path.join('assets', filename), `asset ${filename}`);
-            } catch { /* already gone */ }
-
-            // Remove reference from story frontmatter
             const { data: frontmatter, content } = matter(file.content);
             const currentAssets: string[] = Array.isArray(frontmatter.assets) ? frontmatter.assets : [];
+            if (!currentAssets.includes(filename)) return reply.status(404).send(assetNotFound);
+
+            // Remove reference from story frontmatter
             const updatedMetadata = {
                 ...frontmatter,
                 assets: currentAssets.filter((a: string) => a !== filename),
@@ -513,6 +491,15 @@ export async function storiesRoutes(server: FastifyInstance) {
             };
 
             const story = await writeStory(id, filePath, updatedMetadata, content, requestUsername(request));
+
+            // ?permanent=true: delete the file too, unless a person, event or story still uses it
+            if (permanent && !(await referencedAssets(graphEngine.getGraph(), storiesDir)).has(filename)) {
+                try {
+                    await fs.unlink(assetPath);
+                    await txManager.removeFile(path.join('assets', filename), `asset ${filename}`);
+                } catch { /* already gone */ }
+            }
+
             setVersionHeaders(reply, story._version, file.version);
             return reply.status(200).send(story);
         });

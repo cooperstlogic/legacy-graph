@@ -6,6 +6,7 @@ import {
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { toast } from 'sonner';
+import { toastFailure } from '@/shared/lib/errorToast';
 
 const SEX_OPTIONS = [
     { value: 'M', label: 'Male' },
@@ -55,8 +56,8 @@ export function CreatePersonDialog({ isOpen, onClose, onCreated, initialFirstNam
                     onCreated?.(data.id);
                     onClose();
                 },
-                onError: () => {
-                    toast.error('Failed to create person.');
+                onError: (error) => {
+                    toastFailure('Failed to create person.', error);
                 },
             }
         );

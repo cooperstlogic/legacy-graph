@@ -121,14 +121,7 @@ export async function deleteGalleryAsset(filename: string, force = false): Promi
         ? `/api/assets/${encodeURIComponent(filename)}?force=true`
         : `/api/assets/${encodeURIComponent(filename)}`;
     const response = await fetch(url, { method: 'DELETE' });
-    if (!response.ok && response.status !== 204) {
-        let errorMessage = response.statusText;
-        try {
-            const errorData = await response.json();
-            errorMessage = errorData.error || errorMessage;
-        } catch { /* ignore */ }
-        throw new Error(errorMessage);
-    }
+    if (!response.ok) await throwApiError(response);
 }
 
 export async function uploadEventMedia(
@@ -155,14 +148,7 @@ export async function uploadGalleryAssets(files: File[]): Promise<UploadGalleryA
         formData.append('files', file);
     }
     const response = await fetch('/api/assets/upload', { method: 'POST', body: formData });
-    if (!response.ok) {
-        let errorMessage = response.statusText;
-        try {
-            const errorData = await response.json();
-            errorMessage = errorData.error || errorMessage;
-        } catch { /* ignore */ }
-        throw new Error(errorMessage);
-    }
+    if (!response.ok) await throwApiError(response);
     return response.json();
 }
 
