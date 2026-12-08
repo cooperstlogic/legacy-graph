@@ -25,6 +25,7 @@ import {
     X, Lock, Unlock, ChevronLeft, ChevronRight, Star, Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { toastFailure } from '@/shared/lib/errorToast';
 import type { UpdateStoryInput, FullStory } from '@/shared/api/stories';
 import type { Place } from '@/shared/api/people';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
@@ -86,7 +87,7 @@ export function StoryDetailPage({ id }: { id: string }) {
     const navigate = useNavigate();
 
     const isNew = id === 'new';
-    const { canEdit } = usePermissions();
+    const { canEdit, isAdmin } = usePermissions();
     // Viewers only read: a ?mode=edit link opens the story read-only.
     const isEditMode = canEdit && (isNew || routerSearch.mode === 'edit');
 
@@ -116,7 +117,9 @@ export function StoryDetailPage({ id }: { id: string }) {
     const [deleteAssetTarget, setDeleteAssetTarget] = useState<string | null>(null);
     const [lightboxAsset, setLightboxAsset] = useState<string | null>(null);
 
-    const handleDeleteAsset = useCallback(async () => {
+    // Removes the photo from the story; `permanent` (admins) also deletes the file if
+    // nothing else uses it.
+    const handleDeleteAsset = useCallback(async (permanent: boolean) => {
         if (!deleteAssetTarget) return;
         const filename = deleteAssetTarget;
         setDeleteAssetTarget(null);
@@ -130,7 +133,7 @@ export function StoryDetailPage({ id }: { id: string }) {
         });
 
         try {
-            await deleteStoryMedia.mutateAsync({ id, filename });
+            await deleteStoryMedia.mutateAsync({ id, filename, permanent });
 
             // Strip any inline image references to the deleted asset from the body.
             // Milkdown serializes images as ![caption](/assets/filename).
@@ -143,7 +146,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 setEditorResetKey((k) => k + 1);
                 await updateStory.mutateAsync({ id, data: { content: cleaned }, baseVersion: baseFor(id) });
             }
-            toast.success('Asset deleted');
+            toast.success(permanent ? 'Photo deleted' : 'Photo removed from story');
         } catch (error) {
             if (notifyConflict(error, {
                 subject: 'This story',
@@ -154,7 +157,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             })) return;
             // Roll back the optimistic update on failure
             queryClient.invalidateQueries({ queryKey: ['story', id] });
-            toast.error('Failed to delete asset');
+            toastFailure('Failed to remove photo', error);
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- baseFor reads refs and the query cache
     }, [deleteAssetTarget, deleteStoryMedia, updateStory, queryClient, id, lightboxAsset, me]);
@@ -168,8 +171,8 @@ export function StoryDetailPage({ id }: { id: string }) {
             toast.success('Story deleted');
             allowNavigationRef.current = true;
             navigate({ to: '/stories' });
-        } catch {
-            toast.error('Failed to delete story');
+        } catch (error) {
+            toastFailure('Failed to delete story', error);
         }
     }, [deleteStory, id, navigate]);
 
@@ -255,13 +258,9 @@ export function StoryDetailPage({ id }: { id: string }) {
         return () => {
             const draftId = silentlyCreatedIdRef.current;
             if (!draftId || userExplicitlySavedRef.current) return;
-            // Fire-and-forget: purge uploaded assets then delete the draft story
-            storiesApi.getStory(draftId)
-                .then((s) => Promise.allSettled(
-                    (s.metadata.assets ?? []).map((a) => storiesApi.deleteStoryMedia(draftId, a))
-                ))
-                .catch(() => {})
-                .finally(() => storiesApi.deleteStory(draftId).catch(() => {}));
+            // Fire-and-forget. The server also deletes the draft's uploads that nothing else
+            // uses when the user may delete files (admins); for editors they stay as orphans.
+            storiesApi.deleteStory(draftId).catch(() => {});
         };
     }, []); // Intentionally empty: runs only on unmount. storiesApi is a stable module singleton; refs are stable.
     // Latest fm/content for async callbacks that read them after an await.
@@ -375,7 +374,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 const latest = editorRef.current?.getMarkdown() ?? content;
                 setConflict({ body, mine: storyAsText(fm.title, latest), navigateAfter });
             } else {
-                toast.error('Failed to save story');
+                toastFailure('Failed to save story', error);
             }
         } finally {
             setIsSaving(false);
@@ -423,14 +422,11 @@ export function StoryDetailPage({ id }: { id: string }) {
         const viaBlocker = blocker.status === 'blocked';
 
         if (isNew) {
-            // Purge draft + its assets, then allow navigation
+            // Delete the draft, then allow navigation
             const draftId = silentlyCreatedIdRef.current;
             if (draftId) {
                 try {
-                    const s = await storiesApi.getStory(draftId);
-                    await Promise.allSettled(
-                        (s.metadata.assets ?? []).map((a) => storiesApi.deleteStoryMedia(draftId, a))
-                    );
+                    // Deleting the story also deletes its unused uploads for admins (see unmount)
                     await storiesApi.deleteStory(draftId);
                     silentlyCreatedIdRef.current = null;
                 } catch { /* best-effort */ }
@@ -573,8 +569,8 @@ export function StoryDetailPage({ id }: { id: string }) {
                 throw error;
             }
             toast.success('Cover image updated');
-        } catch {
-            toast.error('Failed to update cover image');
+        } catch (error) {
+            toastFailure('Failed to update cover image', error);
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- baseFor reads refs and the query cache
     }, [story?.metadata.assets, updateStory, id, isNew, me]);
@@ -731,7 +727,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                                     <button
                                         onClick={(e) => { e.stopPropagation(); setDeleteAssetTarget(asset); }}
                                         className="absolute top-1 right-1 p-0.5 rounded bg-black/50 hover:bg-destructive text-white"
-                                        aria-label="Delete asset"
+                                        aria-label="Remove photo"
                                     >
                                         <Trash2 className="h-3 w-3" />
                                     </button>
@@ -761,16 +757,25 @@ export function StoryDetailPage({ id }: { id: string }) {
             <Dialog open={!!deleteAssetTarget} onOpenChange={(open) => !open && setDeleteAssetTarget(null)}>
                 <DialogContent className="max-w-sm">
                     <DialogHeader>
-                        <DialogTitle>Delete photo?</DialogTitle>
+                        <DialogTitle>Remove photo?</DialogTitle>
                         <DialogDescription>
-                            This photo will be permanently removed from the story. This cannot be undone.
+                            The photo will be removed from this story.
                         </DialogDescription>
                     </DialogHeader>
+                    <div className="space-y-2 text-sm text-muted-foreground">
+                        <p><strong className="text-foreground">Remove from story</strong> — the file stays in the asset gallery.</p>
+                        {isAdmin && <p><strong className="text-foreground">Delete file</strong> — also deletes the file from disk, unless a person, event or other story still uses it. This cannot be undone.</p>}
+                    </div>
                     <DialogFooter className="gap-2 sm:gap-0">
                         <Button variant="outline" onClick={() => setDeleteAssetTarget(null)}>Cancel</Button>
-                        <Button variant="destructive" onClick={handleDeleteAsset} disabled={deleteStoryMedia.isPending}>
-                            {deleteStoryMedia.isPending ? 'Deleting…' : 'Delete'}
+                        <Button variant={isAdmin ? 'outline' : 'destructive'} onClick={() => handleDeleteAsset(false)} disabled={deleteStoryMedia.isPending}>
+                            Remove from story
                         </Button>
+                        {isAdmin && (
+                            <Button variant="destructive" onClick={() => handleDeleteAsset(true)} disabled={deleteStoryMedia.isPending}>
+                                {deleteStoryMedia.isPending ? 'Deleting…' : 'Delete file'}
+                            </Button>
+                        )}
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

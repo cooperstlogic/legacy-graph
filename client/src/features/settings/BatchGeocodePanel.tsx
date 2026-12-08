@@ -24,6 +24,7 @@ import {
     ArrowUpDown, ChevronUp, ChevronDown, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { isForbidden } from '@/shared/lib/errorToast';
 
 type ConfidenceFilter = 'all' | 'high' | 'medium' | 'low' | 'unmatched';
 
@@ -155,7 +156,7 @@ export function BatchGeocodePanel() {
             queryClient.invalidateQueries({ queryKey: ['person'] });
             queryClient.invalidateQueries({ queryKey: ['search'] });
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : 'Failed to apply geocoding');
+            if (!isForbidden(err)) toast.error(err instanceof Error ? err.message : 'Failed to apply geocoding');
         } finally {
             setIsApplying(false);
         }

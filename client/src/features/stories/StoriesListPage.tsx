@@ -20,6 +20,7 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Plus, Trash2, MapPin, Users, CalendarDays, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import { toast } from 'sonner';
+import { toastFailure } from '@/shared/lib/errorToast';
 import { useUIStore } from '@/shared/store/uiStore';
 import type { StoriesSortKey } from '@/shared/store/uiStore';
 import { formatPlaceDisplay } from '@/shared/lib/places';
@@ -95,8 +96,8 @@ export function StoriesListPage() {
         try {
             await deleteStory.mutateAsync(deleteTarget.id);
             toast.success(`Deleted "${deleteTarget.title}"`);
-        } catch {
-            toast.error('Failed to delete story');
+        } catch (error) {
+            toastFailure('Failed to delete story', error);
         } finally {
             setDeleteTarget(null);
         }

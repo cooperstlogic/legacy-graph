@@ -1,15 +1,28 @@
 import { test, expect, type Page } from '@playwright/test';
-import { AUTH_E2E_PASSWORD, AUTH_E2E_EDITOR, AUTH_E2E_VIEWER } from './authFixture';
+import { AUTH_E2E_PASSWORD, AUTH_E2E_USER, AUTH_E2E_EDITOR, AUTH_E2E_VIEWER } from './authFixture';
 
 // Roles on the self-hosted instance (:3001, see self-hosted-login.test.ts).
 const BASE = 'http://localhost:3001';
 const PERSON = 'N_graph-parent-bgp58m84';
+// 1×1 transparent PNG
+const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+
+// One sign-in per user for the whole file: the login route allows 10 per minute per IP,
+// shared with self-hosted-login.test.ts.
+const sessionCookies = new Map<string, { name: string; value: string; url: string }>();
 
 async function signIn(page: Page, username: string, path = '/people') {
+    let cookie = sessionCookies.get(username);
+    if (!cookie) {
+        const res = await page.request.post(`${BASE}/api/auth/login`, { data: { username, password: AUTH_E2E_PASSWORD } });
+        expect(res.status()).toBe(200);
+        const token = /token=([^;]+)/.exec(res.headers()['set-cookie'] ?? '')?.[1];
+        expect(token).toBeTruthy();
+        cookie = { name: 'token', value: token!, url: BASE };
+        sessionCookies.set(username, cookie);
+    }
+    await page.context().addCookies([cookie]);
     await page.goto(path);
-    await page.getByLabel('Username').fill(username);
-    await page.getByLabel('Password').fill(AUTH_E2E_PASSWORD);
-    await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
 }
 
@@ -62,5 +75,65 @@ test.describe('Roles on a self-hosted instance', () => {
         await expect(page.getByRole('button', { name: 'Create Snapshot' })).toBeVisible();
 
         expect((await page.request.post(`${BASE}/api/system/rebuild`)).status()).toBe(403);
+    });
+
+    test('an editor removes a story photo without deleting the file', async ({ page }) => {
+        await signIn(page, AUTH_E2E_EDITOR);
+        const created = await page.request.post(`${BASE}/api/stories`, { data: { title: 'Editor photo story', content: '' } });
+        expect(created.status()).toBe(201);
+        const id = (await created.json()).id as string;
+        const upload = await page.request.put(`${BASE}/api/stories/${id}/media`, {
+            multipart: { file: { name: 'pic.png', mimeType: 'image/png', buffer: PNG_1PX } },
+        });
+        expect(upload.status()).toBe(200);
+        const filename = (await upload.json()).metadata.assets[0] as string;
+
+        await page.goto(`/stories/${id}?mode=edit`);
+        const thumb = page.getByRole('button', { name: 'Remove photo' });
+        await thumb.locator('..').hover();
+        await thumb.click();
+        await expect(page.getByRole('dialog').getByRole('button', { name: 'Delete file' })).toHaveCount(0);
+        await page.getByRole('dialog').getByRole('button', { name: 'Remove from story' }).click();
+        await expect(page.getByText('Photo removed from story')).toBeVisible();
+
+        expect((await page.request.get(`${BASE}/assets/${filename}`)).status()).toBe(200);
+        const story = await (await page.request.get(`${BASE}/api/stories/${id}`)).json();
+        expect(story.metadata.assets ?? []).not.toContain(filename);
+    });
+
+    test('a refused save shows only the permission toast', async ({ page }) => {
+        await signIn(page, AUTH_E2E_EDITOR, `/people/${PERSON}`);
+        await page.route(`**/api/people/${PERSON}`, (route) => route.request().method() === 'PUT'
+            ? route.fulfill({ status: 403, json: { error: "You don't have permission to do that", code: 'FORBIDDEN' } })
+            : route.continue());
+        await page.getByTitle('Click to edit name').click();
+        await page.getByPlaceholder('Last name').fill('Refused');
+        await page.getByPlaceholder('Last name').press('Enter');
+        await expect(page.getByText("You don't have permission to do that.")).toBeVisible();
+
+        // A later save's toast comes after any toast the refused save would have shown,
+        // so once it is up, the refused save's own failure toast has had its chance.
+        await page.unroute(`**/api/people/${PERSON}`);
+        await page.getByTitle('Click to edit name').click();
+        await page.getByPlaceholder('Last name').fill('Parent');
+        await page.getByPlaceholder('Last name').press('Enter');
+        await expect(page.getByText('Name updated.')).toBeVisible();
+        // Counted once, not retried: a retrying assertion would wait for the toast to expire
+        expect(await page.getByText('Failed to update name.').count()).toBe(0);
+    });
+
+    test('GEDCOM import falls back to additive when the user loses admin', async ({ page }) => {
+        await signIn(page, AUTH_E2E_USER, '/settings');
+        await expect(page.getByRole('radio', { name: /Replace existing people/ })).toBeChecked();
+
+        // The role drops while the page is open; a 403 makes the client re-check the session
+        await page.route('**/api/auth/session', (route) => route.fulfill({
+            json: { authEnabled: true, username: AUTH_E2E_USER, role: 'editor' },
+        }));
+        await page.route('**/api/forbidden-probe', (route) => route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } }));
+        await page.evaluate(() => fetch('/api/forbidden-probe'));
+
+        await expect(page.getByRole('radio', { name: /Replace existing people/ })).toBeDisabled();
+        await expect(page.getByRole('radio', { name: 'Add to existing people' })).toBeChecked();
     });
 });

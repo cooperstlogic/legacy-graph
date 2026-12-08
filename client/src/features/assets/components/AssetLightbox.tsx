@@ -18,6 +18,7 @@ import {
     Pencil, Check, Trash2, MapPin,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { toastFailure } from '@/shared/lib/errorToast';
 import ReactMarkdown from 'react-markdown';
 
 import { PlaceSearchCombobox } from '@/shared/components/PlaceSearchCombobox';
@@ -124,7 +125,7 @@ export function AssetLightbox({
             { filename, meta: { name: trimmed || undefined } },
             {
                 onSuccess: () => { toast.success('Name saved.'); setEditingName(false); },
-                onError: () => toast.error('Failed to save name.'),
+                onError: (error) => toastFailure('Failed to save name.', error),
             }
         );
     };
@@ -134,7 +135,7 @@ export function AssetLightbox({
             { filename, meta: { description: description.trim() || undefined } },
             {
                 onSuccess: () => { toast.success('Description saved.'); setEditingDesc(false); },
-                onError: () => toast.error('Failed to save description.'),
+                onError: (error) => toastFailure('Failed to save description.', error),
             }
         );
     };
@@ -145,7 +146,7 @@ export function AssetLightbox({
             { filename, meta: { location: place } },
             {
                 onSuccess: () => { toast.success('Location saved.'); setEditingLocation(false); },
-                onError: () => toast.error('Failed to save location.'),
+                onError: (error) => toastFailure('Failed to save location.', error),
             }
         );
     };
@@ -159,7 +160,7 @@ export function AssetLightbox({
             { filename, meta: { date: iso ?? undefined } },
             {
                 onSuccess: () => { toast.success('Date saved.'); setEditingDate(false); },
-                onError: () => toast.error('Failed to save date.'),
+                onError: (error) => toastFailure('Failed to save date.', error),
             }
         );
     };
@@ -469,7 +470,7 @@ export function AssetLightbox({
                                                     title="Remove link"
                                                     onClick={() => unlinkAsset.mutate(
                                                         { personId: pid, filename },
-                                                        { onSuccess: () => toast.success('Person unlinked.'), onError: () => toast.error('Failed to unlink.') }
+                                                        { onSuccess: () => toast.success('Person unlinked.'), onError: (error) => toastFailure('Failed to unlink.', error) }
                                                     )}
                                                     className="p-0.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
                                                 >
@@ -482,7 +483,7 @@ export function AssetLightbox({
                                 {canEdit && <PersonSearchCombobox
                                     onSelect={(pid) => linkAsset.mutate(
                                         { personId: pid, filename },
-                                        { onSuccess: () => toast.success('Person linked.'), onError: () => toast.error('Failed to link.') }
+                                        { onSuccess: () => toast.success('Person linked.'), onError: (error) => toastFailure('Failed to link.', error) }
                                     )}
                                     excludeIds={assetData.referencedBy.people}
                                     placeholder="Link a person…"

@@ -800,6 +800,7 @@ Rich WYSIWYG editing experience powered by **Milkdown Crepe**.
   - On mention click (readonly or editor): navigates to person's detail page.
   - On save: auto-extracted into `people` frontmatter array.
 - **Asset Attachment**: Drag-and-drop onto editor — uploads via `PUT /stories/:id/media`, inserts `![name](/assets/filename)`.
+- **Removing a photo** (filmstrip, edit mode): a dialog offers **Remove from story** (`DELETE /stories/:id/media/:filename`, the file stays in the asset gallery) and, for admins only, **Delete file** (`?permanent=true`). Either also strips the photo's inline image from the body. Discarding an unsaved draft deletes the draft story (`DELETE /stories/:id`), which for admins also deletes its uploads that nothing else uses.
 - **Save**: `PUT /stories/:id` (or `POST /stories` for new). Auto-extracts @mentions → `people` array.
 - **Auto-save**: Debounced 3-second auto-save while editing. Every save sends `If-Match` with the editor's base version; a `409` opens the Conflict dialog and pauses auto-save (Section 5.5).
 - **Navigation**: Breadcrumb `Stories / [Title]` in story header — "Stories" is a clickable link back to the feed.
@@ -1127,8 +1128,9 @@ In addition to the endpoints in Section 6.10, the following new backend endpoint
 | `GET` | `/api/stories/:id` | Full story — frontmatter + body Markdown |
 | `POST` | `/api/stories` | Create new story (writes Markdown file) |
 | `PUT` | `/api/stories/:id` | Update story body + frontmatter |
-| `DELETE` | `/api/stories/:id` | Delete story file |
+| `DELETE` | `/api/stories/:id` | Delete story file. For an admin (or with auth off) it also deletes the story's asset files that no person, event or other story uses; for an editor they stay in the asset library as orphans |
 | `PUT` | `/api/stories/:id/media` | Attach asset to story (multipart) |
+| `DELETE` | `/api/stories/:id/media/:filename` | Remove the asset from the story (`404 ASSET_NOT_FOUND` if the story doesn't list it). `?permanent=true` (admin) also deletes the file unless a person, event or other story still uses it |
 | `GET` | `/api/assets` | List all `/assets` files with referencing people/stories |
 | `GET` | `/api/system/git-status` | Enhanced git status (see Section 7.2): `{ branch, dirty, pendingFiles[], hasPending, lastCommit }` |
 | `POST` | `/api/system/commit` | Flush TransactionManager immediately with optional message override (see Section 7.2) |
@@ -1247,7 +1249,7 @@ The git history is surfaced as a first-class, actionable feature. Users can brow
 - **Roles** (Phase 5.9 item 4): every user in `auth.yaml` has `role: admin | editor | viewer`.
   - A user entry without `role` is an `admin`: before roles, every user could do everything, so existing installs keep working unchanged.
   - `npm run auth:add-user -- <username> [--role admin|editor|viewer]`: a new user gets the `--role` given, else `admin` if it is the first user in the file and `editor` otherwise. For an existing user the role changes only when `--role` is given. The CLI writes `role` explicitly.
-  - The JWT carries only the username. The role is looked up in the loaded `auth.yaml` on every request, and a token for a user no longer in it gets `401 INVALID_TOKEN`.
+  - The JWT carries the username and token version (`tv`, see Session revocation), never the role. The role is looked up in the current `auth.yaml` (`AuthStore`) on every request, and a token for a user no longer in it gets `401 INVALID_TOKEN`.
   - **Enforcement** happens in one place: an `onRequest` hook registered after the auth guard (`registerRoleGuard`, `src/api/middleware/roles.ts`), keyed on the route the router matched (`request.routeOptions`), never the raw URL. The required role is the route's `config.role` (a role, or a function of the request for query-dependent routes), else `viewer` for `GET`/`HEAD` and `editor` for every other method. Public routes (login, logout, session, status, hydration stream) need no role. Too low a role gets `403 { error, code: "FORBIDDEN" }` and changes nothing. The one handler-level check is GEDCOM import, whose `mode` is inside the multipart body (`assertRole`).
   - When auth is off (no `auth.yaml`) there are no roles: every request is allowed, as before.
   - Required roles:
@@ -1255,9 +1257,9 @@ The git history is surfaced as a first-class, actionable feature. Users can brow
     | Role | Routes |
     |:-----|:-------|
     | `viewer` | Every `GET`/`HEAD` route, and `POST /api/places/resolve` (a lookup that writes nothing). |
-    | `editor` | Every other write: people (`POST`, `PUT`, media upload/link/unlink, event media), stories (create, edit, delete, media), asset upload / metadata / linking, GEDCOM import in `additive` mode, batch geocoding (start, selections, results delete, apply), `POST /api/system/snapshot`. |
-    | `admin` | `POST /api/import/gedcom` in `replace` mode (the default: it deletes every `people/*.yaml`), `POST /api/system/rebuild`, `DELETE /api/people/:id`, `DELETE /api/people/:id/media/:filename?permanent=true`, `DELETE /api/assets/:filename` (it always deletes the file; `force=true` also unlinks it everywhere). Planned admin-only routes: `POST /api/system/restore`, `DELETE /api/system/snapshots/:name`. |
-  - **Client**: `GET /api/auth/session` returns `role` (`null` when signed out; `admin` when auth is off). Viewers don't see create, edit, upload, import or delete controls; editors don't see admin-only ones (GEDCOM replace import, Force Rebuild, permanent asset deletion). Any `403 FORBIDDEN` from `/api/*` shows a toast: "You don't have permission to do that."
+    | `editor` | Every other write: people (`POST`, `PUT`, media upload/link/unlink, event media), stories (create, edit, delete, removing media without deleting the file), asset upload / metadata / linking, GEDCOM import in `additive` mode, batch geocoding (start, selections, results delete, apply), `POST /api/system/snapshot`. |
+    | `admin` | `POST /api/import/gedcom` in `replace` mode (the default: it deletes every `people/*.yaml`), `POST /api/system/rebuild`, `DELETE /api/people/:id`, `DELETE /api/people/:id/media/:filename?permanent=true`, `DELETE /api/stories/:id/media/:filename?permanent=true`, `DELETE /api/assets/:filename` (it always deletes the file; `force=true` also unlinks it everywhere). Planned admin-only routes: `POST /api/system/restore`, `DELETE /api/system/snapshots/:name`. |
+  - **Client**: `GET /api/auth/session` returns `role` (`null` when signed out; `admin` when auth is off). Viewers don't see create, edit, upload, import or delete controls; editors don't see admin-only ones (GEDCOM replace import, Force Rebuild, permanent asset deletion). Any `403 FORBIDDEN` from `/api/*` shows a toast: "You don't have permission to do that." The action's own failure toast is skipped for a 403 (`toastFailure`, `client/src/shared/lib/errorToast.ts`), so a refusal shows one toast. The GEDCOM import mode is derived from the role, so a user who stops being an admin while Settings is open falls back to `additive`.
 - **Session revocation** (Phase 5.9 item 9):
   - Each user has a `token_version` in `auth.yaml` (an integer, `0` when absent). A JWT carries the version it was issued with (`tv`, `0` when absent), and a token whose version differs from the user's current one gets `401 INVALID_TOKEN`, as does a token for a user no longer in the file.
   - Changing a user's password or role bumps their `token_version`, so every session they have ends at once (the CLI and the in-app user management alike). Removing a user ends their sessions because they are no longer in the file.
