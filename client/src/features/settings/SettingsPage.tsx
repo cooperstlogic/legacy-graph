@@ -45,8 +45,10 @@ export function SettingsPage() {
     const [importConfirmOpen, setImportConfirmOpen] = useState(false);
     const [importProgress, setImportProgress] = useState<{ phase?: string; percent?: number } | null>(null);
     const [importError, setImportError] = useState<string | null>(null);
-    // Replace mode is admin-only (it deletes every person file).
-    const [importMode, setImportMode] = useState<'replace' | 'additive'>(isAdmin ? 'replace' : 'additive');
+    // Replace mode is admin-only (it deletes every person file). Derived, so a user who
+    // loses admin while the page is open falls back to additive.
+    const [chosenImportMode, setImportMode] = useState<'replace' | 'additive'>(isAdmin ? 'replace' : 'additive');
+    const importMode = isAdmin ? chosenImportMode : 'additive';
     const [importResult, setImportResult] = useState<{ imported: number; skipped?: number } | null>(null);
     const evtSourceRef = useRef<EventSource | null>(null);
 

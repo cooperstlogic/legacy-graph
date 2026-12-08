@@ -56,8 +56,8 @@ export async function authRoutes(server: FastifyInstance) {
         return { message: 'Login successful', username: authenticatedUser };
     });
 
-    // Anyone signed in may sign out (the default for POST would be editor).
-    server.post('/api/auth/logout', { config: { role: 'viewer' } }, async (request, reply) => {
+    // Public: only clears the cookie, even for an expired token or a removed user.
+    server.post('/api/auth/logout', async (request, reply) => {
         reply.clearCookie('token', {
             path: '/',
             httpOnly: true,

@@ -29,13 +29,18 @@ function requiredRole(request: FastifyRequest): Role {
     return request.method === 'GET' || request.method === 'HEAD' ? 'viewer' : 'editor';
 }
 
+/** Whether the request may act with `required` (always true when auth is off). */
+export function hasRole(request: FastifyRequest, required: Role): boolean {
+    const role = requestRole(request);
+    return role === null || roleAtLeast(role, required);
+}
+
 /**
  * Check a role inside a handler, for the rare route whose requirement depends on its body
  * (GEDCOM import: `mode` is in a multipart body). Sends 403 and returns false when denied.
  */
 export function assertRole(request: FastifyRequest, reply: FastifyReply, required: Role): boolean {
-    const role = requestRole(request);
-    if (role === null || roleAtLeast(role, required)) return true;
+    if (hasRole(request, required)) return true;
     reply.status(403).send(FORBIDDEN);
     return false;
 }
