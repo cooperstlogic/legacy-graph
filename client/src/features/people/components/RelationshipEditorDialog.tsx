@@ -14,6 +14,7 @@ import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import { toast } from 'sonner';
+import { toastFailure } from '@/shared/lib/errorToast';
 import { notifyConflict } from '@/shared/lib/conflictToast';
 import { useSavePerson } from '../useSavePerson';
 import { X, UserPlus } from 'lucide-react';
@@ -273,7 +274,7 @@ export function RelationshipEditorDialog({
             onClose();
         } catch (error) {
             if (!notifyConflict(error, { subject: 'The child', me, onOverwrite: () => void handleAddChild() })) {
-                toast.error('Failed to add child.');
+                toastFailure('Failed to add child.', error);
             }
         } finally {
             setSaving(false);
@@ -294,7 +295,7 @@ export function RelationshipEditorDialog({
             toast.success('Child removed.');
         } catch (error) {
             if (!notifyConflict(error, { subject: 'The child', me, onOverwrite: () => void handleRemoveChild(childId) })) {
-                toast.error('Failed to remove child.');
+                toastFailure('Failed to remove child.', error);
             }
         } finally {
             setSaving(false);
@@ -337,7 +338,7 @@ export function RelationshipEditorDialog({
             setNewSpouseDate('');
             onClose();
         } catch (error) {
-            if (!notifyConflict(error, { subject: 'A person in this marriage', me })) toast.error('Failed to add spouse.');
+            if (!notifyConflict(error, { subject: 'A person in this marriage', me })) toastFailure('Failed to add spouse.', error);
         } finally {
             setSaving(false);
         }
@@ -368,7 +369,7 @@ export function RelationshipEditorDialog({
 
             toast.success('Spouse removed.');
         } catch (error) {
-            if (!notifyConflict(error, { subject: 'A person in this marriage', me })) toast.error('Failed to remove spouse.');
+            if (!notifyConflict(error, { subject: 'A person in this marriage', me })) toastFailure('Failed to remove spouse.', error);
         } finally {
             setSaving(false);
         }
@@ -411,7 +412,7 @@ export function RelationshipEditorDialog({
             onClose();
         } catch (error) {
             if (!notifyConflict(error, { subject: 'The sibling', me, onOverwrite: () => void handleAddSibling() })) {
-                toast.error('Failed to add sibling.');
+                toastFailure('Failed to add sibling.', error);
             }
         } finally {
             setSaving(false);

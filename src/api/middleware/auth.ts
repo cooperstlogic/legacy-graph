@@ -11,6 +11,8 @@ import { AuthConfig, AuthConfigSchema, userRole, type Role } from '../../schemas
 // Routes that do NOT require authentication (method + route pattern)
 const PUBLIC_ROUTES: Array<{ method: string; url: string }> = [
     { method: 'POST', url: '/api/auth/login' },
+    // Only clears the cookie, so it must work for an expired token or a removed user.
+    { method: 'POST', url: '/api/auth/logout' },
     // Tells a signed-out client to show the login page.
     { method: 'GET', url: '/api/auth/session' },
     { method: 'GET', url: '/api/system/status' },

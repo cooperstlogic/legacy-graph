@@ -136,6 +136,99 @@ describe('Roles', () => {
         expect(res.status).toBe(200);
     });
 
+    // ── Asset files: only admins delete them (review of #169) ──────────────
+
+    const assetFile = (name: string) => path.join(dataDir, 'assets', name);
+    const putAsset = (name: string) => {
+        fs.mkdirSync(path.join(dataDir, 'assets'), { recursive: true });
+        fs.writeFileSync(assetFile(name), 'image-bytes');
+    };
+    const storyWith = async (assets: string[]) => {
+        const res = await as('ed').post('/api/stories').send({ title: `Story ${assets.join(',')}`, content: '', assets });
+        expect(res.status).toBe(201);
+        return res.body.id as string;
+    };
+    const personWithEventAsset = async (asset: string) => {
+        const res = await as('ed').post('/api/people').send({
+            names: [{ first: 'Event', last: 'Owner', primary: true }], sex: 'U',
+            events: [{ type: 'census', assets: [asset] }],
+        });
+        expect(res.status).toBe(201);
+    };
+
+    it('lets an editor remove story media without deleting the file', async () => {
+        putAsset('ed-story-media.jpg');
+        const id = await storyWith(['ed-story-media.jpg']);
+
+        const res = await as('ed').delete(`/api/stories/${id}/media/ed-story-media.jpg`);
+        expect(res.status).toBe(200);
+        expect(res.body.metadata.assets).not.toContain('ed-story-media.jpg');
+        expect(fs.existsSync(assetFile('ed-story-media.jpg'))).toBe(true);
+    });
+
+    it('refuses an editor permanent story media deletion', async () => {
+        putAsset('ed-permanent.jpg');
+        const id = await storyWith(['ed-permanent.jpg']);
+        const res = await as('ed').delete(`/api/stories/${id}/media/ed-permanent.jpg?permanent=true`);
+        expect(res.status).toBe(403);
+        expect(fs.existsSync(assetFile('ed-permanent.jpg'))).toBe(true);
+    });
+
+    it('never deletes a file that is not in the story', async () => {
+        putAsset('not-in-story.jpg');
+        const id = await storyWith([]);
+        for (const user of ['ed', 'legacy-admin']) {
+            const res = await as(user).delete(`/api/stories/${id}/media/not-in-story.jpg?permanent=${user === 'legacy-admin'}`);
+            expect(res.status).toBe(404);
+        }
+        expect(fs.existsSync(assetFile('not-in-story.jpg'))).toBe(true);
+    });
+
+    it('lets an admin delete story media permanently only when nothing else uses it', async () => {
+        putAsset('admin-orphan.jpg');
+        putAsset('admin-event-used.jpg');
+        await personWithEventAsset('admin-event-used.jpg');
+        const id = await storyWith(['admin-orphan.jpg', 'admin-event-used.jpg']);
+
+        const orphan = await as('legacy-admin').delete(`/api/stories/${id}/media/admin-orphan.jpg?permanent=true`);
+        expect(orphan.status).toBe(200);
+        expect(fs.existsSync(assetFile('admin-orphan.jpg'))).toBe(false);
+
+        const used = await as('legacy-admin').delete(`/api/stories/${id}/media/admin-event-used.jpg?permanent=true`);
+        expect(used.status).toBe(200);
+        expect(used.body.metadata.assets).toEqual([]);
+        expect(fs.existsSync(assetFile('admin-event-used.jpg'))).toBe(true);
+    });
+
+    it('keeps asset files when an editor deletes a story', async () => {
+        putAsset('ed-deleted-story.jpg');
+        const id = await storyWith(['ed-deleted-story.jpg']);
+        await as('ed').delete(`/api/stories/${id}`).expect(204);
+        expect(fs.existsSync(assetFile('ed-deleted-story.jpg'))).toBe(true);
+    });
+
+    it('keeps event-linked asset files when an admin deletes a story', async () => {
+        putAsset('census-1900.jpg');
+        putAsset('story-only.jpg');
+        await personWithEventAsset('census-1900.jpg');
+        const id = await storyWith(['census-1900.jpg', 'story-only.jpg']);
+        await as('legacy-admin').delete(`/api/stories/${id}`).expect(204);
+        expect(fs.existsSync(assetFile('census-1900.jpg'))).toBe(true);
+        expect(fs.existsSync(assetFile('story-only.jpg'))).toBe(false);
+    });
+
+    it('clears the cookie on logout without a valid session', async () => {
+        const ghost = jwt.sign({ username: 'ghost' }, JWT_SECRET, { expiresIn: '1h' });
+        for (const res of [
+            await request.post('/api/auth/logout').set('Cookie', `token=${ghost}`),
+            await request.post('/api/auth/logout').set('Cookie', 'token=garbage'),
+            await request.post('/api/auth/logout'),
+        ]) {
+            expect(res.status).toBe(200);
+            expect(String(res.headers['set-cookie'])).toMatch(/^token=;/);
+        }
+    });
+
     it('rejects a token for a user who is not in auth.yaml', async () => {
         const token = jwt.sign({ username: 'ghost' }, JWT_SECRET, { expiresIn: '1h' });
         const res = await request.get('/api/people').set('Cookie', `token=${token}`);

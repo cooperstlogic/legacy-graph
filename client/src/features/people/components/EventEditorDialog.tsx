@@ -25,6 +25,7 @@ import {
 import { assetType } from '@/shared/lib/assets';
 import { formatPlaceDisplay } from '@/shared/lib/places';
 import { toast } from 'sonner';
+import { toastFailure } from '@/shared/lib/errorToast';
 import { usePermissions } from '@/shared/api/auth';
 
 const EVENT_META = {
@@ -704,7 +705,7 @@ export function EventEditorDialog({
                                                         setEventAssets((prev) => [...prev, result.filename]);
                                                         toast.success('File attached.');
                                                     },
-                                                    onError: () => toast.error('Upload failed.'),
+                                                    onError: (error) => toastFailure('Upload failed.', error),
                                                 }
                                             );
                                             e.target.value = '';
@@ -864,7 +865,7 @@ export function EventEditorDialog({
                                 if (lightboxFile === fn) setLightboxFile(next);
                                 deleteGalleryAsset.mutate(
                                     { filename: fn, force: true },
-                                    { onError: () => toast.error('Failed to delete asset.') }
+                                    { onError: (error) => toastFailure('Failed to delete asset.', error) }
                                 );
                             }}
                         >

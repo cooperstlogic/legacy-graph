@@ -40,6 +40,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MilkdownEditor, type MilkdownEditorHandle } from '@/shared/components/MilkdownEditor';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { isForbidden, toastFailure } from '@/shared/lib/errorToast';
 import { usePermissions } from '@/shared/api/auth';
 import { PersonTimeline } from './components/PersonTimeline';
 import { RelationshipSection } from './components/RelationshipSection';
@@ -233,7 +234,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                 onError: (error) => {
                     const body = conflictOf<PersonDetail>(error);
                     if (body) setNotebookConflict({ body, mine: latest });
-                    else toast.error('Failed to save notebook.');
+                    else toastFailure('Failed to save notebook.', error);
                 },
             }
         );
@@ -263,6 +264,8 @@ export function PersonDetailPage({ id }: { id: string }) {
                 await versionedFetch('person', id, `/api/people/${encodeURIComponent(id)}/media`, { method: 'PUT', body: formData });
                 results.push({ ok: true, name: file.name });
             } catch (error) {
+                // A 403 is already toasted (AuthGate)
+                if (isForbidden(error)) continue;
                 results.push({ ok: false, name: file.name, error: error instanceof Error ? error.message : 'Upload failed' });
             }
         }
@@ -324,7 +327,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                     toast.success('Removed from profile.');
                     if (lightboxAsset === filename) setLightboxAsset(nextAsset);
                 },
-                onError: () => toast.error('Failed to remove asset.'),
+                onError: (error) => toastFailure('Failed to remove asset.', error),
             }
         );
     };
@@ -347,7 +350,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                     }
                     if (lightboxAsset === filename) setLightboxAsset(nextAsset);
                 },
-                onError: () => toast.error('Failed to delete asset.'),
+                onError: (error) => toastFailure('Failed to delete asset.', error),
             }
         );
     };
@@ -831,8 +834,8 @@ export function PersonDetailPage({ id }: { id: string }) {
                         filenames.map(fn => linkAsset.mutateAsync({ personId: id, filename: fn }))
                     ).then(() => {
                         toast.success(filenames.length === 1 ? '1 asset linked.' : `${filenames.length} assets linked.`);
-                    }).catch(() => {
-                        toast.error('Some assets could not be linked.');
+                    }).catch((error) => {
+                        toastFailure('Some assets could not be linked.', error);
                     });
                 }}
                 excludeFilenames={person?.assets as string[] ?? []}
