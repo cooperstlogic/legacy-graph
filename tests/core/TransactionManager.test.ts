@@ -1,10 +1,10 @@
 // tests/core/TransactionManager.test.ts
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as nodeFs from 'fs';
 import * as path from 'path';
 import git from 'isomorphic-git';
-import { TransactionManager } from '../../src/core/TransactionManager';
+import { TransactionManager, gitIdentity } from '../../src/core/TransactionManager';
 import { runWithWriteContext } from '../../src/core/writeContext';
 
 const REPO_DIR = path.join(__dirname, 'temp_repo');
@@ -261,9 +261,27 @@ describe('TransactionManager commit authors', () => {
     });
 
     afterEach(async () => {
+        vi.restoreAllMocks();
         await tx.destroy();
         fs.rmSync(DIR, { recursive: true, force: true });
     });
+
+    const realCommit = git.commit;
+    /** Make git.commit fail for commits authored by `name` (all of them, or only the first). */
+    const failCommitsBy = (name: string, opts: { once?: boolean; during?: () => Promise<void> } = {}) => {
+        let failed = false;
+        return vi.spyOn(git, 'commit').mockImplementation(async (args) => {
+            if (args.author?.name === name && !(opts.once && failed)) {
+                const first = !failed;
+                failed = true;
+                if (first && opts.during) await opts.during();
+                throw new Error(`commit failed for ${name}`);
+            }
+            return realCommit(args);
+        });
+    };
+    const contentAt = async (oid: string, filepath: string) =>
+        Buffer.from((await git.readBlob({ fs: nodeFs, dir: DIR, oid, filepath })).blob).toString('utf8');
 
     const log = async () => (await git.log({ fs: nodeFs, dir: DIR })).reverse();
     const filesIn = async (oid: string, parent?: string) => {
@@ -319,5 +337,105 @@ describe('TransactionManager commit authors', () => {
         await tx.flush();
         const [commit] = await log();
         expect(commit.commit.author.name).toBe('carol');
+    });
+
+    it('commits a file as it was when the batch was taken, not as a later writer left it', async () => {
+        await tx.writeFile('people/c.yaml', 'c', 'Person C', 'carol');
+        await tx.writeFile('people/x.yaml', 'v1', 'Person X', 'alice');
+        // Bob saves x.yaml while carol's commit (the first group) is being made
+        let wrote = false;
+        vi.spyOn(git, 'commit').mockImplementation(async (args) => {
+            if (!wrote) {
+                wrote = true;
+                await tx.writeFile('people/x.yaml', 'v2', 'Person X', 'bob');
+            }
+            return realCommit(args);
+        });
+        await tx.flush();
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits.map(c => c.commit.author.name)).toEqual(['carol', 'alice', 'bob']);
+        expect(await contentAt(commits[1].oid, 'people/x.yaml')).toBe('v1');
+        expect(await contentAt(commits[2].oid, 'people/x.yaml')).toBe('v2');
+    });
+
+    it('does not let a failed author’s staged files ride along in the next author’s commit', async () => {
+        // Bob's commit keeps failing; carol saves while the first attempt is failing,
+        // so on the next flush her write comes first in the queue.
+        failCommitsBy('bob', { during: () => tx.writeFile('people/c.yaml', 'c', 'Person C', 'carol') });
+        await tx.writeFile('people/b.yaml', 'b', 'Person B', 'bob');
+        await tx.flush();
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits.map(c => c.commit.author.name)).toEqual(['carol']);
+        expect(await filesIn(commits[0].oid)).toEqual(['people/c.yaml']);
+        expect(tx.hasPending()).toBe(true);
+
+        vi.restoreAllMocks();
+        await tx.flush();
+        const after = await log();
+        expect(after.map(c => c.commit.author.name)).toEqual(['carol', 'bob']);
+        expect(await filesIn(after[1].oid, after[0].oid)).toEqual(['people/b.yaml']);
+    });
+
+    it('commits the other authors when one author’s commit fails, and re-queues only that author', async () => {
+        failCommitsBy('bob');
+        await tx.writeFile('people/a.yaml', 'a', 'Person A', 'alice');
+        await tx.writeFile('people/b.yaml', 'b', 'Person B', 'bob');
+        await tx.writeFile('people/c.yaml', 'c', 'Person C', 'carol');
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits.map(c => c.commit.author.name)).toEqual(['alice', 'carol']);
+        expect(await filesIn(commits[1].oid, commits[0].oid)).toEqual(['people/c.yaml']);
+        expect(tx.hasPending()).toBe(true);
+
+        vi.restoreAllMocks();
+        await tx.flush();
+        const after = await log();
+        expect(after.map(c => c.commit.author.name)).toEqual(['alice', 'carol', 'bob']);
+        expect(await filesIn(after[2].oid, after[1].oid)).toEqual(['people/b.yaml']);
+    });
+
+    it('keeps a newer write as the last writer when an older failed write is re-queued', async () => {
+        await tx.writeFile('people/x.yaml', 'v1', 'Person X', 'bob');
+        // Carol saves x.yaml while bob's commit is failing
+        vi.spyOn(git, 'commit').mockImplementationOnce(async () => {
+            await tx.writeFile('people/x.yaml', 'v2', 'Person X', 'carol');
+            throw new Error('commit failed');
+        });
+        await tx.flush();
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits.map(c => c.commit.author.name)).toEqual(['carol']);
+        expect(await contentAt(commits[0].oid, 'people/x.yaml')).toBe('v2');
+    });
+
+    it('commits a user whose name has characters git headers cannot hold', async () => {
+        const plain = new TransactionManager(DIR, { debounceMs: 60_000 });
+        await plain.writeFile('people/a.yaml', 'a', 'Person A', 'ann <x>\nEvil: y');
+        await plain.flush();
+        const [commit] = await log();
+        expect(commit.commit.author.name).toBe('ann x Evil: y');
+        expect(commit.commit.author.email).toBe('ann-x-Evil-y@legacygraph.local');
+        await plain.destroy();
+    });
+});
+
+describe('gitIdentity', () => {
+    it('uses the username and a default email', () => {
+        expect(gitIdentity('bob')).toEqual({ name: 'bob', email: 'bob@legacygraph.local' });
+    });
+
+    it('uses the configured email when given', () => {
+        expect(gitIdentity('alice', 'alice@example.com')).toEqual({ name: 'alice', email: 'alice@example.com' });
+    });
+
+    it('drops angle brackets and control characters, and never returns an empty name', () => {
+        expect(gitIdentity('a<b>\tc')).toEqual({ name: 'ab c', email: 'ab-c@legacygraph.local' });
+        expect(gitIdentity('<>')).toEqual({ name: 'user', email: 'user@legacygraph.local' });
     });
 });
