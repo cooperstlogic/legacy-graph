@@ -800,7 +800,8 @@ Rich WYSIWYG editing experience powered by **Milkdown Crepe**.
   - On mention click (readonly or editor): navigates to person's detail page.
   - On save: auto-extracted into `people` frontmatter array.
 - **Asset Attachment**: Drag-and-drop onto editor — uploads via `PUT /stories/:id/media`, inserts `![name](/assets/filename)`.
-- **Removing a photo** (filmstrip, edit mode): a dialog offers **Remove from story** (`DELETE /stories/:id/media/:filename`, the file stays in the asset gallery) and, for admins only, **Delete file** (`?permanent=true`). Either also strips the photo's inline image from the body. Discarding an unsaved draft deletes the draft story (`DELETE /stories/:id`), which for admins also deletes its uploads that nothing else uses.
+- **Removing a photo** (filmstrip, edit mode): a dialog offers **Remove from story** (`DELETE /stories/:id/media/:filename`, the file stays in the asset gallery) and, for admins only, **Delete file** (`?permanent=true`). Either also strips the photo's inline image from the body. When **Delete file** keeps the file because something else still uses it (`fileDeleted: false`), the toast says so instead of "Photo deleted". Discarding an unsaved draft deletes the draft story (`DELETE /stories/:id`), which for admins also deletes its uploads that nothing else uses; the Discard dialog tells editors their uploads stay in the asset gallery. A viewer opening `/stories/new` sees "Story not found."
+- **When a file is still used**: an asset file counts as used when a person's `assets[]`, an event's `assets[]`, a story's frontmatter `assets`, or an inline `/assets/<name>` reference in a story body names it (`src/core/assetRefs.ts`). Deleting a file also removes its `_meta/assets.yaml` entry.
 - **Save**: `PUT /stories/:id` (or `POST /stories` for new). Auto-extracts @mentions → `people` array.
 - **Auto-save**: Debounced 3-second auto-save while editing. Every save sends `If-Match` with the editor's base version; a `409` opens the Conflict dialog and pauses auto-save (Section 5.5).
 - **Navigation**: Breadcrumb `Stories / [Title]` in story header — "Stories" is a clickable link back to the feed.
@@ -1130,7 +1131,7 @@ In addition to the endpoints in Section 6.10, the following new backend endpoint
 | `PUT` | `/api/stories/:id` | Update story body + frontmatter |
 | `DELETE` | `/api/stories/:id` | Delete story file. For an admin (or with auth off) it also deletes the story's asset files that no person, event or other story uses; for an editor they stay in the asset library as orphans |
 | `PUT` | `/api/stories/:id/media` | Attach asset to story (multipart) |
-| `DELETE` | `/api/stories/:id/media/:filename` | Remove the asset from the story (`404 ASSET_NOT_FOUND` if the story doesn't list it). `?permanent=true` (admin) also deletes the file unless a person, event or other story still uses it |
+| `DELETE` | `/api/stories/:id/media/:filename` | Remove the asset from the story (`404 ASSET_NOT_FOUND` if the story doesn't list it). `?permanent=true` (admin) also deletes the file, and its `assets.yaml` entry, unless a person, event or other story still uses it; the response then adds `fileDeleted: true \| false` to the story |
 | `GET` | `/api/assets` | List all `/assets` files with referencing people/stories |
 | `GET` | `/api/system/git-status` | Enhanced git status (see Section 7.2): `{ branch, dirty, pendingFiles[], hasPending, lastCommit }` |
 | `POST` | `/api/system/commit` | Flush TransactionManager immediately with optional message override (see Section 7.2) |

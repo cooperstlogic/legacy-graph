@@ -104,14 +104,16 @@ export const storiesApi = {
         apiFetch<void>(`/stories/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
     /** Removes the media from the story. `permanent` (admin only) also deletes the file
-     *  unless a person, event or other story still uses it. */
-    deleteStoryMedia: async (id: string, filename: string, permanent = false): Promise<void> => {
+     *  unless a person, event or other story still uses it; `fileDeleted` says whether it did. */
+    deleteStoryMedia: async (id: string, filename: string, permanent = false): Promise<{ fileDeleted: boolean }> => {
         try {
-            await versionedFetch('story', id,
+            const response = await versionedFetch('story', id,
                 `/api/stories/${encodeURIComponent(id)}/media/${encodeURIComponent(filename)}${permanent ? '?permanent=true' : ''}`,
                 { method: 'DELETE' });
+            const body = await response.json().catch(() => ({})) as { fileDeleted?: boolean };
+            return { fileDeleted: body.fileDeleted === true };
         } catch (error) {
-            if (error instanceof ApiError && error.status === 404) return;
+            if (error instanceof ApiError && error.status === 404) return { fileDeleted: false };
             throw error;
         }
     },

@@ -5,9 +5,13 @@ import matter from 'gray-matter';
 import type Graph from 'graphology';
 import type { SlimPerson } from '../schemas/PersonSchema';
 
+// An image shown inline in a story body: ![caption](/assets/<name>) or <img src="/assets/<name>">
+const INLINE_ASSET = /\/assets\/([^\s)"'?#<>/]+)/g;
+
 /**
  * Asset filenames used by any person (`assets[]` or an event's `assets[]`) or by any
- * story's frontmatter `assets`, other than the story files named in `excludeStoryFiles`.
+ * story, through its frontmatter `assets` or an inline `/assets/<name>` reference in its
+ * body, other than the story files named in `excludeStoryFiles`.
  */
 export async function referencedAssets(
     graph: Graph,
@@ -32,7 +36,11 @@ export async function referencedAssets(
         const files = (await fs.readdir(storiesDir)).filter(f => f.endsWith('.md') && !excluded.has(f));
         for (const file of files) {
             try {
-                add(matter(await fs.readFile(path.join(storiesDir, file), 'utf8')).data.assets);
+                const { data, content } = matter(await fs.readFile(path.join(storiesDir, file), 'utf8'));
+                add(data.assets);
+                for (const match of content.matchAll(INLINE_ASSET)) {
+                    try { used.add(decodeURIComponent(match[1])); } catch { used.add(match[1]); }
+                }
             } catch { /* skip malformed */ }
         }
     } catch { /* stories dir missing */ }

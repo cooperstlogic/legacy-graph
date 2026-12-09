@@ -217,6 +217,58 @@ describe('Roles', () => {
         expect(fs.existsSync(assetFile('story-only.jpg'))).toBe(false);
     });
 
+    const indexEntries = () => {
+        const file = path.join(dataDir, '_meta', 'assets.yaml');
+        return fs.existsSync(file) ? Object.keys((yaml.load(fs.readFileSync(file, 'utf8')) ?? {}) as object) : [];
+    };
+    const indexAsset = (name: string) => {
+        const file = path.join(dataDir, '_meta', 'assets.yaml');
+        const index = fs.existsSync(file) ? (yaml.load(fs.readFileSync(file, 'utf8')) ?? {}) as Record<string, unknown> : {};
+        index[name] = { description: `about ${name}` };
+        fs.writeFileSync(file, yaml.dump(index));
+    };
+
+    it('reports whether a permanent story media deletion deleted the file', async () => {
+        putAsset('flag-orphan.jpg');
+        putAsset('flag-used.jpg');
+        await personWithEventAsset('flag-used.jpg');
+        const id = await storyWith(['flag-orphan.jpg', 'flag-used.jpg']);
+
+        const orphan = await as('legacy-admin').delete(`/api/stories/${id}/media/flag-orphan.jpg?permanent=true`);
+        expect(orphan.body.fileDeleted).toBe(true);
+        const used = await as('legacy-admin').delete(`/api/stories/${id}/media/flag-used.jpg?permanent=true`);
+        expect(used.body.fileDeleted).toBe(false);
+        expect(used.body.metadata.assets).toEqual([]);
+    });
+
+    it('removes the assets.yaml entry when story media is deleted permanently', async () => {
+        putAsset('indexed-media.jpg');
+        indexAsset('indexed-media.jpg');
+        const id = await storyWith(['indexed-media.jpg']);
+        await as('legacy-admin').delete(`/api/stories/${id}/media/indexed-media.jpg?permanent=true`).expect(200);
+        expect(fs.existsSync(assetFile('indexed-media.jpg'))).toBe(false);
+        expect(indexEntries()).not.toContain('indexed-media.jpg');
+    });
+
+    it('removes assets.yaml entries of files deleted with a story', async () => {
+        putAsset('indexed-story.jpg');
+        indexAsset('indexed-story.jpg');
+        const id = await storyWith(['indexed-story.jpg']);
+        await as('legacy-admin').delete(`/api/stories/${id}`).expect(204);
+        expect(fs.existsSync(assetFile('indexed-story.jpg'))).toBe(false);
+        expect(indexEntries()).not.toContain('indexed-story.jpg');
+    });
+
+    it("keeps a file another story's body shows inline", async () => {
+        putAsset('inline-shared.jpg');
+        const id = await storyWith(['inline-shared.jpg']);
+        const other = await as('ed').post('/api/stories').send({ title: 'Inline user', content: 'See ![a photo](/assets/inline-shared.jpg) here.' });
+        expect(other.status).toBe(201);
+
+        await as('legacy-admin').delete(`/api/stories/${id}`).expect(204);
+        expect(fs.existsSync(assetFile('inline-shared.jpg'))).toBe(true);
+    });
+
     it('clears the cookie on logout without a valid session', async () => {
         const ghost = jwt.sign({ username: 'ghost' }, JWT_SECRET, { expiresIn: '1h' });
         for (const res of [

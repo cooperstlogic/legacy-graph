@@ -1,5 +1,5 @@
 // tests/core/TransactionManager.test.ts
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as nodeFs from 'fs';
 import * as path from 'path';
@@ -141,6 +141,26 @@ describe('TransactionManager', () => {
             await txManager.writeFile('people/kept.yaml', 'name: Kept', 'Kept');
 
             await txManager.flush();
+
+            expect(txManager.hasPending()).toBe(false);
+            expect(await headFiles()).toEqual(['people/kept.yaml']);
+        });
+
+        it('commits the batch when a file is deleted while the commit is staging it', async () => {
+            // A request deletes the file after the commit saw it on disk but before git.add
+            // read it: commits do not hold the write lock.
+            await txManager.writeFile('people/racing.yaml', 'name: Racing', 'Racing');
+            await txManager.writeFile('people/kept.yaml', 'name: Kept', 'Kept');
+            const realAdd = git.add.bind(git);
+            const add = vi.spyOn(git, 'add').mockImplementation(async (args) => {
+                if (args.filepath === 'people/racing.yaml') fs.rmSync(path.join(REPO_DIR, 'people/racing.yaml'));
+                return realAdd(args);
+            });
+            try {
+                await txManager.flush();
+            } finally {
+                add.mockRestore();
+            }
 
             expect(txManager.hasPending()).toBe(false);
             expect(await headFiles()).toEqual(['people/kept.yaml']);

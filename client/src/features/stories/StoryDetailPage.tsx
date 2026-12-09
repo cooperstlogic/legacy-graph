@@ -133,7 +133,7 @@ export function StoryDetailPage({ id }: { id: string }) {
         });
 
         try {
-            await deleteStoryMedia.mutateAsync({ id, filename, permanent });
+            const { fileDeleted } = await deleteStoryMedia.mutateAsync({ id, filename, permanent });
 
             // Strip any inline image references to the deleted asset from the body.
             // Milkdown serializes images as ![caption](/assets/filename).
@@ -146,7 +146,9 @@ export function StoryDetailPage({ id }: { id: string }) {
                 setEditorResetKey((k) => k + 1);
                 await updateStory.mutateAsync({ id, data: { content: cleaned }, baseVersion: baseFor(id) });
             }
-            toast.success(permanent ? 'Photo deleted' : 'Photo removed from story');
+            toast.success(!permanent ? 'Photo removed from story'
+                : fileDeleted ? 'Photo deleted'
+                : 'Photo removed from story. The file is still used elsewhere, so it was kept.');
         } catch (error) {
             if (notifyConflict(error, {
                 subject: 'This story',
@@ -593,7 +595,8 @@ export function StoryDetailPage({ id }: { id: string }) {
         );
     }
 
-    if (!isNew && (isError || !story)) {
+    // Viewers cannot create stories: /stories/new has nothing to show them.
+    if ((isNew && !canEdit) || (!isNew && (isError || !story))) {
         return (
             <div className="p-8 text-center text-muted-foreground">
                 Story not found.{' '}
@@ -820,7 +823,10 @@ export function StoryDetailPage({ id }: { id: string }) {
                         <DialogTitle>Discard changes?</DialogTitle>
                         <DialogDescription>
                             {isNew
-                                ? 'This story will not be saved and any uploaded images will be deleted.'
+                                // Only an admin's draft deletion also deletes its unused uploads (§7.3)
+                                ? isAdmin
+                                    ? 'This story will not be saved and any uploaded images will be deleted.'
+                                    : 'This story will not be saved. Any uploaded images stay in the asset gallery.'
                                 : 'Your unsaved changes will be reverted to the last saved version.'}
                         </DialogDescription>
                     </DialogHeader>

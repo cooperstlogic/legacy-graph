@@ -156,9 +156,20 @@ export class TransactionManager {
                 const filepaths = [...latestByPath.keys()];
 
                 for (const filepath of filepaths) {
-                    if (nodeFs.existsSync(path.join(this.rootDir, filepath))) {
-                        await git.add({ fs: nodeFs, dir: this.rootDir, filepath });
-                    } else {
+                    const absolute = path.join(this.rootDir, filepath);
+                    let present = nodeFs.existsSync(absolute);
+                    if (present) {
+                        try {
+                            await git.add({ fs: nodeFs, dir: this.rootDir, filepath });
+                        } catch (err) {
+                            // Commits don't hold the write lock, so a request can delete the
+                            // file after the check above. Stage what is on disk now: the
+                            // deletion's own removeFile lands in this or the next batch.
+                            if (nodeFs.existsSync(absolute)) throw err;
+                            present = false;
+                        }
+                    }
+                    if (!present) {
                         // No-op for a path that was never tracked
                         await git.remove({ fs: nodeFs, dir: this.rootDir, filepath });
                     }
