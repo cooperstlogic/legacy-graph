@@ -12,6 +12,8 @@ export const AuthUserSchema = z.object({
     password_hash: z.string().min(1), // BCrypt hash
     // Absent in files written before roles: such users are admins (see userRole).
     role: RoleSchema.optional(),
+    // Git commit email for this user's edits (default: <username>@legacygraph.local).
+    email: z.string().email().optional(),
 });
 
 // The auth config file structure

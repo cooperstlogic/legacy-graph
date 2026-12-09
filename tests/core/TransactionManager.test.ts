@@ -4,7 +4,8 @@ import * as fs from 'fs';
 import * as nodeFs from 'fs';
 import * as path from 'path';
 import git from 'isomorphic-git';
-import { TransactionManager } from '../../src/core/TransactionManager';
+import { TransactionManager, gitIdentity } from '../../src/core/TransactionManager';
+import { runWithWriteContext } from '../../src/core/writeContext';
 
 const REPO_DIR = path.join(__dirname, 'temp_repo');
 
@@ -146,41 +147,45 @@ describe('TransactionManager', () => {
             expect(await headFiles()).toEqual(['people/kept.yaml']);
         });
 
-        it('commits the batch when a file is deleted while the commit is staging it', async () => {
-            // A request deletes the file after the commit saw it on disk but before git.add
-            // read it: commits do not hold the write lock.
-            await txManager.writeFile('people/racing.yaml', 'name: Racing', 'Racing');
-            await txManager.writeFile('people/kept.yaml', 'name: Kept', 'Kept');
-            const realAdd = git.add.bind(git);
-            const add = vi.spyOn(git, 'add').mockImplementation(async (args) => {
-                if (args.filepath === 'people/racing.yaml') fs.rmSync(path.join(REPO_DIR, 'people/racing.yaml'));
-                return realAdd(args);
+        // Deletes people/racing.yaml as the commit snapshots the batch: after the file
+        // before it was read, before racing.yaml is (requests delete files outside the lock).
+        const deleteRacingMidSnapshot = () => {
+            const realWriteBlob = git.writeBlob.bind(git);
+            let done = false;
+            return vi.spyOn(git, 'writeBlob').mockImplementation(async (args) => {
+                if (!done) {
+                    done = true;
+                    fs.rmSync(path.join(REPO_DIR, 'people/racing.yaml'));
+                }
+                return realWriteBlob(args);
             });
+        };
+
+        it('commits the batch when a file is deleted while the commit is snapshotting it', async () => {
+            await txManager.writeFile('people/kept.yaml', 'name: Kept', 'Kept');
+            await txManager.writeFile('people/racing.yaml', 'name: Racing', 'Racing');
+            const spy = deleteRacingMidSnapshot();
             try {
                 await txManager.flush();
             } finally {
-                add.mockRestore();
+                spy.mockRestore();
             }
 
             expect(txManager.hasPending()).toBe(false);
             expect(await headFiles()).toEqual(['people/kept.yaml']);
         });
 
-        it('describes a file deleted while the commit is staging it as a deletion', async () => {
+        it('describes a file deleted while the commit is snapshotting it as a deletion', async () => {
             await txManager.writeFile('people/racing.yaml', 'name: Racing', 'Racing');
             await txManager.flush();
 
-            await txManager.writeFile('people/racing.yaml', 'name: Racing v2', 'Racing');
             await txManager.writeFile('people/kept.yaml', 'name: Kept', 'Kept');
-            const realAdd = git.add.bind(git);
-            const add = vi.spyOn(git, 'add').mockImplementation(async (args) => {
-                if (args.filepath === 'people/racing.yaml') fs.rmSync(path.join(REPO_DIR, 'people/racing.yaml'));
-                return realAdd(args);
-            });
+            await txManager.writeFile('people/racing.yaml', 'name: Racing v2', 'Racing');
+            const spy = deleteRacingMidSnapshot();
             try {
                 await txManager.flush();
             } finally {
-                add.mockRestore();
+                spy.mockRestore();
             }
 
             const [latest] = await git.log({ fs: nodeFs, dir: REPO_DIR, depth: 1 });
@@ -293,5 +298,203 @@ describe('TransactionManager', () => {
             await expect(txManager.trackFile('../tx-escape.txt', 'escape')).rejects.toThrow(/outside/);
             await expect(txManager.removeFile('people/../../tx-escape.txt', 'escape')).rejects.toThrow(/outside/);
         });
+    });
+});
+
+describe('TransactionManager commit authors', () => {
+    const DIR = path.join(__dirname, 'temp_repo_authors');
+    let tx: TransactionManager;
+
+    beforeEach(async () => {
+        if (fs.existsSync(DIR)) fs.rmSync(DIR, { recursive: true, force: true });
+        fs.mkdirSync(DIR, { recursive: true });
+        await git.init({ fs: nodeFs, dir: DIR });
+        await git.setConfig({ fs: nodeFs, dir: DIR, path: 'user.name', value: 'Server' });
+        await git.setConfig({ fs: nodeFs, dir: DIR, path: 'user.email', value: 'server@test' });
+        tx = new TransactionManager(DIR, {
+            debounceMs: 60_000,
+            authorIdentity: (username) => username === 'alice'
+                ? { name: 'alice', email: 'alice@example.com' }
+                : { name: username, email: `${username}@legacygraph.local` },
+        });
+    });
+
+    afterEach(async () => {
+        vi.restoreAllMocks();
+        await tx.destroy();
+        fs.rmSync(DIR, { recursive: true, force: true });
+    });
+
+    const realCommit = git.commit;
+    /** Make git.commit fail for commits authored by `name` (all of them, or only the first). */
+    const failCommitsBy = (name: string, opts: { once?: boolean; during?: () => Promise<void> } = {}) => {
+        let failed = false;
+        return vi.spyOn(git, 'commit').mockImplementation(async (args) => {
+            if (args.author?.name === name && !(opts.once && failed)) {
+                const first = !failed;
+                failed = true;
+                if (first && opts.during) await opts.during();
+                throw new Error(`commit failed for ${name}`);
+            }
+            return realCommit(args);
+        });
+    };
+    const contentAt = async (oid: string, filepath: string) =>
+        Buffer.from((await git.readBlob({ fs: nodeFs, dir: DIR, oid, filepath })).blob).toString('utf8');
+
+    const log = async () => (await git.log({ fs: nodeFs, dir: DIR })).reverse();
+    const filesIn = async (oid: string, parent?: string) => {
+        const files: string[] = [];
+        await git.walk({
+            fs: nodeFs, dir: DIR,
+            trees: [git.TREE({ ref: oid }), ...(parent ? [git.TREE({ ref: parent })] : [])],
+            map: async (filepath, entries) => {
+                if (filepath === '.') return;
+                const [a, b] = entries!;
+                if ((await a?.type()) === 'tree') return;
+                if (!parent || (await a?.oid()) !== (await b?.oid())) files.push(filepath);
+            },
+        });
+        return files.sort();
+    };
+
+    it('commits each author’s writes separately, as that author', async () => {
+        await tx.writeFile('people/a.yaml', 'a', 'Person A', 'alice');
+        await tx.writeFile('people/b.yaml', 'b', 'Person B', 'bob');
+        await tx.writeFile('people/c.yaml', 'c', 'Person C', 'alice');
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits).toHaveLength(2);
+        expect(commits[0].commit.author).toMatchObject({ name: 'alice', email: 'alice@example.com' });
+        expect(commits[0].commit.committer).toMatchObject({ name: 'Server', email: 'server@test' });
+        expect(commits[0].commit.message.trim()).toBe('Update 2 files: Person A, Person C');
+        expect(await filesIn(commits[0].oid)).toEqual(['people/a.yaml', 'people/c.yaml']);
+        expect(commits[1].commit.author).toMatchObject({ name: 'bob', email: 'bob@legacygraph.local' });
+        expect(await filesIn(commits[1].oid, commits[0].oid)).toEqual(['people/b.yaml']);
+    });
+
+    it('attributes a path written by two authors to the last writer, once', async () => {
+        await tx.writeFile('people/a.yaml', 'v1', 'Person A', 'alice');
+        await tx.writeFile('people/a.yaml', 'v2', 'Person A', 'bob');
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits).toHaveLength(1);
+        expect(commits[0].commit.author.name).toBe('bob');
+    });
+
+    it('uses the server identity for writes with no author', async () => {
+        await tx.writeFile('people/a.yaml', 'a', 'Person A');
+        await tx.flush();
+        const [commit] = await log();
+        expect(commit.commit.author).toMatchObject({ name: 'Server', email: 'server@test' });
+    });
+
+    it('takes the author from the request context when none is passed', async () => {
+        await runWithWriteContext({ username: 'carol' }, () => tx.writeFile('people/a.yaml', 'a', 'Person A'));
+        await tx.flush();
+        const [commit] = await log();
+        expect(commit.commit.author.name).toBe('carol');
+    });
+
+    it('commits a file as it was when the batch was taken, not as a later writer left it', async () => {
+        await tx.writeFile('people/c.yaml', 'c', 'Person C', 'carol');
+        await tx.writeFile('people/x.yaml', 'v1', 'Person X', 'alice');
+        // Bob saves x.yaml while carol's commit (the first group) is being made
+        let wrote = false;
+        vi.spyOn(git, 'commit').mockImplementation(async (args) => {
+            if (!wrote) {
+                wrote = true;
+                await tx.writeFile('people/x.yaml', 'v2', 'Person X', 'bob');
+            }
+            return realCommit(args);
+        });
+        await tx.flush();
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits.map(c => c.commit.author.name)).toEqual(['carol', 'alice', 'bob']);
+        expect(await contentAt(commits[1].oid, 'people/x.yaml')).toBe('v1');
+        expect(await contentAt(commits[2].oid, 'people/x.yaml')).toBe('v2');
+    });
+
+    it('does not let a failed author’s staged files ride along in the next author’s commit', async () => {
+        // Bob's commit keeps failing; carol saves while the first attempt is failing,
+        // so on the next flush her write comes first in the queue.
+        failCommitsBy('bob', { during: () => tx.writeFile('people/c.yaml', 'c', 'Person C', 'carol') });
+        await tx.writeFile('people/b.yaml', 'b', 'Person B', 'bob');
+        await tx.flush();
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits.map(c => c.commit.author.name)).toEqual(['carol']);
+        expect(await filesIn(commits[0].oid)).toEqual(['people/c.yaml']);
+        expect(tx.hasPending()).toBe(true);
+
+        vi.restoreAllMocks();
+        await tx.flush();
+        const after = await log();
+        expect(after.map(c => c.commit.author.name)).toEqual(['carol', 'bob']);
+        expect(await filesIn(after[1].oid, after[0].oid)).toEqual(['people/b.yaml']);
+    });
+
+    it('commits the other authors when one author’s commit fails, and re-queues only that author', async () => {
+        failCommitsBy('bob');
+        await tx.writeFile('people/a.yaml', 'a', 'Person A', 'alice');
+        await tx.writeFile('people/b.yaml', 'b', 'Person B', 'bob');
+        await tx.writeFile('people/c.yaml', 'c', 'Person C', 'carol');
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits.map(c => c.commit.author.name)).toEqual(['alice', 'carol']);
+        expect(await filesIn(commits[1].oid, commits[0].oid)).toEqual(['people/c.yaml']);
+        expect(tx.hasPending()).toBe(true);
+
+        vi.restoreAllMocks();
+        await tx.flush();
+        const after = await log();
+        expect(after.map(c => c.commit.author.name)).toEqual(['alice', 'carol', 'bob']);
+        expect(await filesIn(after[2].oid, after[1].oid)).toEqual(['people/b.yaml']);
+    });
+
+    it('keeps a newer write as the last writer when an older failed write is re-queued', async () => {
+        await tx.writeFile('people/x.yaml', 'v1', 'Person X', 'bob');
+        // Carol saves x.yaml while bob's commit is failing
+        vi.spyOn(git, 'commit').mockImplementationOnce(async () => {
+            await tx.writeFile('people/x.yaml', 'v2', 'Person X', 'carol');
+            throw new Error('commit failed');
+        });
+        await tx.flush();
+        await tx.flush();
+
+        const commits = await log();
+        expect(commits.map(c => c.commit.author.name)).toEqual(['carol']);
+        expect(await contentAt(commits[0].oid, 'people/x.yaml')).toBe('v2');
+    });
+
+    it('commits a user whose name has characters git headers cannot hold', async () => {
+        const plain = new TransactionManager(DIR, { debounceMs: 60_000 });
+        await plain.writeFile('people/a.yaml', 'a', 'Person A', 'ann <x>\nEvil: y');
+        await plain.flush();
+        const [commit] = await log();
+        expect(commit.commit.author.name).toBe('ann x Evil: y');
+        expect(commit.commit.author.email).toBe('ann-x-Evil-y@legacygraph.local');
+        await plain.destroy();
+    });
+});
+
+describe('gitIdentity', () => {
+    it('uses the username and a default email', () => {
+        expect(gitIdentity('bob')).toEqual({ name: 'bob', email: 'bob@legacygraph.local' });
+    });
+
+    it('uses the configured email when given', () => {
+        expect(gitIdentity('alice', 'alice@example.com')).toEqual({ name: 'alice', email: 'alice@example.com' });
+    });
+
+    it('drops angle brackets and control characters, and never returns an empty name', () => {
+        expect(gitIdentity('a<b>\tc')).toEqual({ name: 'ab c', email: 'ab-c@legacygraph.local' });
+        expect(gitIdentity('<>')).toEqual({ name: 'user', email: 'user@legacygraph.local' });
     });
 });

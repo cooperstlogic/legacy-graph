@@ -5,6 +5,7 @@ import bcrypt from 'bcryptjs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { loadYaml } from '../../core/yaml';
+import { currentWriteContext } from '../../core/writeContext';
 import { AuthConfig, AuthConfigSchema, userRole, type Role } from '../../schemas/AuthSchema';
 
 // Routes that do NOT require authentication (method + route pattern)
@@ -147,5 +148,8 @@ export function registerAuthGuard(
         const sessionUser: { username: string; role: Role } = { username: user.username, role: userRole(user) };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Fastify request decoration for auth user
         (request as any).user = sessionUser;
+        // Commits for this request's writes are authored by this user.
+        const writeContext = currentWriteContext();
+        if (writeContext) writeContext.username = user.username;
     });
 }
