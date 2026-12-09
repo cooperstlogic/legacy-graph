@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { GraphEngine } from '../core/GraphEngine';
 import { TransactionManager } from '../core/TransactionManager';
-import { AuthConfig } from '../schemas/AuthSchema';
+import type { AuthStore } from '../core/AuthStore';
 import type { GeocodingService } from '../core/GeocodingService';
 import type { JobManager } from '../core/JobManager';
 import type { EditCoordinator } from '../core/EditCoordinator';
@@ -9,7 +9,8 @@ import type { EditCoordinator } from '../core/EditCoordinator';
 export interface AppServices {
     graphEngine: GraphEngine;
     txManager: TransactionManager;
-    authConfig: AuthConfig | null;
+    /** The live auth.yaml, or null when auth is off. */
+    authStore: AuthStore | null;
     dataDir: string;
     geocodingService: GeocodingService;
     jobManager: JobManager;

@@ -72,6 +72,15 @@ describe('setUserPassword', () => {
         expect((await loadAuthConfig(dataDir))!.users[1].role).toBe('admin');
     });
 
+    it("bumps an existing user's token_version when the password or role changes", async () => {
+        await setUserPassword(dataDir, 'alice', 'correct horse battery');
+        expect((await loadAuthConfig(dataDir))!.users[0].token_version ?? 0).toBe(0);
+        await setUserPassword(dataDir, 'alice', 'a brand new password');
+        expect((await loadAuthConfig(dataDir))!.users[0].token_version).toBe(1);
+        await setUserPassword(dataDir, 'alice', 'a brand new password', { role: 'viewer' });
+        expect((await loadAuthConfig(dataDir))!.users[0].token_version).toBe(2);
+    });
+
     it('writes the implicit admin role when changing a legacy role-less user', async () => {
         await setUserPassword(dataDir, 'alice', 'correct horse battery');
         const raw = await fs.readFile(authPath(), 'utf-8');

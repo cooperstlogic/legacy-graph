@@ -7,8 +7,10 @@
 // existing user the role changes only when --role is given.
 //
 // Prompts for the password (input hidden). When stdin is not a terminal, reads it
-// from the first line of stdin instead. The server reads auth.yaml at startup:
-// restart it afterwards.
+// from the first line of stdin instead. A running server picks up changes on its next
+// request; changing a password or role ends that user's sessions. Creating auth.yaml
+// turns login on when the server restarts (a server that already requires a login, whose
+// file was deleted, picks up the new one at once).
 import * as readline from 'readline';
 import { setUserPassword, MIN_PASSWORD_LENGTH } from '../src/core/authUsers';
 import { ROLES, RoleSchema, type Role } from '../src/schemas/AuthSchema';
@@ -72,9 +74,12 @@ async function main() {
     }
 
     const { created, configCreated } = await setUserPassword(dataDir, username, password, { role });
-    if (configCreated) console.log(`Created ${dataDir}/_meta/auth.yaml: login is now required.`);
-    console.log(created ? `Added user ${username.trim()}.` : `Changed the password for ${username.trim()}.`);
-    console.log('Restart the server for this to take effect.');
+    console.log(created ? `Added user ${username.trim()}.` : `Changed the password for ${username.trim()}; their sessions have ended.`);
+    if (configCreated) {
+        console.log(`Created ${dataDir}/_meta/auth.yaml with a new secret: login is now required.`);
+        console.log('A server started without a login needs a restart to turn login on. A server that still requires one '
+            + 'picks the new file up at once, and everyone must sign in again.');
+    }
 }
 
 main().catch(err => {

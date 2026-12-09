@@ -12,7 +12,8 @@ import { EditCoordinator } from './core/EditCoordinator';
 import { TransactionManager, gitIdentity } from './core/TransactionManager';
 import { GeocodingService } from './core/GeocodingService';
 import { JobManager } from './core/JobManager';
-import { loadAuthConfig, registerAuthGuard, routeKind } from './api/middleware/auth';
+import { registerAuthGuard, routeKind } from './api/middleware/auth';
+import { AuthStore } from './core/AuthStore';
 import { registerRoleGuard } from './api/middleware/roles';
 import { runWithWriteContext } from './core/writeContext';
 import { systemRoutes } from './api/routes/system';
@@ -147,8 +148,8 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         }),
     });
 
-    const authConfig = await loadAuthConfig(config.dataDir);
-    if (!authConfig && config.host !== undefined && !isLoopbackHost(config.host) && !config.allowUnauthenticated) {
+    const authStore = await AuthStore.load(config.dataDir);
+    if (!authStore && config.host !== undefined && !isLoopbackHost(config.host) && !config.allowUnauthenticated) {
         throw new Error(
             `Refusing to listen on ${config.host} without a login: anyone who can reach it could edit `
             + `or delete the whole tree. Add a user (npm run auth:add-user -- <username>, which creates `
@@ -163,9 +164,9 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         runWithWriteContext({ username: null }, done);
     });
 
-    if (authConfig) {
-        registerAuthGuard(server, authConfig);
-        registerRoleGuard(server, authConfig);
+    if (authStore) {
+        registerAuthGuard(server, authStore);
+        registerRoleGuard(server, authStore);
         console.log('[Server] Authentication enabled');
     } else {
         console.log('[Server] No auth config found — authentication disabled');
@@ -188,8 +189,7 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         onFileWritten: (absolutePath: string) => {
             graphEngine.registerSelfWrite(absolutePath);
         },
-        authorIdentity: (username) =>
-            gitIdentity(username, authConfig?.users.find(u => u.username === username)?.email),
+        authorIdentity: (username) => gitIdentity(username, authStore?.findUser(username)?.email),
     });
 
     const geocodingService = new GeocodingService(config.dataDir, {
@@ -200,7 +200,7 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
 
     // Decorate server with services so route plugins can access them
     const editCoordinator = new EditCoordinator();
-    const appServices: AppServices = { graphEngine, txManager, authConfig, dataDir: config.dataDir, geocodingService, jobManager, editCoordinator };
+    const appServices: AppServices = { graphEngine, txManager, authStore, dataDir: config.dataDir, geocodingService, jobManager, editCoordinator };
     server.decorate('appServices', appServices);
 
     // 503 Loading Gate (spec 2.3C)

@@ -300,7 +300,9 @@ before roles existed are admins.
 
 This creates `$DATA_DIR/_meta/auth.yaml` with a random session secret and a bcrypt hash, readable
 by you only, and adds it to the data folder's `.gitignore` so secrets never reach git history.
-Restart the server afterwards: it reads the file at boot.
+The first user turns login on, which takes effect when you restart the server. After that, a
+running server picks up new users and changes on its next request, and changing someone's password
+or role signs them out everywhere.
 
 With a login, the app shows a sign-in page, and every API endpoint and `/assets/` file requires a
 session, except `POST /api/auth/login`, `GET /api/auth/session`, `GET /api/system/status`, and the

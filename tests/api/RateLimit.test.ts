@@ -10,7 +10,8 @@ import * as path from 'path';
 import * as os from 'os';
 import bcrypt from 'bcryptjs';
 import * as yaml from 'js-yaml';
-import jwt from 'jsonwebtoken';
+import { issueToken } from '../../src/api/middleware/auth';
+import type { AppInstance } from '../../src/api/types';
 
 const JWT_SECRET = 'rate-limit-test-secret-at-least-32-characters';
 const MAX = 5;
@@ -38,7 +39,8 @@ describe('API rate limiting', () => {
     }
 
     function cookieFor(username: string) {
-        return { token: jwt.sign({ username }, JWT_SECRET) };
+        const { authStore } = (server as AppInstance).appServices;
+        return { token: issueToken(authStore!.config, username) };
     }
 
     afterEach(async () => {

@@ -14,6 +14,8 @@ export const AuthUserSchema = z.object({
     role: RoleSchema.optional(),
     // Git commit email for this user's edits (default: <username>@legacygraph.local).
     email: z.string().email().optional(),
+    // Bumped on a password or role change: tokens issued with another version are rejected.
+    token_version: z.number().int().nonnegative().optional(),
 });
 
 // The auth config file structure
