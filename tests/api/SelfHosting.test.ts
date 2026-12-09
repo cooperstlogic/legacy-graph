@@ -12,7 +12,8 @@ import * as path from 'path';
 import * as os from 'os';
 import bcrypt from 'bcryptjs';
 import * as yaml from 'js-yaml';
-import jwt from 'jsonwebtoken';
+import { issueToken } from '../../src/api/middleware/auth';
+import type { AppInstance } from '../../src/api/types';
 
 const JWT_SECRET = 'self-hosting-test-secret-at-least-32-characters';
 const INDEX_HTML = '<!doctype html><html><body><div id="root"></div></body></html>';
@@ -55,7 +56,7 @@ describe('Self-hosted server', () => {
         return server;
     }
 
-    const aliceCookie = () => ({ token: jwt.sign({ username: 'alice' }, JWT_SECRET) });
+    const aliceCookie = () => ({ token: issueToken((server as AppInstance).appServices.authStore!.config, 'alice') });
 
     afterEach(async () => {
         await server?.close();

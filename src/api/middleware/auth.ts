@@ -4,10 +4,11 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { createHmac } from 'crypto';
 import { loadYaml } from '../../core/yaml';
 import { currentWriteContext } from '../../core/writeContext';
 import type { AuthStore } from '../../core/AuthStore';
-import { AuthConfig, AuthConfigSchema, userRole, type Role } from '../../schemas/AuthSchema';
+import { AuthConfig, AuthConfigSchema, userRole, type AuthUser, type Role } from '../../schemas/AuthSchema';
 
 // Routes that do NOT require authentication (method + route pattern)
 const PUBLIC_ROUTES: Array<{ method: string; url: string }> = [
@@ -78,12 +79,25 @@ export async function authenticateUser(
 }
 
 /**
- * Issue a JWT token for the given username.
+ * A user's session fingerprint: an HMAC of everything that, when changed, ends their sessions
+ * (token version, password hash, role). Keyed by the JWT secret, so the token reveals nothing
+ * about the password hash. A hand edit of auth.yaml revokes sessions just as the CLI does.
+ */
+export function sessionFingerprint(authConfig: AuthConfig, user: AuthUser): string {
+    return createHmac('sha256', authConfig.jwt_secret)
+        .update(JSON.stringify([user.username, user.token_version ?? 0, user.password_hash, userRole(user)]))
+        .digest('base64url')
+        .slice(0, 22);
+}
+
+/**
+ * Issue a JWT token for the given user.
  */
 export function issueToken(authConfig: AuthConfig, username: string): string {
     const user = authConfig.users.find(u => u.username === username);
+    if (!user) throw new Error(`Cannot issue a token for unknown user ${username}`);
     return jwt.sign(
-        { username, tv: user?.token_version ?? 0 },
+        { username, sv: sessionFingerprint(authConfig, user) },
         authConfig.jwt_secret,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- jwt.sign expiresIn accepts string but types require number|undefined
         { expiresIn: authConfig.session_expiry as any }
@@ -91,18 +105,18 @@ export function issueToken(authConfig: AuthConfig, username: string): string {
 }
 
 /**
- * Verify a JWT token. Returns the decoded payload or null if invalid/expired.
+ * Verify a JWT token. Returns the token's user, or null if the token is invalid, expired or
+ * revoked (the user is gone, or their password, role or token version changed since).
  */
 export function verifyToken(
     authConfig: AuthConfig,
     token: string
-): { username: string } | null {
+): AuthUser | null {
     try {
-        const decoded = jwt.verify(token, authConfig.jwt_secret) as { username: string; tv?: number };
-        // Revoked: the user is gone, or their password or role changed since it was issued.
+        const decoded = jwt.verify(token, authConfig.jwt_secret) as { username: string; sv?: string };
         const user = authConfig.users.find(u => u.username === decoded.username);
-        if (!user || (decoded.tv ?? 0) !== (user.token_version ?? 0)) return null;
-        return { username: decoded.username };
+        if (!user || decoded.sv !== sessionFingerprint(authConfig, user)) return null;
+        return user;
     } catch {
         return null;
     }
@@ -135,16 +149,8 @@ export function registerAuthGuard(
             });
         }
 
-        const decoded = verifyToken(authConfig, token);
-        if (!decoded) {
-            return reply.status(401).send({
-                error: 'Invalid or expired token',
-                code: 'INVALID_TOKEN'
-            });
-        }
-
         // The role comes from auth.yaml, not the token, and a removed user is signed out.
-        const user = authConfig.users.find(u => u.username === decoded.username);
+        const user = verifyToken(authConfig, token);
         if (!user) {
             return reply.status(401).send({
                 error: 'Invalid or expired token',

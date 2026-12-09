@@ -1,14 +1,14 @@
 // src/core/AuthStore.ts — the live /_meta/auth.yaml (SPECIFICATION.md §7.3 Session revocation)
 //
-// Holds the auth config the server enforces. Changes made through the API go through
-// `save`; changes made on disk (the CLI, a hand edit) are picked up by `refresh`, which
-// re-reads the file when its modification time changed. An invalid file is ignored, and
-// a deleted one never turns auth off while the server runs.
+// Holds the auth config the server enforces. Changes made on disk (the CLI, a hand edit)
+// are picked up by `refresh`, which re-reads the file before each use and applies it when
+// its contents changed. An invalid file is ignored, and a deleted one never turns auth off
+// while the server runs.
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { loadAuthConfig } from '../api/middleware/auth';
-import { dumpYaml } from './yaml';
-import type { AuthConfig, AuthUser } from '../schemas/AuthSchema';
+import { dumpYaml, loadYaml } from './yaml';
+import { AuthConfigSchema, type AuthConfig, type AuthUser } from '../schemas/AuthSchema';
 
 export function authFilePath(dataDir: string): string {
     return path.join(dataDir, '_meta', 'auth.yaml');
@@ -24,31 +24,30 @@ export async function writeAuthFile(dataDir: string, config: AuthConfig): Promis
     await fs.chmod(authPath, 0o600);
 }
 
-async function mtimeOf(file: string): Promise<number | null> {
+async function readRaw(file: string): Promise<string | null> {
     try {
-        return (await fs.stat(file)).mtimeMs;
+        return await fs.readFile(file, 'utf-8');
     } catch {
         return null;
     }
 }
 
 export class AuthStore {
-    private lastCheck = 0;
-    private refreshing: Promise<void> | null = null;
+    private inFlight: Promise<void> | null = null;
+    private queued: Promise<void> | null = null;
 
     private constructor(
         private readonly dataDir: string,
         private current: AuthConfig,
-        private mtimeMs: number | null,
-        private readonly reloadIntervalMs: number,
+        private raw: string | null,
     ) {}
 
     /** Load auth.yaml at boot. Null when there is none (auth off). Throws when it is invalid. */
-    static async load(dataDir: string, options: { reloadIntervalMs?: number } = {}): Promise<AuthStore | null> {
-        const mtime = await mtimeOf(authFilePath(dataDir));
+    static async load(dataDir: string): Promise<AuthStore | null> {
+        const raw = await readRaw(authFilePath(dataDir));
         const config = await loadAuthConfig(dataDir);
         if (!config) return null;
-        return new AuthStore(dataDir, config, mtime, options.reloadIntervalMs ?? 1000);
+        return new AuthStore(dataDir, config, raw);
     }
 
     get config(): AuthConfig {
@@ -59,37 +58,36 @@ export class AuthStore {
         return this.current.users.find(u => u.username === username);
     }
 
-    /** Re-read auth.yaml if it changed on disk (checked at most once per reload interval). */
-    async refresh(): Promise<void> {
-        if (this.refreshing) return this.refreshing;
-        const now = Date.now();
-        if (now - this.lastCheck < this.reloadIntervalMs) return;
-        this.lastCheck = now;
-        this.refreshing = this.reloadIfChanged().finally(() => { this.refreshing = null; });
-        return this.refreshing;
+    /**
+     * Re-read auth.yaml and apply it if its contents changed. Called before every use, so a
+     * change applies to the next request. The file is compared by contents, not modification
+     * time, which coarse filesystem timestamps can leave unchanged. Concurrent calls share
+     * reads, but a call never resolves on a read that started before it.
+     */
+    refresh(): Promise<void> {
+        if (!this.inFlight) {
+            this.inFlight = this.reloadIfChanged().finally(() => { this.inFlight = null; });
+            return this.inFlight;
+        }
+        if (!this.queued) {
+            this.queued = this.inFlight.then(() => {
+                this.queued = null;
+                return this.refresh();
+            });
+        }
+        return this.queued;
     }
 
     private async reloadIfChanged(): Promise<void> {
-        const mtime = await mtimeOf(authFilePath(this.dataDir));
+        const raw = await readRaw(authFilePath(this.dataDir));
         // Deleted: keep enforcing the last config (auth is turned on or off only at boot)
-        if (mtime === null || mtime === this.mtimeMs) return;
+        if (raw === null || raw === this.raw) return;
         try {
-            const config = await loadAuthConfig(this.dataDir);
-            if (config) {
-                this.current = config;
-                this.mtimeMs = mtime;
-            }
+            this.current = AuthConfigSchema.parse(loadYaml(raw));
         } catch (err) {
             console.error(`[Auth] Ignoring invalid ${authFilePath(this.dataDir)}; keeping the last valid config:`,
                 err instanceof Error ? err.message : err);
-            this.mtimeMs = mtime; // don't log again until it changes
         }
-    }
-
-    /** Write a new config (atomically, 0600) and enforce it at once. */
-    async save(config: AuthConfig): Promise<void> {
-        await writeAuthFile(this.dataDir, config);
-        this.current = config;
-        this.mtimeMs = await mtimeOf(authFilePath(this.dataDir));
+        this.raw = raw; // an invalid file is logged once, until it changes again
     }
 }

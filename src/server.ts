@@ -51,8 +51,6 @@ export interface ServerConfig {
     /** Directory of the built client (`client/dist`). When set, the server serves the app
      *  itself: build files, and index.html for any other non-API GET. */
     clientDist?: string;
-    /** How often (at most) auth.yaml is checked for changes on disk. Default 1000 ms. */
-    authReloadIntervalMs?: number;
 }
 
 /** Content-Security-Policy for user files served under /assets/ (see setHeaders). */
@@ -150,7 +148,7 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         }),
     });
 
-    const authStore = await AuthStore.load(config.dataDir, { reloadIntervalMs: config.authReloadIntervalMs });
+    const authStore = await AuthStore.load(config.dataDir);
     if (!authStore && config.host !== undefined && !isLoopbackHost(config.host) && !config.allowUnauthenticated) {
         throw new Error(
             `Refusing to listen on ${config.host} without a login: anyone who can reach it could edit `
