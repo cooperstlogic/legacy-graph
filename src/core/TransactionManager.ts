@@ -154,6 +154,8 @@ export class TransactionManager {
                     latestByPath.set(write.relativePath, write);
                 }
                 const filepaths = [...latestByPath.keys()];
+                // Paths staged as removals: the commit message describes what was staged
+                const removed = new Set<string>();
 
                 for (const filepath of filepaths) {
                     const absolute = path.join(this.rootDir, filepath);
@@ -172,6 +174,7 @@ export class TransactionManager {
                     if (!present) {
                         // No-op for a path that was never tracked
                         await git.remove({ fs: nodeFs, dir: this.rootDir, filepath });
+                        removed.add(filepath);
                     }
                 }
 
@@ -183,7 +186,7 @@ export class TransactionManager {
                 if (committed.length === 0) return;
 
                 // Build commit message (truncated at 72 chars per git convention)
-                const message = this.buildCommitMessage(committed);
+                const message = this.buildCommitMessage(committed, removed);
 
                 // Read author from git config, falling back to configured default
                 let author = this.author;
@@ -213,15 +216,17 @@ export class TransactionManager {
 
     /**
      * Build a commit message from the batch of writes.
-     * Format: "Update N files: Label1, Label2, ... and M more"
+     * Format: "Update N files: Label1, Label2 (deleted), ... and M more", or
+     * "Delete N files: …" when every file in the batch was removed.
      * Respects the 72-char git convention by breaking at word (label) boundaries
      * and appending a count of omitted labels rather than cutting mid-word.
      */
-    private buildCommitMessage(batch: PendingWrite[]): string {
+    private buildCommitMessage(batch: PendingWrite[], removed: Set<string>): string {
         const fileWord = batch.length === 1 ? 'file' : 'files';
-        const prefix = `Update ${batch.length} ${fileWord}: `;
+        const allRemoved = batch.every(w => removed.has(w.relativePath));
+        const prefix = `${allRemoved ? 'Delete' : 'Update'} ${batch.length} ${fileWord}: `;
 
-        const labels = batch.map(w => w.label);
+        const labels = batch.map(w => !allRemoved && removed.has(w.relativePath) ? `${w.label} (deleted)` : w.label);
         const included: string[] = [];
 
         for (let i = 0; i < labels.length; i++) {

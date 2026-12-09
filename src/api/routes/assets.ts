@@ -7,7 +7,8 @@ import { pipeline } from 'stream/promises';
 import { AssetMetadataSchema } from '../../schemas/AssetSchema';
 import { type Person, PersonSchema, type SlimPerson } from '../../schemas/PersonSchema';
 import type { AppInstance } from '../types';
-import { loadAssetIndex, saveAssetIndex, upsertAssetEntry, extractExifDate, reverseGeocodeExifGps } from '../../core/assetMetaUtils';
+import { loadAssetIndex, saveAssetIndex, removeAssetEntries, upsertAssetEntry, extractExifDate, reverseGeocodeExifGps } from '../../core/assetMetaUtils';
+import { storiesUsingAsset, removeInlineAsset } from '../../core/assetRefs';
 import type { Place } from '../../schemas/PlaceSchema';
 import { safeChildPath } from '../../core/safePath';
 import { contentVersion } from '../../core/EditCoordinator';
@@ -322,19 +323,8 @@ export async function assetsRoutes(server: FastifyInstance) {
             }
         });
 
-        const stories: string[] = [];
-        try {
-            const storyFiles = (await fs.readdir(storiesDir)).filter(f => f.endsWith('.md'));
-            for (const file of storyFiles) {
-                try {
-                    const raw = await fs.readFile(path.join(storiesDir, file), 'utf8');
-                    const { data } = matter(raw);
-                    if (Array.isArray(data.assets) && data.assets.includes(filename)) {
-                        stories.push(file.slice(0, -3));
-                    }
-                } catch { /* skip */ }
-            }
-        } catch { /* ignore */ }
+        // Stories that list the file in frontmatter `assets` or show it inline (§7.3)
+        const stories = await storiesUsingAsset(storiesDir, filename);
 
         if (people.length > 0 || stories.length > 0 || events.length > 0) {
             if (!force) {
@@ -371,9 +361,11 @@ export async function assetsRoutes(server: FastifyInstance) {
                     try {
                         const raw = await fs.readFile(storyFilePath, 'utf8');
                         const parsed = matter(raw);
-                        if (Array.isArray(parsed.data.assets)) {
-                            parsed.data.assets = (parsed.data.assets as string[]).filter(a => a !== filename);
-                            const text = matter.stringify(parsed.content, parsed.data);
+                        const listed = Array.isArray(parsed.data.assets) && (parsed.data.assets as string[]).includes(filename);
+                        const body = removeInlineAsset(parsed.content, filename);
+                        if (listed || body !== parsed.content) {
+                            if (listed) parsed.data.assets = (parsed.data.assets as string[]).filter(a => a !== filename);
+                            const text = matter.stringify(body, parsed.data);
                             await txManager.writeFile(storyKey(storyId), text, `story ${storyId}`);
                             editCoordinator.recordWrite(storyKey(storyId), contentVersion(text), requestUsername(request));
                             // The watcher skips self-writes, so update the story node here
@@ -387,10 +379,11 @@ export async function assetsRoutes(server: FastifyInstance) {
         await fs.unlink(filePath);
         await txManager.removeFile(path.join('assets', filename), `asset ${filename}`);
 
-        const index = await loadAssetIndex(dataDir);
-        if (Object.prototype.hasOwnProperty.call(index, filename)) {
-            delete index[filename];
-            await saveAssetIndex(dataDir, index, txManager);
+        // The file is gone: a failed index cleanup only leaves a stale entry
+        try {
+            await removeAssetEntries(dataDir, [filename], txManager);
+        } catch (err) {
+            request.log.error({ err }, 'Could not remove a deleted asset from assets.yaml');
         }
 
         return reply.status(204).send();

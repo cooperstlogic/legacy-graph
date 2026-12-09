@@ -166,6 +166,41 @@ describe('TransactionManager', () => {
             expect(await headFiles()).toEqual(['people/kept.yaml']);
         });
 
+        it('describes a file deleted while the commit is staging it as a deletion', async () => {
+            await txManager.writeFile('people/racing.yaml', 'name: Racing', 'Racing');
+            await txManager.flush();
+
+            await txManager.writeFile('people/racing.yaml', 'name: Racing v2', 'Racing');
+            await txManager.writeFile('people/kept.yaml', 'name: Kept', 'Kept');
+            const realAdd = git.add.bind(git);
+            const add = vi.spyOn(git, 'add').mockImplementation(async (args) => {
+                if (args.filepath === 'people/racing.yaml') fs.rmSync(path.join(REPO_DIR, 'people/racing.yaml'));
+                return realAdd(args);
+            });
+            try {
+                await txManager.flush();
+            } finally {
+                add.mockRestore();
+            }
+
+            const [latest] = await git.log({ fs: nodeFs, dir: REPO_DIR, depth: 1 });
+            expect(latest.commit.message).toContain('Racing (deleted)');
+            expect(latest.commit.message).toContain('Kept');
+            expect(latest.commit.message).not.toContain('Kept (deleted)');
+        });
+
+        it('describes a batch of deletions as deletions', async () => {
+            await txManager.writeFile('people/old.yaml', 'name: Old', 'Old');
+            await txManager.flush();
+
+            fs.rmSync(path.join(REPO_DIR, 'people/old.yaml'));
+            await txManager.removeFile('people/old.yaml', 'Old');
+            await txManager.flush();
+
+            const [latest] = await git.log({ fs: nodeFs, dir: REPO_DIR, depth: 1 });
+            expect(latest.commit.message.trim()).toBe('Delete 1 file: Old');
+        });
+
         it('keeps committing later batches after a write-then-delete batch', async () => {
             // An uploaded asset deleted before its commit: tracked, then removed from disk
             fs.mkdirSync(path.join(REPO_DIR, 'assets'), { recursive: true });

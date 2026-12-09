@@ -143,8 +143,8 @@ describe('Roles', () => {
         fs.mkdirSync(path.join(dataDir, 'assets'), { recursive: true });
         fs.writeFileSync(assetFile(name), 'image-bytes');
     };
-    const storyWith = async (assets: string[]) => {
-        const res = await as('ed').post('/api/stories').send({ title: `Story ${assets.join(',')}`, content: '', assets });
+    const storyWith = async (assets: string[], content = '') => {
+        const res = await as('ed').post('/api/stories').send({ title: `Story ${assets.join(',')}`, content, assets });
         expect(res.status).toBe(201);
         return res.body.id as string;
     };
@@ -267,6 +267,82 @@ describe('Roles', () => {
 
         await as('legacy-admin').delete(`/api/stories/${id}`).expect(204);
         expect(fs.existsSync(assetFile('inline-shared.jpg'))).toBe(true);
+    });
+
+    it('deletes a file the story itself shows inline', async () => {
+        putAsset('inline-own.jpg');
+        const id = await storyWith(['inline-own.jpg'], 'Before\n\n![own](/assets/inline-own.jpg)\n\nAfter');
+
+        const res = await as('legacy-admin').delete(`/api/stories/${id}/media/inline-own.jpg?permanent=true`);
+        expect(res.status).toBe(200);
+        expect(res.body.fileDeleted).toBe(true);
+        expect(fs.existsSync(assetFile('inline-own.jpg'))).toBe(false);
+    });
+
+    // An assets.yaml that cannot be read or written makes index cleanup fail
+    const withBrokenIndex = async (fn: () => Promise<void>) => {
+        const file = path.join(dataDir, '_meta', 'assets.yaml');
+        const saved = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+        fs.writeFileSync(file, '- not\n- a map\n');
+        try {
+            await fn();
+        } finally {
+            if (saved === null) fs.rmSync(file, { force: true });
+            else fs.writeFileSync(file, saved);
+        }
+    };
+
+    it('finishes deleting a story when the asset index cannot be updated', async () => {
+        putAsset('broken-index-story.jpg');
+        const created = await as('ed').post('/api/stories').send({ title: 'Quarrymoss', content: '', assets: ['broken-index-story.jpg'] }).expect(201);
+        const id = created.body.id as string;
+        await withBrokenIndex(async () => {
+            await as('legacy-admin').delete(`/api/stories/${id}`).expect(204);
+        });
+        expect(fs.existsSync(assetFile('broken-index-story.jpg'))).toBe(false);
+        // The graph and search drop the story too
+        const search = await as('legacy-admin').get('/api/search?q=Quarrymoss').expect(200);
+        expect(search.body.stories.map((s: { id: string }) => s.id)).not.toContain(id);
+    });
+
+    it('reports a deleted file as deleted when the asset index cannot be updated', async () => {
+        putAsset('broken-index-media.jpg');
+        const id = await storyWith(['broken-index-media.jpg']);
+        await withBrokenIndex(async () => {
+            const res = await as('legacy-admin').delete(`/api/stories/${id}/media/broken-index-media.jpg?permanent=true`);
+            expect(res.status).toBe(200);
+            expect(res.body.fileDeleted).toBe(true);
+        });
+        expect(fs.existsSync(assetFile('broken-index-media.jpg'))).toBe(false);
+    });
+
+    it("keeps a person's file that a story shows inline", async () => {
+        putAsset('inline-person.jpg');
+        const person = await as('ed').post('/api/people').send({
+            names: [{ first: 'Photo', last: 'Owner', primary: true }], sex: 'U', assets: ['inline-person.jpg'],
+        }).expect(201);
+        const story = await storyWith([], 'Look: ![p](/assets/inline-person.jpg)');
+
+        const res = await as('legacy-admin').delete(`/api/people/${person.body.id}/media/inline-person.jpg?permanent=true`);
+        expect(res.status).toBe(200);
+        expect(res.body.fileDeleted).toBe(false);
+        expect(res.body.referencedBy.stories).toContain(story);
+        expect(fs.existsSync(assetFile('inline-person.jpg'))).toBe(true);
+    });
+
+    it('refuses to delete from the asset library a file a story shows inline', async () => {
+        putAsset('inline-library.jpg');
+        const story = await storyWith([], 'Look: ![p](/assets/inline-library.jpg)');
+
+        const res = await as('legacy-admin').delete('/api/assets/inline-library.jpg');
+        expect(res.status).toBe(409);
+        expect(res.body.referencedBy.stories).toContain(story);
+        expect(fs.existsSync(assetFile('inline-library.jpg'))).toBe(true);
+
+        await as('legacy-admin').delete('/api/assets/inline-library.jpg?force=true').expect(204);
+        expect(fs.existsSync(assetFile('inline-library.jpg'))).toBe(false);
+        const body = (await as('legacy-admin').get(`/api/stories/${story}`)).body.content as string;
+        expect(body).not.toContain('/assets/inline-library.jpg');
     });
 
     it('clears the cookie on logout without a valid session', async () => {

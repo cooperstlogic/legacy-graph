@@ -5,6 +5,7 @@ import { useNavigate, useSearch as useRouterSearch, Link, useBlocker } from '@ta
 import { useStory, useCreateStory, useUpdateStory, useUploadStoryMedia, useDeleteStoryMedia, useDeleteStory, cachedStoryVersion } from '@/shared/api/hooks';
 import { usePermissions, useSession } from '@/shared/api/auth';
 import { conflictOf, describeConflict, overwriteVersion, type ConflictBody } from '@/shared/api/versions';
+import { storyMediaToast } from './storyMediaToast';
 import { useEditBase } from '@/shared/api/useEditBase';
 import { ConflictDialog } from '@/shared/components/ConflictDialog';
 import { notifyConflict } from '@/shared/lib/conflictToast';
@@ -133,7 +134,7 @@ export function StoryDetailPage({ id }: { id: string }) {
         });
 
         try {
-            const { fileDeleted } = await deleteStoryMedia.mutateAsync({ id, filename, permanent });
+            const result = await deleteStoryMedia.mutateAsync({ id, filename, permanent });
 
             // Strip any inline image references to the deleted asset from the body.
             // Milkdown serializes images as ![caption](/assets/filename).
@@ -146,9 +147,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 setEditorResetKey((k) => k + 1);
                 await updateStory.mutateAsync({ id, data: { content: cleaned }, baseVersion: baseFor(id) });
             }
-            toast.success(!permanent ? 'Photo removed from story'
-                : fileDeleted ? 'Photo deleted'
-                : 'Photo removed from story. The file is still used elsewhere, so it was kept.');
+            toast.success(storyMediaToast(permanent, result));
         } catch (error) {
             if (notifyConflict(error, {
                 subject: 'This story',

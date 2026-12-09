@@ -63,6 +63,12 @@ export interface UpdateStoryInput {
     private?: boolean;
 }
 
+/** Outcome of removing media from a story. `notListed`: the story no longer had it. */
+export interface StoryMediaDeletion {
+    fileDeleted: boolean;
+    notListed: boolean;
+}
+
 export const storiesApi = {
     getStories: (params?: { limit?: number; offset?: number; sort?: string; personIds?: string[]; q?: string }) => {
         const searchParams = new URLSearchParams();
@@ -105,15 +111,16 @@ export const storiesApi = {
 
     /** Removes the media from the story. `permanent` (admin only) also deletes the file
      *  unless a person, event or other story still uses it; `fileDeleted` says whether it did. */
-    deleteStoryMedia: async (id: string, filename: string, permanent = false): Promise<{ fileDeleted: boolean }> => {
+    deleteStoryMedia: async (id: string, filename: string, permanent = false): Promise<StoryMediaDeletion> => {
         try {
             const response = await versionedFetch('story', id,
                 `/api/stories/${encodeURIComponent(id)}/media/${encodeURIComponent(filename)}${permanent ? '?permanent=true' : ''}`,
                 { method: 'DELETE' });
             const body = await response.json().catch(() => ({})) as { fileDeleted?: boolean };
-            return { fileDeleted: body.fileDeleted === true };
+            return { fileDeleted: body.fileDeleted === true, notListed: false };
         } catch (error) {
-            if (error instanceof ApiError && error.status === 404) return { fileDeleted: false };
+            // Already gone from the story (e.g. removed in another tab): nothing was checked
+            if (error instanceof ApiError && error.status === 404) return { fileDeleted: false, notListed: true };
             throw error;
         }
     },
