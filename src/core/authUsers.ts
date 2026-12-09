@@ -9,7 +9,7 @@ import { randomBytes } from 'crypto';
 import bcrypt from 'bcryptjs';
 import { loadAuthConfig } from '../api/middleware/auth';
 import { dumpYaml } from './yaml';
-import type { AuthConfig, Role } from '../schemas/AuthSchema';
+import { userRole, type AuthConfig, type Role } from '../schemas/AuthSchema';
 
 export const MIN_PASSWORD_LENGTH = 12;
 const BCRYPT_ROUNDS = 12;
@@ -17,7 +17,8 @@ const GITIGNORE_ENTRY = '_meta/auth.yaml';
 
 /** Add a user, or set an existing user's password. Creates auth.yaml (with a random
  *  JWT secret) when there is none. A new user gets `options.role`, else admin when it is
- *  the first user and editor otherwise; an existing user's role changes only when given. */
+ *  the first user and editor otherwise; an existing user's role changes only when given,
+ *  and is always written out (a role-less legacy entry gets its implicit admin role). */
 export async function setUserPassword(
     dataDir: string,
     username: string,
@@ -35,7 +36,8 @@ export async function setUserPassword(
     const users = existing ? [...existing.users] : [];
     const index = users.findIndex(u => u.username === name);
     if (index >= 0) {
-        users[index] = { ...users[index], password_hash: passwordHash, ...(options.role ? { role: options.role } : {}) };
+        // Always write the role: a legacy entry without one keeps its implicit role (admin).
+        users[index] = { ...users[index], password_hash: passwordHash, role: options.role ?? userRole(users[index]) };
     } else {
         const role = options.role ?? (users.length === 0 ? 'admin' : 'editor');
         users.push({ username: name, password_hash: passwordHash, role });
