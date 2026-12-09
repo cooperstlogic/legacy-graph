@@ -9,7 +9,7 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { GraphEngine } from './core/GraphEngine';
 import { EditCoordinator } from './core/EditCoordinator';
-import { TransactionManager } from './core/TransactionManager';
+import { TransactionManager, gitIdentity } from './core/TransactionManager';
 import { GeocodingService } from './core/GeocodingService';
 import { JobManager } from './core/JobManager';
 import { registerAuthGuard, routeKind } from './api/middleware/auth';
@@ -189,10 +189,7 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         onFileWritten: (absolutePath: string) => {
             graphEngine.registerSelfWrite(absolutePath);
         },
-        authorIdentity: (username) => ({
-            name: username,
-            email: authStore?.findUser(username)?.email ?? `${username}@legacygraph.local`,
-        }),
+        authorIdentity: (username) => gitIdentity(username, authStore?.findUser(username)?.email),
     });
 
     const geocodingService = new GeocodingService(config.dataDir, {

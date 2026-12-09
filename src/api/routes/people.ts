@@ -3,14 +3,14 @@ import { generatePersonId } from '../../utils/idGenerator';
 import * as nodeFs from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import matter from 'gray-matter';
 import { pipeline } from 'stream/promises';
 import { Person, PersonSchema, SlimPerson, toSlimPerson } from '../../schemas/PersonSchema';
 import { sliceTimeline, type TimelineItem, type PaginatedTimeline } from '../../core/TimelineSlicer';
 import { invalidateComputed } from '../../core/GraphLogic';
 import type { AppInstance } from '../types';
 import { safeChildPath } from '../../core/safePath';
-import { loadAssetIndex, saveAssetIndex, upsertAssetEntry, extractExifDate, reverseGeocodeExifGps } from '../../core/assetMetaUtils';
+import { removeAssetEntries, upsertAssetEntry, extractExifDate, reverseGeocodeExifGps } from '../../core/assetMetaUtils';
+import { storiesUsingAsset } from '../../core/assetRefs';
 import { ifMatchSatisfied } from '../../core/EditCoordinator';
 import { loadFullPerson, personKey, requestUsername, setVersionHeaders, writePersonFile } from '../versioning';
 
@@ -536,21 +536,8 @@ export async function peopleRoutes(server: FastifyInstance) {
             }
         });
 
-        // Check stories
-        const storiesDir = path.join(dataDir, 'stories');
-        const storyRefs: string[] = [];
-        try {
-            const storyFiles = (await fs.readdir(storiesDir)).filter(f => f.endsWith('.md'));
-            for (const file of storyFiles) {
-                try {
-                    const raw = await fs.readFile(path.join(storiesDir, file), 'utf8');
-                    const { data } = matter(raw);
-                    if (Array.isArray(data.assets) && data.assets.includes(filename)) {
-                        storyRefs.push(file.slice(0, -3));
-                    }
-                } catch { /* skip */ }
-            }
-        } catch { /* stories dir missing */ }
+        // Check stories: frontmatter `assets` and inline images in the body (§7.3)
+        const storyRefs = await storiesUsingAsset(path.join(dataDir, 'stories'), filename);
 
         const hasOtherRefs = otherPersonRefs.length > 0 || otherEventRefs.length > 0 || storyRefs.length > 0;
 
@@ -570,10 +557,11 @@ export async function peopleRoutes(server: FastifyInstance) {
             return reply.status(200).send({ fileDeleted: false });
         }
 
-        const index = await loadAssetIndex(dataDir);
-        if (Object.prototype.hasOwnProperty.call(index, filename)) {
-            delete index[filename];
-            await saveAssetIndex(dataDir, index, txManager);
+        // The file is gone: a failed index cleanup only leaves a stale entry
+        try {
+            await removeAssetEntries(dataDir, [filename], txManager);
+        } catch (err) {
+            request.log.error({ err }, 'Could not remove a deleted asset from assets.yaml');
         }
 
         return reply.status(200).send({ fileDeleted: true });

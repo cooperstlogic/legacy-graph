@@ -168,3 +168,25 @@ export async function upsertAssetEntry(
         }
     });
 }
+
+/**
+ * Remove the assets.yaml entries of deleted asset files. Serialized by assetIndexMutex,
+ * like upsertAssetEntry; writes nothing when no entry is present.
+ */
+export async function removeAssetEntries(
+    dataDir: string,
+    filenames: Iterable<string>,
+    txManager: { writeFile: (rel: string, content: string, label: string) => Promise<void> },
+): Promise<void> {
+    await assetIndexMutex.runExclusive(async () => {
+        const index = await loadAssetIndex(dataDir);
+        let changed = false;
+        for (const filename of filenames) {
+            if (Object.prototype.hasOwnProperty.call(index, filename)) {
+                delete index[filename];
+                changed = true;
+            }
+        }
+        if (changed) await saveAssetIndex(dataDir, index, txManager);
+    });
+}

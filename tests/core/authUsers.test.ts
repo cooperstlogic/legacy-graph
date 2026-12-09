@@ -81,6 +81,16 @@ describe('setUserPassword', () => {
         expect((await loadAuthConfig(dataDir))!.users[0].token_version).toBe(2);
     });
 
+    it('writes the implicit admin role when changing a legacy role-less user', async () => {
+        await setUserPassword(dataDir, 'alice', 'correct horse battery');
+        const raw = await fs.readFile(authPath(), 'utf-8');
+        await fs.writeFile(authPath(), raw.replace(/\n\s*role: admin/, ''));
+        expect((await loadAuthConfig(dataDir))!.users[0].role).toBeUndefined();
+
+        await setUserPassword(dataDir, 'alice', 'a brand new password');
+        expect((await loadAuthConfig(dataDir))!.users[0].role).toBe('admin');
+    });
+
     it("changes an existing user's password", async () => {
         await setUserPassword(dataDir, 'alice', 'correct horse battery');
         const result = await setUserPassword(dataDir, 'alice', 'a brand new password');

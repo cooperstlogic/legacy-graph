@@ -44,6 +44,7 @@ describe('Git commit authors', () => {
     });
 
     afterAll(async () => {
+        await server?.close(); // no-op if the test already closed it
         fs.rmSync(dataDir, { recursive: true, force: true });
     });
 
