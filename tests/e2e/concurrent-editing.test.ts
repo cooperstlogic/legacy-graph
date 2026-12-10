@@ -162,6 +162,65 @@ test.describe('Concurrent editing', () => {
         }
     });
 
+    test('event dialog: Update waits for an upload in flight, then keeps the file without a conflict', async ({ page, request }) => {
+        const res = await request.post(`${API}/people`, {
+            data: {
+                names: [{ first: 'Slow', last: 'Upload', primary: true }], sex: 'U',
+                events: [{ type: 'birth', date: '1900' }],
+            },
+        });
+        const ownId = (await res.json()).id as string;
+        // Hold the event-media upload until the test releases it
+        let release!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        await page.route('**/api/people/*/events/*/media', async route => {
+            await held;
+            // The page may be gone by then if the test failed first
+            await route.continue().catch(() => {});
+        });
+        try {
+            await page.goto(`/people/${ownId}`);
+            await page.getByTitle('Edit birth event').click();
+            const dialog = page.getByRole('dialog');
+            const update = dialog.getByRole('button', { name: 'Update' });
+            const deleteEvent = dialog.getByRole('button', { name: 'Delete Event' });
+            await expect(update).toBeEnabled();
+
+            await dialog.locator('input[type="file"]').setInputFiles({
+                name: 'slow-upload.png',
+                mimeType: 'image/png',
+                buffer: Buffer.from(
+                    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+                    'base64',
+                ),
+            });
+            await expect(dialog.getByText('Uploading…')).toBeVisible();
+            // A save now would go out without the file and with the pre-upload version
+            await expect(update).toBeDisabled();
+            await expect(deleteEvent).toBeDisabled();
+
+            release();
+            await expect(page.getByText('File attached.')).toBeVisible();
+            await expect(update).toBeEnabled();
+            await update.click();
+            await expect(page.getByText('Event updated.')).toBeVisible();
+            await expect(page.getByTestId('conflict-dialog')).toBeHidden();
+
+            const person = await getJson(request, `/people/${ownId}`);
+            const birth = (person.events as Array<{ type: string; assets: string[] }>).find(e => e.type === 'birth');
+            expect(birth?.assets).toHaveLength(1);
+            expect(birth?.assets[0]).toMatch(/^slow-upload/);
+        } finally {
+            release();
+            await page.unroute('**/api/people/*/events/*/media');
+            const person = await getJson(request, `/people/${ownId}`);
+            for (const asset of person.assets as string[]) {
+                await request.delete(`${API}/people/${ownId}/media/${asset}?permanent=true`);
+            }
+            await request.delete(`${API}/people/${ownId}`);
+        }
+    });
+
     test('notebook save after someone else saved keeps the editor open and offers Overwrite', async ({ page, request }) => {
         const res = await request.post(`${API}/people`, {
             data: { names: [{ first: 'Shared', last: 'Notebook', primary: true }], sex: 'U' },

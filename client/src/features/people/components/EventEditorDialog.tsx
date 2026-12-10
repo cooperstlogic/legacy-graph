@@ -234,6 +234,9 @@ export function EventEditorDialog({
     const [deleteAssetTarget, setDeleteAssetTarget] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const uploadEventMedia = useUploadEventMedia();
+    // A save during an event-media upload would send this event without the new file, against
+    // the version from before the upload (a 409 about our own write; Overwrite drops the link).
+    const uploading = uploadEventMedia.isPending;
     const deleteGalleryAsset = useDeleteGalleryAsset();
     const { isAdmin } = usePermissions();
 
@@ -757,7 +760,7 @@ export function EventEditorDialog({
                             size="sm"
                             className="mr-auto"
                             onClick={handleDeleteEvent}
-                            disabled={savingPerson}
+                            disabled={savingPerson || uploading}
                         >
                             <Trash2 className="h-3.5 w-3.5 mr-1" />
                             Delete Event
@@ -767,8 +770,10 @@ export function EventEditorDialog({
                     <Button
                         onClick={handleSave}
                         size="sm"
-                        disabled={savingPerson || (!!date.trim() && parseToISO(date) === null)}
-                        title={!!date.trim() && parseToISO(date) === null ? 'Fix the date before saving' : undefined}
+                        disabled={savingPerson || uploading || (!!date.trim() && parseToISO(date) === null)}
+                        title={uploading
+                            ? 'Wait for the upload to finish'
+                            : !!date.trim() && parseToISO(date) === null ? 'Fix the date before saving' : undefined}
                     >
                         {savingPerson ? 'Saving…' : isEdit ? 'Update' : 'Add Event'}
                     </Button>
@@ -791,7 +796,7 @@ export function EventEditorDialog({
                         variant="destructive"
                         size="sm"
                         onClick={handleConfirmDelete}
-                        disabled={savingPerson}
+                        disabled={savingPerson || uploading}
                     >
                         {savingPerson ? 'Deleting…' : 'Delete Event'}
                     </Button>
@@ -829,7 +834,7 @@ export function EventEditorDialog({
                         <Button
                             variant="outline"
                             size="sm"
-                            disabled={savingPerson}
+                            disabled={savingPerson || uploading}
                             onClick={() => {
                                 const fn = deleteAssetTarget;
                                 const idx = visibleEventAssets.indexOf(fn);

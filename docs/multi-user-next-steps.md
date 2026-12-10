@@ -16,14 +16,13 @@ See SPECIFICATION.md §7.1 (Commit Author) and §7.3 (Roles, Session revocation,
 
 Verified while finishing 5.9 (also in PROGRESS.md):
 
-- **Editors can delete asset files through stories.** `DELETE /api/stories/:id/media/:filename`
-  and `DELETE /api/stories/:id` unlink asset files from disk, while every other file deletion is
-  admin-only. Git keeps the files, so this is recoverable; decide whether editors should only
-  unlink there.
 - **Author in the git log UI** waits for Phase 5.8, which builds the Settings history log and
   the person History tab.
 - **Phase 5.6** (private persons, guest mode).
-- Notes from #167, not scheduled: `PUT /api/people/:id` writes unvalidated request fields to the
-  YAML; saving an event right after uploading media to it can drop the upload's link.
 - **Backups**: the README covers setting up `backup/backup.sh`, but not restoring (clone the
   backup remote as the data folder, copy `auth.yaml` back from the local copy, restart).
+
+Resolved since: editors could already only detach story media (deleting the files is admin-only,
+see SPECIFICATION.md §7.3); `PUT /api/people/:id` and every other person write now write the
+schema-parsed person; and the event dialog no longer saves while an upload to the event is in
+flight (see Known Bugs in PROGRESS.md).
