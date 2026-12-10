@@ -1,14 +1,21 @@
 // src/api/routes/users.ts — admin user management (SPECIFICATION.md §7.3 User management)
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AppInstance } from '../types';
-import { addUser, publicUser, removeUser, updateUser, UserError } from '../../core/authUsers';
+import { addUser, publicUser, removeUser, updateUser } from '../../core/authUsers';
+import { issueToken } from '../middleware/auth';
+import { requestUsername } from '../versioning';
+import { sendUserError, setSessionCookie } from '../session';
 
-const PASSWORD_RATE_LIMIT = { rateLimit: { max: 10, timeWindow: '1 minute' } };
-
-export function sendUserError(reply: FastifyReply, err: unknown) {
-    if (err instanceof UserError) return reply.status(err.status).send({ error: err.message, code: err.code });
-    throw err;
-}
+// Password resets are rate-limited like login; other edits (role, email) are not. Checked
+// after the body is parsed (preHandler), so only requests that set a password count.
+const PASSWORD_RATE_LIMIT = {
+    rateLimit: {
+        max: 10,
+        timeWindow: '1 minute',
+        hook: 'preHandler' as const,
+        allowList: (request: FastifyRequest) => (request.body as { password?: unknown } | undefined)?.password === undefined,
+    },
+};
 
 export async function usersRoutes(server: FastifyInstance) {
     const { authStore } = (server as AppInstance).appServices;
@@ -41,11 +48,15 @@ export async function usersRoutes(server: FastifyInstance) {
     server.patch<{ Params: { username: string }; Body: { role?: unknown; password?: unknown; email?: unknown } }>(
         '/api/users/:username', { config: { role: 'admin', ...PASSWORD_RATE_LIMIT } }, async (request, reply) => {
             if (!authStore) return notConfigured(reply);
+            const self = requestUsername(request) === request.params.username;
             try {
-                const user = await authStore.update(async config => {
+                const { user, token } = await authStore.update(async config => {
                     const { config: next, user } = await updateUser(config, request.params.username, request.body ?? {});
-                    return { config: next, result: user };
+                    // An admin changing their own password or role stays signed in here
+                    // (their other sessions end), as with POST /api/auth/password.
+                    return { config: next, result: { user, token: self ? issueToken(next, user.username) : null } };
                 });
+                if (token) setSessionCookie(request, reply, token);
                 return publicUser(user);
             } catch (err) {
                 return sendUserError(reply, err);

@@ -156,6 +156,93 @@ describe('User management', () => {
         await login('ed', 'my new long password');
     });
 
+    it('rejects email addresses the auth file schema would refuse', async () => {
+        const boss = await login('boss');
+        const statuses: number[] = [];
+        for (const email of ['a>b@example.com', 'x<y@example.com', 'a@b']) {
+            statuses.push((await request.post('/api/users').set('Cookie', boss)
+                .send({ username: 'vic', password: 'vic long password', role: 'viewer', email })).status);
+            statuses.push((await request.patch('/api/users/ed').set('Cookie', boss).send({ email })).status);
+        }
+        expect(statuses).toEqual([400, 400, 400, 400, 400, 400]);
+        // The file still loads, so the server can boot again
+        expect((await loadAuthConfig(dataDir))!.users).toHaveLength(2);
+    });
+
+    it('keeps an admin signed in when they change their own password or role', async () => {
+        const boss = await login('boss');
+        const res = await request.patch('/api/users/boss').set('Cookie', boss)
+            .send({ password: 'boss new long password' });
+        expect(res.status).toBe(200);
+        const renewed = (res.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+        await request.get('/api/users').set('Cookie', renewed).expect(200);
+        expect((await request.get('/api/people').set('Cookie', boss)).status).toBe(401);
+    });
+
+    it('issues the renewed cookie for the password it set, not a later change', async () => {
+        const ed = await login('ed');
+        // An admin resets ed's password right after ed's own change is written.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- reaching into app services
+        const store = (server as any).appServices.authStore;
+        const original = store.update.bind(store);
+        let raced = false;
+        store.update = async (change: unknown) => {
+            const result = await original(change);
+            if (!raced) {
+                raced = true;
+                await original(async (config: { users: Array<{ username: string; token_version?: number }> }) => ({
+                    config: {
+                        ...config,
+                        users: config.users.map(u => u.username === 'ed' ? { ...u, token_version: (u.token_version ?? 0) + 1 } : u),
+                    },
+                    result: null,
+                }));
+            }
+            return result;
+        };
+        const res = await request.post('/api/auth/password').set('Cookie', ed)
+            .send({ currentPassword: PASSWORD, newPassword: 'my new long password' });
+        expect(res.status).toBe(200);
+        const renewed = (res.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+        expect((await request.get('/api/people').set('Cookie', renewed)).status).toBe(401);
+    });
+
+    it('lets a user change their password when the file has no admin', async () => {
+        const config = await loadAuthConfig(dataDir);
+        fs.writeFileSync(authPath(), yaml.dump({
+            ...config,
+            users: config!.users.map(u => ({ ...u, role: 'editor' })),
+        }));
+        const ed = await login('ed');
+        await request.post('/api/auth/password').set('Cookie', ed)
+            .send({ currentPassword: PASSWORD, newPassword: 'my new long password' }).expect(200);
+    });
+
+    it('refuses changes while auth.yaml on disk is invalid, leaving the file alone', async () => {
+        const boss = await login('boss');
+        const broken = 'users: [this is not valid\n';
+        fs.writeFileSync(authPath(), broken);
+        const res = await request.patch('/api/users/ed').set('Cookie', boss).send({ email: 'new@example.com' });
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe('AUTH_FILE_INVALID');
+        expect(fs.readFileSync(authPath(), 'utf-8')).toBe(broken);
+    });
+
+    it('rate-limits password resets but not other user edits', async () => {
+        const boss = await login('boss');
+        const statuses: number[] = [];
+        for (let i = 0; i < 11; i++) {
+            statuses.push((await request.patch('/api/users/ed').set('Cookie', boss).send({ email: `ed${i}@example.com` })).status);
+        }
+        expect(statuses.every(s => s === 200)).toBe(true);
+        const resets: number[] = [];
+        for (let i = 0; i < 11; i++) {
+            resets.push((await request.patch('/api/users/ed').set('Cookie', boss).send({ password: 'short' })).status);
+        }
+        expect(resets.slice(0, 10).every(s => s === 400)).toBe(true);
+        expect(resets[10]).toBe(429);
+    });
+
     it('rate-limits password changes', async () => {
         const ed = await login('ed');
         const statuses: number[] = [];

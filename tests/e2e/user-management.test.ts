@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { AUTH_E2E_USER, AUTH_E2E_PASSWORD } from './authFixture';
+import { AUTH_E2E_USER } from './authFixture';
+import { signInAs } from './authSession';
 
 // In-app user management on the self-hosted instance (:3001). AUTH_E2E_USER is its admin.
 const BASE = 'http://localhost:3001';
@@ -22,7 +23,9 @@ test.describe('User management', () => {
         const admin = await adminContext.newPage();
         const user = await userContext.newPage();
         try {
-            await signIn(admin, AUTH_E2E_USER, AUTH_E2E_PASSWORD);
+            // The admin reuses the run's session; only the new user signs in through the form
+            // (the login route allows 10 attempts a minute, shared by every e2e file).
+            await signInAs(admin, AUTH_E2E_USER, '/settings');
             await admin.getByRole('button', { name: 'Add user' }).click();
             const dialog = admin.getByRole('dialog');
             await dialog.getByLabel('Username').fill(name);
@@ -64,9 +67,10 @@ test.describe('User management', () => {
         }
     });
 
-    test('an admin cannot demote or remove themselves from the list', async ({ page }) => {
-        await signIn(page, AUTH_E2E_USER, AUTH_E2E_PASSWORD);
+    test('an admin cannot demote, remove or reset themselves from the list', async ({ page }) => {
+        await signInAs(page, AUTH_E2E_USER, '/settings');
         await expect(page.getByLabel(`Role for ${AUTH_E2E_USER}`)).toBeDisabled();
         await expect(page.getByRole('button', { name: `Remove ${AUTH_E2E_USER}` })).toBeDisabled();
+        await expect(page.getByRole('button', { name: `Reset password for ${AUTH_E2E_USER}` })).toBeDisabled();
     });
 });

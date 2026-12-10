@@ -1,27 +1,10 @@
-import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { FastifyInstance } from 'fastify';
 import { authenticateUser, issueToken, verifyToken } from '../middleware/auth';
 import { userRole } from '../../schemas/AuthSchema';
 import { changeOwnPassword } from '../../core/authUsers';
 import { requestUsername } from '../versioning';
-import { sendUserError } from './users';
+import { isSecure, sendUserError, setSessionCookie } from '../session';
 import type { AppInstance } from '../types';
-
-const isProduction = process.env.NODE_ENV === 'production';
-
-/** Mark the cookie Secure when the client reached us over HTTPS. `request.protocol`
- *  honours X-Forwarded-Proto only from a proxy listed in TRUST_PROXY. */
-function isSecure(request: FastifyRequest): boolean {
-    return isProduction || request.protocol === 'https';
-}
-
-function setSessionCookie(request: FastifyRequest, reply: FastifyReply, token: string): void {
-    reply.setCookie('token', token, {
-        httpOnly: true,
-        path: '/',
-        sameSite: 'strict',
-        secure: isSecure(request)
-    });
-}
 
 export async function authRoutes(server: FastifyInstance) {
     const { authStore } = (server as AppInstance).appServices;
@@ -96,11 +79,13 @@ export async function authRoutes(server: FastifyInstance) {
         }
         try {
             const { currentPassword, newPassword } = request.body ?? {};
-            await authStore.update(async config => ({
-                config: (await changeOwnPassword(config, username, currentPassword, newPassword)).config,
-                result: null,
-            }));
-            setSessionCookie(request, reply, issueToken(authStore.config, username));
+            // The token is issued from the config this change wrote, inside the write lock,
+            // so a later change (an admin's reset) still revokes it.
+            const token = await authStore.update(async config => {
+                const next = (await changeOwnPassword(config, username, currentPassword, newPassword)).config;
+                return { config: next, result: issueToken(next, username) };
+            });
+            setSessionCookie(request, reply, token);
             return { message: 'Password changed' };
         } catch (err) {
             return sendUserError(reply, err);

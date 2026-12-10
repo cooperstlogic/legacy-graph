@@ -25,6 +25,14 @@ export async function writeAuthFile(dataDir: string, config: AuthConfig): Promis
     await fs.chmod(authPath, 0o600);
 }
 
+/** auth.yaml on disk is invalid: a change through the API would overwrite it. */
+export class AuthFileInvalidError extends Error {
+    constructor() {
+        super('auth.yaml on the server is not valid. Fix or restore the file, then try again.');
+        this.name = 'AuthFileInvalidError';
+    }
+}
+
 async function mtimeOf(file: string): Promise<number | null> {
     try {
         return (await fs.stat(file)).mtimeMs;
@@ -37,6 +45,8 @@ export class AuthStore {
     private lastCheck = 0;
     private refreshing: Promise<void> | null = null;
     private readonly writeLock = new Mutex();
+    /** The file on disk failed to load (we keep enforcing the last valid config). */
+    private fileInvalid = false;
 
     private constructor(
         private readonly dataDir: string,
@@ -80,22 +90,27 @@ export class AuthStore {
             if (config) {
                 this.current = config;
                 this.mtimeMs = mtime;
+                this.fileInvalid = false;
             }
         } catch (err) {
             console.error(`[Auth] Ignoring invalid ${authFilePath(this.dataDir)}; keeping the last valid config:`,
                 err instanceof Error ? err.message : err);
             this.mtimeMs = mtime; // don't log again until it changes
+            this.fileInvalid = true;
         }
     }
 
     /**
      * Change the config: serialized, applied to the latest file on disk, written and
-     * enforced at once. `change` may throw to abort without writing.
+     * enforced at once. `change` may throw to abort without writing. Refused with
+     * AuthFileInvalidError while the file on disk is invalid, so a hand edit in progress
+     * is never overwritten with the last valid config.
      */
     async update<T>(change: (config: AuthConfig) => Promise<{ config: AuthConfig; result: T }>): Promise<T> {
         return this.writeLock.runExclusive(async () => {
             this.lastCheck = 0;
             await this.refresh();
+            if (this.fileInvalid) throw new AuthFileInvalidError();
             const { config, result } = await change(this.current);
             await this.save(config);
             return result;
@@ -106,6 +121,7 @@ export class AuthStore {
     async save(config: AuthConfig): Promise<void> {
         await writeAuthFile(this.dataDir, config);
         this.current = config;
+        this.fileInvalid = false;
         this.mtimeMs = await mtimeOf(authFilePath(this.dataDir));
     }
 }

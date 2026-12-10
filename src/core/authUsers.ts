@@ -9,7 +9,7 @@ import { randomBytes } from 'crypto';
 import bcrypt from 'bcryptjs';
 import { loadAuthConfig } from '../api/middleware/auth';
 import { writeAuthFile } from './AuthStore';
-import { userRole, type AuthConfig, type AuthUser, type Role } from '../schemas/AuthSchema';
+import { AuthUserSchema, userRole, type AuthConfig, type AuthUser, type Role } from '../schemas/AuthSchema';
 
 export const MIN_PASSWORD_LENGTH = 12;
 const BCRYPT_ROUNDS = 12;
@@ -101,10 +101,11 @@ function checkRole(role: unknown): Role {
 
 function checkEmail(email: unknown): string | undefined {
     if (email === null || email === undefined || email === '') return undefined;
-    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+$/.test(email)) {
+    // The schema auth.yaml is loaded with: an address it refuses would stop the server booting.
+    if (!AuthUserSchema.shape.email.safeParse(email).success) {
         throw new UserError(400, 'VALIDATION_ERROR', 'The email address is not valid.');
     }
-    return email;
+    return email as string;
 }
 
 function findIndex(config: AuthConfig, username: string): number {
@@ -113,8 +114,11 @@ function findIndex(config: AuthConfig, username: string): number {
     return index;
 }
 
-function assertAnAdminRemains(users: AuthUser[]): void {
-    if (!users.some(u => userRole(u) === 'admin')) {
+const hasAdmin = (users: AuthUser[]) => users.some(u => userRole(u) === 'admin');
+
+/** Refuse a change that takes away the last admin (a file that had none is left as it is). */
+function assertAnAdminRemains(before: AuthUser[], after: AuthUser[]): void {
+    if (hasAdmin(before) && !hasAdmin(after)) {
         throw new UserError(409, 'LAST_ADMIN', 'There must always be at least one admin.');
     }
 }
@@ -166,14 +170,14 @@ export async function updateUser(
     }
     if (revoke) user.token_version = (user.token_version ?? 0) + 1;
     const users = config.users.map((u, i) => (i === index ? user : u));
-    assertAnAdminRemains(users);
+    assertAnAdminRemains(config.users, users);
     return { config: { ...config, users }, user };
 }
 
 export function removeUser(config: AuthConfig, username: string): { config: AuthConfig } {
     const index = findIndex(config, username);
     const users = config.users.filter((_, i) => i !== index);
-    assertAnAdminRemains(users);
+    assertAnAdminRemains(config.users, users);
     if (users.length === 0) throw new UserError(409, 'LAST_ADMIN', 'There must always be at least one admin.');
     return { config: { ...config, users } };
 }

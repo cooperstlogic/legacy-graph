@@ -81,7 +81,8 @@ export function UsersPanel() {
                                     disabled={isMe || updateUser.isPending}
                                     onChange={(role) => changeRole(user, role)}
                                 />
-                                <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={`Reset password for ${user.username}`} onClick={() => setResetting(user)}>
+                                {/* Your own password changes under Account, which asks for the current one */}
+                                <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={`Reset password for ${user.username}`} disabled={isMe} onClick={() => setResetting(user)}>
                                     <KeyRound className="h-4 w-4" />
                                 </Button>
                                 <Button size="icon" variant="ghost" className="h-8 w-8 hover:text-destructive" aria-label={`Remove ${user.username}`} disabled={isMe} onClick={() => setRemoving(user)}>
