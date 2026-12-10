@@ -6,6 +6,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { loadYaml } from '../../src/core/yaml';
+import type { AppInstance } from '../../src/api/types';
+import { writePersonFile } from '../../src/api/versioning';
+import type { Person } from '../../src/schemas/PersonSchema';
 
 /**
  * PUT /api/people/:id writes the schema-validated person (§5.2): fields the
@@ -34,6 +37,15 @@ describe('PUT /api/people/:id writes validated data', () => {
 
     const readFile = (id: string) =>
         loadYaml(fs.readFileSync(path.join(dataDir, 'people', `${id}.yaml`), 'utf8')) as Record<string, unknown>;
+
+    async function restartServer() {
+        await server.close();
+        server = await createServer({ logger: false, dataDir });
+        await server.listen({ port: 0 });
+        const address = server.server.address();
+        const port = typeof address === 'object' && address !== null ? address.port : 3000;
+        request = supertest(`http://localhost:${port}`);
+    }
 
     async function createPerson() {
         const res = await request.post('/api/people').send({
@@ -88,7 +100,9 @@ describe('PUT /api/people/:id writes validated data', () => {
         ]);
     });
 
-    it('upgrades a hand-written 5.0 file to 5.1 on PUT', async () => {
+    // Hydration already upgrades the version; this guards the PUT write path for legacy files
+    // (heavy fields read back from the old file, version written as 5.1).
+    it('rewrites a hand-written 5.0 file as 5.1 and keeps its notebook', async () => {
         const id = 'N_old-timer-1850-x-abcdefgh';
         fs.writeFileSync(path.join(dataDir, 'people', `${id}.yaml`), [
             'version: "5.0"',
@@ -104,18 +118,112 @@ describe('PUT /api/people/:id writes validated data', () => {
             'scrapbook_md: Legacy notes',
             '',
         ].join('\n'));
-        // Restart so hydration picks the file up
-        await server.close();
-        server = await createServer({ logger: false, dataDir });
-        await server.listen({ port: 0 });
-        const address = server.server.address();
-        const port = typeof address === 'object' && address !== null ? address.port : 3000;
-        request = supertest(`http://localhost:${port}`);
+        await restartServer();
 
         await request.put(`/api/people/${id}`).send({ sex: 'U' }).expect(200);
         const onDisk = readFile(id);
         expect(onDisk.version).toBe('5.1');
         expect(onDisk.sex).toBe('U');
         expect(onDisk.scrapbook_md).toBe('Legacy notes');
+    });
+
+    it('ignores _gedcom in the body (import data is not editable)', async () => {
+        const id = await createPerson();
+
+        const put = await request.put(`/api/people/${id}`)
+            .send({ tags: ['y'], _gedcom: { injected: { deep: 'payload' } } })
+            .expect(200);
+        expect(put.body._gedcom).toEqual({ xref: '@I1@' });
+
+        const onDisk = readFile(id);
+        expect(onDisk._gedcom).toEqual({ xref: '@I1@' });
+        expect(onDisk.tags).toEqual(['y']);
+    });
+
+    describe('when the person file cannot be read', () => {
+        async function corrupt(id: string) {
+            const file = path.join(dataDir, 'people', `${id}.yaml`);
+            const corrupted = 'names: [unclosed\n';
+            fs.writeFileSync(file, corrupted);
+            return { file, corrupted };
+        }
+
+        it('refuses a PUT instead of overwriting the notebook', async () => {
+            const id = await createPerson();
+            const { file, corrupted } = await corrupt(id);
+
+            const put = await request.put(`/api/people/${id}`).send({ sex: 'U' });
+            expect(put.status).toBe(409);
+            expect(put.body.code).toBe('PERSON_FILE_UNREADABLE');
+            expect(fs.readFileSync(file, 'utf8')).toBe(corrupted);
+        });
+
+        it('refuses other person writes too', async () => {
+            const id = await createPerson();
+            fs.mkdirSync(path.join(dataDir, 'assets'), { recursive: true });
+            fs.writeFileSync(path.join(dataDir, 'assets', 'photo.jpg'), 'x');
+            const { file, corrupted } = await corrupt(id);
+
+            const link = await request.post(`/api/people/${id}/assets/link`).send({ filename: 'photo.jpg' });
+            expect(link.status).toBe(409);
+            expect(link.body.code).toBe('PERSON_FILE_UNREADABLE');
+            expect(fs.readFileSync(file, 'utf8')).toBe(corrupted);
+        });
+    });
+});
+
+/** Every person write goes through writePersonFile, which writes the schema-parsed person. */
+describe('writePersonFile', () => {
+    let server: FastifyInstance;
+    let dataDir: string;
+
+    beforeEach(async () => {
+        dataDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'write-person-test-')));
+        fs.mkdirSync(path.join(dataDir, 'people'), { recursive: true });
+        server = await createServer({ logger: false, dataDir });
+        await server.ready();
+    });
+
+    afterEach(async () => {
+        await server.close();
+        fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    it('writes the parsed person: unknown fields dropped, defaults filled', async () => {
+        const services = (server as AppInstance).appServices;
+        const id = 'N_ada-writer-1900-x-abcdefgh';
+        const now = new Date().toISOString();
+        const unparsed = {
+            version: '5.0',
+            id,
+            created: now,
+            last_modified: now,
+            names: [{ first: 'Ada', last: 'Writer', stray: 1 }],
+            sex: 'F',
+            relationships: { parents: [] },
+            events: [{ type: 'birth', location: 'Paris' }],
+            evil_field: 'x',
+        } as unknown as Person;
+        services.graphEngine.getGraph().addNode(id, { type: 'person', data: {} });
+
+        await services.editCoordinator.runExclusive(`people/${id}.yaml`, () =>
+            writePersonFile(services, id, null, unparsed, null));
+
+        const onDisk = loadYaml(fs.readFileSync(path.join(dataDir, 'people', `${id}.yaml`), 'utf8')) as Record<string, unknown>;
+        expect(onDisk).not.toHaveProperty('evil_field');
+        expect(onDisk.version).toBe('5.1');
+        expect((onDisk.names as Record<string, unknown>[])[0]).not.toHaveProperty('stray');
+        const event = (onDisk.events as Record<string, unknown>[])[0];
+        expect(typeof event.id).toBe('string');
+        expect(event.location).toEqual({ name: 'Paris' });
+    });
+
+    it('rejects an invalid person without writing', async () => {
+        const services = (server as AppInstance).appServices;
+        const id = 'N_bad-person-1900-x-abcdefgh';
+        services.graphEngine.getGraph().addNode(id, { type: 'person', data: {} });
+
+        await expect(writePersonFile(services, id, null, { id } as unknown as Person, null)).rejects.toThrow();
+        expect(fs.existsSync(path.join(dataDir, 'people', `${id}.yaml`))).toBe(false);
     });
 });

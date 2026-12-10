@@ -5,14 +5,14 @@ import * as path from 'path';
 import matter from 'gray-matter';
 import { pipeline } from 'stream/promises';
 import { AssetMetadataSchema } from '../../schemas/AssetSchema';
-import { type Person, PersonSchema, type SlimPerson } from '../../schemas/PersonSchema';
+import { type Person, type SlimPerson } from '../../schemas/PersonSchema';
 import type { AppInstance } from '../types';
 import { loadAssetIndex, saveAssetIndex, removeAssetEntries, upsertAssetEntry, extractExifDate, reverseGeocodeExifGps } from '../../core/assetMetaUtils';
 import { storiesUsingAsset, removeInlineAsset } from '../../core/assetRefs';
 import type { Place } from '../../schemas/PlaceSchema';
 import { safeChildPath } from '../../core/safePath';
 import { contentVersion } from '../../core/EditCoordinator';
-import { loadFullPerson, personKey, requestUsername, setVersionHeaders, storyKey, writePersonFile } from '../versioning';
+import { PERSON_FILE_UNREADABLE, loadFullPerson, personKey, requestUsername, setVersionHeaders, storyKey, writePersonFile } from '../versioning';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.heif', '.tiff', '.tif', '.svg']);
 const ALLOWED_EXTS = new Set([...IMAGE_EXTS, '.pdf', '.txt', '.md']);
@@ -338,10 +338,25 @@ export async function assetsRoutes(server: FastifyInstance) {
             // force=true: strip all references first, then fall through to deletion
             const affectedPersonIds = new Set([...people, ...events.map(e => e.personId)]);
 
+            // Refuse before changing anything if a referencing person's file can't be read:
+            // rewriting it would wipe its heavy fields, and skipping it would leave a dangling link.
+            const unreadable: string[] = [];
+            for (const personId of affectedPersonIds) {
+                const loaded = await loadFullPerson(graphEngine, dataDir, personId);
+                if (loaded && !loaded.heavyLoaded) unreadable.push(personId);
+            }
+            if (unreadable.length > 0) {
+                return reply.status(409).send({ ...PERSON_FILE_UNREADABLE, people: unreadable });
+            }
+
             for (const personId of affectedPersonIds) {
                 await editCoordinator.runExclusive(personKey(personId), async () => {
                     const loaded = await loadFullPerson(graphEngine, dataDir, personId);
                     if (!loaded) return;
+                    if (!loaded.heavyLoaded) {
+                        unreadable.push(personId);
+                        return;
+                    }
                     const fullPerson: Person = {
                         ...loaded.person,
                         assets: loaded.person.assets.filter(a => a !== filename),
@@ -373,6 +388,11 @@ export async function assetsRoutes(server: FastifyInstance) {
                         }
                     } catch { /* skip if story missing */ }
                 });
+            }
+
+            // A file became unreadable after the check above: keep the asset it still links to
+            if (unreadable.length > 0) {
+                return reply.status(409).send({ ...PERSON_FILE_UNREADABLE, people: unreadable });
             }
         }
 
@@ -464,6 +484,7 @@ export async function assetsRoutes(server: FastifyInstance) {
             const written = await editCoordinator.runExclusive(personKey(id), async () => {
                 const loaded = await loadFullPerson(graphEngine, dataDir, id);
                 if (!loaded || !loaded.person.events.some(e => e.id === eventId)) return null;
+                if (!loaded.heavyLoaded) return 'unreadable' as const;
                 const fullPerson: Person = {
                     ...loaded.person,
                     events: loaded.person.events.map(e =>
@@ -475,13 +496,13 @@ export async function assetsRoutes(server: FastifyInstance) {
                         : [...loaded.person.assets, uniqueFilename],
                     last_modified: new Date().toISOString(),
                 };
-                PersonSchema.parse(fullPerson);
                 const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
                 return { fullPerson, version, previous: loaded.version };
             });
             if (!written) {
                 return reply.status(404).send({ error: 'Event not found', code: 'EVENT_NOT_FOUND' });
             }
+            if (written === 'unreadable') return reply.status(409).send(PERSON_FILE_UNREADABLE);
 
             setVersionHeaders(reply, written.version, written.previous);
             return { filename: uniqueFilename, events: written.fullPerson.events, _version: written.version };
@@ -590,18 +611,19 @@ export async function assetsRoutes(server: FastifyInstance) {
             if (loaded.person.assets.includes(filename)) {
                 return { assets: loaded.person.assets, version: loaded.version, previous: null };
             }
+            if (!loaded.heavyLoaded) return 'unreadable' as const;
             const fullPerson: Person = {
                 ...loaded.person,
                 assets: [...loaded.person.assets, filename],
                 last_modified: new Date().toISOString(),
             };
-            PersonSchema.parse(fullPerson);
             const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
             return { assets: fullPerson.assets, version, previous: loaded.version };
         });
         if (!result) {
             return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
         }
+        if (result === 'unreadable') return reply.status(409).send(PERSON_FILE_UNREADABLE);
         if (result.version) setVersionHeaders(reply, result.version, result.previous);
         return { assets: result.assets, _version: result.version };
     });

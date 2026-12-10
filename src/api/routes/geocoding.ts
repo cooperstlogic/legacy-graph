@@ -4,7 +4,6 @@ import * as fs from 'fs/promises';
 import type { AppInstance } from '../types';
 import { PlaceSchema, type Place } from '../../schemas/PlaceSchema';
 import type { SlimPerson } from '../../schemas/PersonSchema';
-import { PersonSchema } from '../../schemas/PersonSchema';
 import type { JobProgress } from '../../core/JobManager';
 import { loadFullPerson, personKey, requestUsername, writePersonFile } from '../versioning';
 
@@ -371,7 +370,8 @@ export async function geocodingRoutes(server: FastifyInstance) {
 
                     // Work on copies: the graph keeps the old data until the write succeeds.
                     const loaded = await loadFullPerson(graphEngine, dataDir, personId);
-                    if (!loaded) return;
+                    // Unreadable file: rewriting would wipe its heavy fields, so leave it unresolved
+                    if (!loaded || !loaded.heavyLoaded) return;
                     const oldSlim = loaded.slim;
                     const gedcom = structuredClone(loaded.person._gedcom ?? {}) as Record<string, unknown>;
                     const originalLocations = { ...(gedcom.original_locations as Record<string, string> | undefined) };
@@ -401,8 +401,7 @@ export async function geocodingRoutes(server: FastifyInstance) {
                             _gedcom: { ...gedcom, original_locations: originalLocations },
                             last_modified: new Date().toISOString(),
                         };
-                        PersonSchema.parse(currentPerson);
-
+                        // writePersonFile validates (throws before writing) and writes the parsed person
                         await writePersonFile({ graphEngine, txManager, editCoordinator, dataDir },
                             personId, oldSlim, currentPerson, requestUsername(request));
 
