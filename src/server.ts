@@ -9,7 +9,7 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { GraphEngine } from './core/GraphEngine';
 import { EditCoordinator } from './core/EditCoordinator';
-import { TransactionManager } from './core/TransactionManager';
+import { TransactionManager, gitIdentity } from './core/TransactionManager';
 import { GeocodingService } from './core/GeocodingService';
 import { JobManager } from './core/JobManager';
 import { registerAuthGuard, routeKind } from './api/middleware/auth';
@@ -52,8 +52,6 @@ export interface ServerConfig {
     /** Directory of the built client (`client/dist`). When set, the server serves the app
      *  itself: build files, and index.html for any other non-API GET. */
     clientDist?: string;
-    /** How often (at most) auth.yaml is checked for changes on disk. Default 1000 ms. */
-    authReloadIntervalMs?: number;
 }
 
 /** Content-Security-Policy for user files served under /assets/ (see setHeaders). */
@@ -151,7 +149,7 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         }),
     });
 
-    const authStore = await AuthStore.load(config.dataDir, { reloadIntervalMs: config.authReloadIntervalMs });
+    const authStore = await AuthStore.load(config.dataDir);
     if (!authStore && config.host !== undefined && !isLoopbackHost(config.host) && !config.allowUnauthenticated) {
         throw new Error(
             `Refusing to listen on ${config.host} without a login: anyone who can reach it could edit `
@@ -192,10 +190,7 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         onFileWritten: (absolutePath: string) => {
             graphEngine.registerSelfWrite(absolutePath);
         },
-        authorIdentity: (username) => ({
-            name: username,
-            email: authStore?.findUser(username)?.email ?? `${username}@legacygraph.local`,
-        }),
+        authorIdentity: (username) => gitIdentity(username, authStore?.findUser(username)?.email),
     });
 
     const geocodingService = new GeocodingService(config.dataDir, {

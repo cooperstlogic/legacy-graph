@@ -31,7 +31,7 @@ describe('User management', () => {
                 { username: 'ed', password_hash: hash, role: 'editor', email: 'ed@example.com' },
             ],
         }));
-        server = await createServer({ logger: false, dataDir, authReloadIntervalMs: 0 });
+        server = await createServer({ logger: false, dataDir });
         await server.listen({ port: 0 });
         const address = server.server.address();
         const port = typeof address === 'object' && address !== null ? address.port : 3000;

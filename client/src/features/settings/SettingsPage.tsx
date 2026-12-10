@@ -1,6 +1,8 @@
 import { useNavigate } from '@tanstack/react-router';
 import { useSystemStatus } from '@/shared/api/hooks';
 import { usePermissions } from '@/shared/api/auth';
+import { throwApiError } from '@/shared/api/errors';
+import { isForbidden } from '@/shared/lib/errorToast';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
 import { Skeleton } from '@/shared/ui/skeleton';
@@ -105,10 +107,7 @@ export function SettingsPage() {
                 body: formData,
             });
 
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({ error: 'Upload failed' }));
-                throw new Error((err as { error?: string }).error || 'Upload failed');
-            }
+            if (!response.ok) await throwApiError(response);
 
             const result = await response.json() as { imported: number; skipped?: number };
 
@@ -141,7 +140,8 @@ export function SettingsPage() {
             });
         } catch (err) {
             setImporting(false);
-            setImportError(err instanceof Error ? err.message : 'Upload failed');
+            // A 403 already shows the permission toast (AuthGate): don't repeat it inline
+            if (!isForbidden(err)) setImportError(err instanceof Error && err.message ? err.message : 'Upload failed');
         }
     }, [importFile, importMode, navigate]);
 

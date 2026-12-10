@@ -63,8 +63,7 @@ export async function authRoutes(server: FastifyInstance) {
         if (!authStore) return { authEnabled: false, username: null, role: 'admin' };
         await authStore.refresh();
         const token = request.cookies?.token;
-        const decoded = token ? verifyToken(authStore.config, token) : null;
-        const user = decoded ? authStore.findUser(decoded.username) : undefined;
+        const user = token ? verifyToken(authStore.config, token) : null;
         return { authEnabled: true, username: user?.username ?? null, role: user ? userRole(user) : null };
     });
 

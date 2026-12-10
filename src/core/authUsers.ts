@@ -17,7 +17,8 @@ const GITIGNORE_ENTRY = '_meta/auth.yaml';
 
 /** Add a user, or set an existing user's password. Creates auth.yaml (with a random
  *  JWT secret) when there is none. A new user gets `options.role`, else admin when it is
- *  the first user and editor otherwise; an existing user's role changes only when given. */
+ *  the first user and editor otherwise; an existing user's role changes only when given,
+ *  and is always written out (a role-less legacy entry gets its implicit admin role). */
 export async function setUserPassword(
     dataDir: string,
     username: string,
@@ -35,9 +36,15 @@ export async function setUserPassword(
     const users = existing ? [...existing.users] : [];
     const index = users.findIndex(u => u.username === name);
     if (index >= 0) {
-        // A new password or role ends the user's existing sessions.
+        // A new password or role ends the user's existing sessions. Always write the role:
+        // a legacy entry without one keeps its implicit role (admin).
         const tokenVersion = (users[index].token_version ?? 0) + 1;
-        users[index] = { ...users[index], password_hash: passwordHash, token_version: tokenVersion, ...(options.role ? { role: options.role } : {}) };
+        users[index] = {
+            ...users[index],
+            password_hash: passwordHash,
+            token_version: tokenVersion,
+            role: options.role ?? userRole(users[index]),
+        };
     } else {
         const role = options.role ?? (users.length === 0 ? 'admin' : 'editor');
         users.push({ username: name, password_hash: passwordHash, role });

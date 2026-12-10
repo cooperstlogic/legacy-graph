@@ -83,6 +83,68 @@ test.describe('Roles on a self-hosted instance', () => {
         expect(story.metadata.assets ?? []).not.toContain(filename);
     });
 
+    test('a viewer opening /stories/new sees not found, not an empty page', async ({ page }) => {
+        await signInAs(page, AUTH_E2E_VIEWER, '/stories/new');
+        await expect(page.getByText('Story not found.')).toBeVisible();
+        await expect(page.getByPlaceholder('Story title…')).toHaveCount(0);
+    });
+
+    test("an editor's Discard on a new story says uploads stay in the gallery", async ({ page }) => {
+        await signInAs(page, AUTH_E2E_EDITOR, '/stories/new');
+        await page.getByRole('button', { name: 'Discard' }).click();
+        const dialog = page.getByRole('dialog');
+        await expect(dialog).toContainText('uploaded images stay in the asset gallery');
+        await expect(dialog).not.toContainText('will be deleted');
+        await dialog.getByRole('button', { name: 'Keep editing' }).click();
+    });
+
+    test("an admin's Delete file says when the file was kept because it is still used", async ({ page }) => {
+        await signInAs(page, AUTH_E2E_USER);
+        const created = await page.request.post(`${BASE}/api/stories`, { data: { title: 'Admin shared photo story', content: '' } });
+        expect(created.status()).toBe(201);
+        const id = (await created.json()).id as string;
+        const upload = await page.request.put(`${BASE}/api/stories/${id}/media`, {
+            multipart: { file: { name: 'shared.png', mimeType: 'image/png', buffer: PNG_1PX } },
+        });
+        expect(upload.status()).toBe(200);
+        const filename = (await upload.json()).metadata.assets[0] as string;
+        const person = await page.request.post(`${BASE}/api/people`, {
+            data: { names: [{ first: 'Photo', last: 'Holder', primary: true }], sex: 'U', assets: [filename] },
+        });
+        expect(person.status()).toBe(201);
+        const personId = (await person.json()).id as string;
+
+        try {
+            await page.goto(`/stories/${id}?mode=edit`);
+            const thumb = page.getByRole('button', { name: 'Remove photo' });
+            await thumb.locator('..').hover();
+            await thumb.click();
+            await page.getByRole('dialog').getByRole('button', { name: 'Delete file' }).click();
+            await expect(page.getByText('Photo removed from story. The file is still used elsewhere, so it was kept.')).toBeVisible();
+            expect(await page.getByText('Photo deleted').count()).toBe(0);
+            expect((await page.request.get(`${BASE}/assets/${filename}`)).status()).toBe(200);
+        } finally {
+            await page.request.delete(`${BASE}/api/people/${personId}`);
+            await page.request.delete(`${BASE}/api/stories/${id}`);
+        }
+    });
+
+    test('a refused GEDCOM import shows only the permission toast', async ({ page }) => {
+        await signInAs(page, AUTH_E2E_USER, '/settings');
+        await page.route('**/api/import/gedcom', (route) => route.fulfill({
+            status: 403, json: { error: "You don't have permission to do that", code: 'FORBIDDEN' },
+        }));
+        await page.locator('input[type="file"][accept=".ged"]').setInputFiles({
+            name: 'refused.ged', mimeType: 'text/plain', buffer: Buffer.from('0 HEAD\n0 TRLR\n'),
+        });
+        await page.getByRole('radio', { name: 'Add to existing people' }).click();
+        await page.getByRole('button', { name: 'Import File' }).click();
+        await page.getByRole('button', { name: 'Yes, Import' }).click();
+        await expect(page.getByText("You don't have permission to do that.")).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Import File' })).toBeEnabled();
+        expect(await page.getByText("You don't have permission to do that", { exact: true }).count()).toBe(0);
+    });
+
     test('a refused save shows only the permission toast', async ({ page }) => {
         await signInAs(page, AUTH_E2E_EDITOR, `/people/${PERSON}`);
         await page.route(`**/api/people/${PERSON}`, (route) => route.request().method() === 'PUT'
