@@ -234,6 +234,17 @@ export function EventEditorDialog({
     const [deleteAssetTarget, setDeleteAssetTarget] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const uploadEventMedia = useUploadEventMedia();
+    // A save waits in the client's write queue until the upload finishes, then goes out with
+    // events built before it, silently dropping the upload's link. Applies to any event of this
+    // person, so it holds even when the pending upload is for another event.
+    const uploading = uploadEventMedia.isPending;
+    // The event the dialog shows now: an upload that settles after the dialog was closed or
+    // switched to another event must not add its file to that event's form.
+    const openEventIdRef = useRef<string | undefined>(undefined);
+    const existingEventId = existingEvent?.id as string | undefined;
+    useEffect(() => {
+        openEventIdRef.current = isOpen ? existingEventId : undefined;
+    }, [isOpen, existingEventId]);
     const deleteGalleryAsset = useDeleteGalleryAsset();
     const { isAdmin } = usePermissions();
 
@@ -701,8 +712,11 @@ export function EventEditorDialog({
                                             uploadEventMedia.mutate(
                                                 { personId, eventId, file },
                                                 {
-                                                    onSuccess: (result) => {
-                                                        setEventAssets((prev) => [...prev, result.filename]);
+                                                    onSuccess: (result, variables) => {
+                                                        if (openEventIdRef.current === variables.eventId) {
+                                                            setEventAssets((prev) => prev.includes(result.filename)
+                                                                ? prev : [...prev, result.filename]);
+                                                        }
                                                         toast.success('File attached.');
                                                     },
                                                     onError: (error) => toastFailure('Upload failed.', error),
@@ -757,7 +771,7 @@ export function EventEditorDialog({
                             size="sm"
                             className="mr-auto"
                             onClick={handleDeleteEvent}
-                            disabled={savingPerson}
+                            disabled={savingPerson || uploading}
                         >
                             <Trash2 className="h-3.5 w-3.5 mr-1" />
                             Delete Event
@@ -767,8 +781,10 @@ export function EventEditorDialog({
                     <Button
                         onClick={handleSave}
                         size="sm"
-                        disabled={savingPerson || (!!date.trim() && parseToISO(date) === null)}
-                        title={!!date.trim() && parseToISO(date) === null ? 'Fix the date before saving' : undefined}
+                        disabled={savingPerson || uploading || (!!date.trim() && parseToISO(date) === null)}
+                        title={uploading
+                            ? 'Wait for the upload to finish'
+                            : !!date.trim() && parseToISO(date) === null ? 'Fix the date before saving' : undefined}
                     >
                         {savingPerson ? 'Saving…' : isEdit ? 'Update' : 'Add Event'}
                     </Button>
@@ -791,7 +807,7 @@ export function EventEditorDialog({
                         variant="destructive"
                         size="sm"
                         onClick={handleConfirmDelete}
-                        disabled={savingPerson}
+                        disabled={savingPerson || uploading}
                     >
                         {savingPerson ? 'Deleting…' : 'Delete Event'}
                     </Button>
@@ -829,7 +845,7 @@ export function EventEditorDialog({
                         <Button
                             variant="outline"
                             size="sm"
-                            disabled={savingPerson}
+                            disabled={savingPerson || uploading}
                             onClick={() => {
                                 const fn = deleteAssetTarget;
                                 const idx = visibleEventAssets.indexOf(fn);

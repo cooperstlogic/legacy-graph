@@ -417,6 +417,19 @@ export const useUploadEventMedia = () => {
     return useMutation({
         mutationFn: ({ personId, eventId, file }: { personId: string; eventId: string; file: File }) =>
             uploadEventMedia(personId, eventId, file),
+        onSuccess: (data, variables) => {
+            // syncCachedVersions has already moved the cached version to this write's. Put the
+            // write's events in the cache with it, so a save built from the cache before the
+            // refetch lands still includes the upload instead of passing If-Match and dropping it.
+            queryClient.setQueriesData<PersonDetail>({ queryKey: ['person', variables.personId] }, (old) =>
+                old && data._version && old._version === data._version
+                    ? {
+                        ...old,
+                        events: data.events as PersonDetail['events'],
+                        assets: old.assets.includes(data.filename) ? old.assets : [...old.assets, data.filename],
+                    }
+                    : old);
+        },
         onSettled: (_data, _error, variables) => {
             queryClient.invalidateQueries({ queryKey: ['person', variables.personId] });
             queryClient.invalidateQueries({ queryKey: ['assets'] });

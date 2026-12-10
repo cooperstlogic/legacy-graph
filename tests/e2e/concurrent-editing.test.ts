@@ -162,6 +162,170 @@ test.describe('Concurrent editing', () => {
         }
     });
 
+    test('event dialog: Update waits for an upload in flight, then keeps the file on the event', async ({ page, request }) => {
+        const res = await request.post(`${API}/people`, {
+            data: {
+                names: [{ first: 'Slow', last: 'Upload', primary: true }], sex: 'U',
+                events: [{ type: 'birth', date: '1900' }],
+            },
+        });
+        const ownId = (await res.json()).id as string;
+        // Hold the event-media upload until the test releases it
+        let release!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        await page.route('**/api/people/*/events/*/media', async route => {
+            await held;
+            // The page may be gone by then if the test failed first
+            await route.continue().catch(() => {});
+        });
+        try {
+            await page.goto(`/people/${ownId}`);
+            await page.getByTitle('Edit birth event').click();
+            const dialog = page.getByRole('dialog');
+            const update = dialog.getByRole('button', { name: 'Update' });
+            const deleteEvent = dialog.getByRole('button', { name: 'Delete Event' });
+            await expect(update).toBeEnabled();
+
+            await dialog.locator('input[type="file"]').setInputFiles({
+                name: 'slow-upload.png',
+                mimeType: 'image/png',
+                buffer: Buffer.from(
+                    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+                    'base64',
+                ),
+            });
+            await expect(dialog.getByText('Uploading…')).toBeVisible();
+            // A save now would wait for the upload, then send events built without the file, dropping its link
+            await expect(update).toBeDisabled();
+            await expect(deleteEvent).toBeDisabled();
+
+            release();
+            await expect(page.getByText('File attached.')).toBeVisible();
+            await expect(update).toBeEnabled();
+            await update.click();
+            await expect(page.getByText('Event updated.')).toBeVisible();
+
+            const person = await getJson(request, `/people/${ownId}`);
+            const birth = (person.events as Array<{ type: string; assets: string[] }>).find(e => e.type === 'birth');
+            expect(birth?.assets).toHaveLength(1);
+            expect(birth?.assets[0]).toMatch(/^slow-upload/);
+        } finally {
+            release();
+            await page.unroute('**/api/people/*/events/*/media');
+            const person = await getJson(request, `/people/${ownId}`);
+            for (const asset of person.assets as string[]) {
+                await request.delete(`${API}/people/${ownId}/media/${asset}?permanent=true`);
+            }
+            await request.delete(`${API}/people/${ownId}`);
+        }
+    });
+
+    /** A 1×1 PNG for event-media uploads. */
+    const tinyPng = (name: string) => ({
+        name,
+        mimeType: 'image/png',
+        buffer: Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+            'base64',
+        ),
+    });
+
+    async function deletePersonAndMedia(request: APIRequestContext, id: string) {
+        const res = await request.get(`${API}/people/${id}`);
+        if (res.ok()) {
+            for (const asset of (await res.json()).assets as string[]) {
+                await request.delete(`${API}/people/${id}/media/${asset}?permanent=true`);
+            }
+        }
+        await request.delete(`${API}/people/${id}`);
+    }
+
+    test('event dialog: an upload that finishes after switching events stays on the event it was for', async ({ page, request }) => {
+        const res = await request.post(`${API}/people`, {
+            data: {
+                names: [{ first: 'Switch', last: 'Events', primary: true }], sex: 'U',
+                events: [{ type: 'birth', date: '1900' }, { type: 'death', date: '1980' }],
+            },
+        });
+        const ownId = (await res.json()).id as string;
+        let release!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        await page.route('**/api/people/*/events/*/media', async route => {
+            await held;
+            await route.continue().catch(() => {});
+        });
+        try {
+            await page.goto(`/people/${ownId}`);
+            await page.getByTitle('Edit birth event').click();
+            const dialog = page.getByRole('dialog');
+            await dialog.locator('input[type="file"]').setInputFiles(tinyPng('switch-upload.png'));
+            await expect(dialog.getByText('Uploading…')).toBeVisible();
+            await dialog.getByRole('button', { name: 'Cancel' }).click();
+            await expect(dialog).toBeHidden();
+
+            await page.getByTitle('Edit death event').click();
+            const update = dialog.getByRole('button', { name: 'Update' });
+            // Any save built from the cached events now would drop the upload from the birth event
+            await expect(update).toBeDisabled();
+            release();
+            await expect(page.getByText('File attached.')).toBeVisible();
+            await expect(update).toBeEnabled();
+            await expect(dialog.locator('img[alt^="switch-upload"]')).toHaveCount(0);
+            await update.click();
+            await expect(page.getByText('Event updated.')).toBeVisible();
+
+            const person = await getJson(request, `/people/${ownId}`);
+            const events = person.events as Array<{ type: string; assets: string[] }>;
+            expect(events.find(e => e.type === 'death')?.assets).toEqual([]);
+            expect(events.find(e => e.type === 'birth')?.assets).toEqual([expect.stringMatching(/^switch-upload/)]);
+        } finally {
+            release();
+            await page.unroute('**/api/people/*/events/*/media');
+            await deletePersonAndMedia(request, ownId);
+        }
+    });
+
+    test('event dialog: reopening an event right after its upload, before the person refetches, keeps the file', async ({ page, request }) => {
+        const res = await request.post(`${API}/people`, {
+            data: {
+                names: [{ first: 'Stale', last: 'Refetch', primary: true }], sex: 'U',
+                events: [{ type: 'birth', date: '1900' }],
+            },
+        });
+        const ownId = (await res.json()).id as string;
+        // Hold the person refetch that follows the upload, so the cache still has the pre-upload events
+        let release!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        const isPersonGet = (url: URL) => url.pathname === `/api/people/${ownId}`;
+        try {
+            await page.goto(`/people/${ownId}`);
+            await page.getByTitle('Edit birth event').click();
+            const dialog = page.getByRole('dialog');
+            await page.route(isPersonGet, async route => {
+                if (route.request().method() !== 'GET') return route.fallback();
+                await held;
+                await route.continue().catch(() => {});
+            });
+            await dialog.locator('input[type="file"]').setInputFiles(tinyPng('refetch-upload.png'));
+            await expect(page.getByText('File attached.')).toBeVisible();
+            await dialog.getByRole('button', { name: 'Cancel' }).click();
+            await expect(dialog).toBeHidden();
+
+            await page.getByTitle('Edit birth event').click();
+            await expect(dialog.locator('img[alt^="refetch-upload"]')).toHaveCount(1);
+            await dialog.getByRole('button', { name: 'Update' }).click();
+            await expect(page.getByText('Event updated.')).toBeVisible();
+
+            const person = await getJson(request, `/people/${ownId}`);
+            const birth = (person.events as Array<{ type: string; assets: string[] }>).find(e => e.type === 'birth');
+            expect(birth?.assets).toEqual([expect.stringMatching(/^refetch-upload/)]);
+        } finally {
+            release();
+            await page.unroute(isPersonGet);
+            await deletePersonAndMedia(request, ownId);
+        }
+    });
+
     test('notebook save after someone else saved keeps the editor open and offers Overwrite', async ({ page, request }) => {
         const res = await request.post(`${API}/people`, {
             data: { names: [{ first: 'Shared', last: 'Notebook', primary: true }], sex: 'U' },
