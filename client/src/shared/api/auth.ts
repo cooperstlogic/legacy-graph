@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { throwApiError } from './errors';
 
 export type Role = 'viewer' | 'editor' | 'admin';
 
@@ -122,4 +123,55 @@ export function withUnauthorizedReporting(
 export function installUnauthorizedReporting(onUnauthorized: () => void, onForbidden?: () => void) {
     const wrapped = withUnauthorizedReporting(window.fetch.bind(window), onUnauthorized, onForbidden);
     window.fetch = (input, init) => wrapped(input, init);
+}
+
+// ── Accounts (SPECIFICATION.md §7.3 User management) ────────────────────────────────
+
+export interface ManagedUser {
+    username: string;
+    role: Role;
+    email: string | null;
+}
+
+export const USERS_QUERY_KEY = ['auth', 'users'] as const;
+
+async function sendJson<T>(url: string, method: string, body?: unknown): Promise<T> {
+    const res = await fetch(url, {
+        method,
+        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!res.ok) await throwApiError(res);
+    return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+export function useUsers(enabled: boolean) {
+    return useQuery({
+        queryKey: USERS_QUERY_KEY,
+        queryFn: async () => (await sendJson<{ users: ManagedUser[] }>('/api/users', 'GET')).users,
+        enabled,
+    });
+}
+
+function useUsersMutation<V>(fn: (vars: V) => Promise<unknown>) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: fn,
+        onSettled: () => queryClient.invalidateQueries({ queryKey: USERS_QUERY_KEY }),
+    });
+}
+
+export const useAddUser = () => useUsersMutation((v: { username: string; password: string; role: Role; email?: string }) =>
+    sendJson('/api/users', 'POST', v));
+
+export const useUpdateUser = () => useUsersMutation(({ username, ...changes }: { username: string; role?: Role; password?: string; email?: string | null }) =>
+    sendJson(`/api/users/${encodeURIComponent(username)}`, 'PATCH', changes));
+
+export const useRemoveUser = () => useUsersMutation((username: string) =>
+    sendJson(`/api/users/${encodeURIComponent(username)}`, 'DELETE'));
+
+export function useChangePassword() {
+    return useMutation({
+        mutationFn: (v: { currentPassword: string; newPassword: string }) => sendJson('/api/auth/password', 'POST', v),
+    });
 }

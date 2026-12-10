@@ -1,5 +1,6 @@
-import { test, expect, type Page } from '@playwright/test';
-import { AUTH_E2E_PASSWORD, AUTH_E2E_USER, AUTH_E2E_EDITOR, AUTH_E2E_VIEWER } from './authFixture';
+import { test, expect } from '@playwright/test';
+import { AUTH_E2E_USER, AUTH_E2E_EDITOR, AUTH_E2E_VIEWER } from './authFixture';
+import { signInAs } from './authSession';
 
 // Roles on the self-hosted instance (:3001, see self-hosted-login.test.ts).
 const BASE = 'http://localhost:3001';
@@ -7,30 +8,11 @@ const PERSON = 'N_graph-parent-bgp58m84';
 // 1×1 transparent PNG
 const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 
-// One sign-in per user for the whole file: the login route allows 10 per minute per IP,
-// shared with self-hosted-login.test.ts.
-const sessionCookies = new Map<string, { name: string; value: string; url: string }>();
-
-async function signIn(page: Page, username: string, path = '/people') {
-    let cookie = sessionCookies.get(username);
-    if (!cookie) {
-        const res = await page.request.post(`${BASE}/api/auth/login`, { data: { username, password: AUTH_E2E_PASSWORD } });
-        expect(res.status()).toBe(200);
-        const token = /token=([^;]+)/.exec(res.headers()['set-cookie'] ?? '')?.[1];
-        expect(token).toBeTruthy();
-        cookie = { name: 'token', value: token!, url: BASE };
-        sessionCookies.set(username, cookie);
-    }
-    await page.context().addCookies([cookie]);
-    await page.goto(path);
-    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
-}
-
 test.describe('Roles on a self-hosted instance', () => {
     test.use({ baseURL: BASE });
 
     test('a viewer can read but sees no editing controls', async ({ page }) => {
-        await signIn(page, AUTH_E2E_VIEWER);
+        await signInAs(page, AUTH_E2E_VIEWER);
         await expect(page.getByText('Graph Parent').first()).toBeVisible();
         await expect(page.getByRole('button', { name: 'New Person' })).toHaveCount(0);
 
@@ -49,7 +31,7 @@ test.describe('Roles on a self-hosted instance', () => {
     });
 
     test('a viewer that tries to write gets a 403 and a toast', async ({ page }) => {
-        await signIn(page, AUTH_E2E_VIEWER);
+        await signInAs(page, AUTH_E2E_VIEWER);
         const status = await page.evaluate(async () => (await fetch('/api/people', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -60,7 +42,7 @@ test.describe('Roles on a self-hosted instance', () => {
     });
 
     test('an editor can edit but not use admin-only controls', async ({ page }) => {
-        await signIn(page, AUTH_E2E_EDITOR);
+        await signInAs(page, AUTH_E2E_EDITOR);
         await expect(page.getByRole('button', { name: 'New Person' })).toBeVisible();
 
         await page.goto(`/people/${PERSON}`);
@@ -78,7 +60,7 @@ test.describe('Roles on a self-hosted instance', () => {
     });
 
     test('an editor removes a story photo without deleting the file', async ({ page }) => {
-        await signIn(page, AUTH_E2E_EDITOR);
+        await signInAs(page, AUTH_E2E_EDITOR);
         const created = await page.request.post(`${BASE}/api/stories`, { data: { title: 'Editor photo story', content: '' } });
         expect(created.status()).toBe(201);
         const id = (await created.json()).id as string;
@@ -102,13 +84,13 @@ test.describe('Roles on a self-hosted instance', () => {
     });
 
     test('a viewer opening /stories/new sees not found, not an empty page', async ({ page }) => {
-        await signIn(page, AUTH_E2E_VIEWER, '/stories/new');
+        await signInAs(page, AUTH_E2E_VIEWER, '/stories/new');
         await expect(page.getByText('Story not found.')).toBeVisible();
         await expect(page.getByPlaceholder('Story title…')).toHaveCount(0);
     });
 
     test("an editor's Discard on a new story says uploads stay in the gallery", async ({ page }) => {
-        await signIn(page, AUTH_E2E_EDITOR, '/stories/new');
+        await signInAs(page, AUTH_E2E_EDITOR, '/stories/new');
         await page.getByRole('button', { name: 'Discard' }).click();
         const dialog = page.getByRole('dialog');
         await expect(dialog).toContainText('uploaded images stay in the asset gallery');
@@ -117,7 +99,7 @@ test.describe('Roles on a self-hosted instance', () => {
     });
 
     test("an admin's Delete file says when the file was kept because it is still used", async ({ page }) => {
-        await signIn(page, AUTH_E2E_USER);
+        await signInAs(page, AUTH_E2E_USER);
         const created = await page.request.post(`${BASE}/api/stories`, { data: { title: 'Admin shared photo story', content: '' } });
         expect(created.status()).toBe(201);
         const id = (await created.json()).id as string;
@@ -148,7 +130,7 @@ test.describe('Roles on a self-hosted instance', () => {
     });
 
     test('a refused GEDCOM import shows only the permission toast', async ({ page }) => {
-        await signIn(page, AUTH_E2E_USER, '/settings');
+        await signInAs(page, AUTH_E2E_USER, '/settings');
         await page.route('**/api/import/gedcom', (route) => route.fulfill({
             status: 403, json: { error: "You don't have permission to do that", code: 'FORBIDDEN' },
         }));
@@ -164,7 +146,7 @@ test.describe('Roles on a self-hosted instance', () => {
     });
 
     test('a refused save shows only the permission toast', async ({ page }) => {
-        await signIn(page, AUTH_E2E_EDITOR, `/people/${PERSON}`);
+        await signInAs(page, AUTH_E2E_EDITOR, `/people/${PERSON}`);
         await page.route(`**/api/people/${PERSON}`, (route) => route.request().method() === 'PUT'
             ? route.fulfill({ status: 403, json: { error: "You don't have permission to do that", code: 'FORBIDDEN' } })
             : route.continue());
@@ -185,7 +167,7 @@ test.describe('Roles on a self-hosted instance', () => {
     });
 
     test('GEDCOM import falls back to additive when the user loses admin', async ({ page }) => {
-        await signIn(page, AUTH_E2E_USER, '/settings');
+        await signInAs(page, AUTH_E2E_USER, '/settings');
         await expect(page.getByRole('radio', { name: /Replace existing people/ })).toBeChecked();
 
         // The role drops while the page is open; a 403 makes the client re-check the session

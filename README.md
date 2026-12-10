@@ -298,6 +298,11 @@ in replace mode, Force Rebuild, deleting people, and deleting asset files. The f
 admin and later ones are editors unless you pass `--role`; users in an `auth.yaml` written
 before roles existed are admins.
 
+Once you're signed in as an admin, **Settings → Users** lists everyone and lets you add users,
+change roles, reset passwords and remove users, without a restart. Everyone can change their own
+password under **Settings → Account**. Each person's edits are committed to git under their own
+name (set an optional `email` per user in `auth.yaml`, or in the Add user dialog).
+
 This creates `$DATA_DIR/_meta/auth.yaml` with a random session secret and a bcrypt hash, readable
 by you only, and adds it to the data folder's `.gitignore` so secrets never reach git history.
 The first user turns login on, which takes effect when you restart the server. After that, a

@@ -1,0 +1,64 @@
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { KeyRound } from 'lucide-react';
+import { Button } from '@/shared/ui/button';
+import { Input } from '@/shared/ui/input';
+import { Label } from '@/shared/ui/label';
+import { useChangePassword, useSession } from '@/shared/api/auth';
+
+const MIN_PASSWORD_LENGTH = 12;
+
+/** Change your own password (any signed-in user). Other sessions end; this one stays. */
+export function AccountPanel() {
+    const { data: session } = useSession();
+    const changePassword = useChangePassword();
+    const [current, setCurrent] = useState('');
+    const [next, setNext] = useState('');
+    const [repeat, setRepeat] = useState('');
+    const [error, setError] = useState<string | null>(null);
+
+    if (!session?.authEnabled || !session.username) return null;
+
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        setError(null);
+        if (next.length < MIN_PASSWORD_LENGTH) return setError(`The new password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+        if (next !== repeat) return setError('The new passwords do not match.');
+        changePassword.mutate({ currentPassword: current, newPassword: next }, {
+            onSuccess: () => {
+                setCurrent(''); setNext(''); setRepeat('');
+                toast.success('Password changed. Your other sessions have been signed out.');
+            },
+            onError: (err) => setError(err instanceof Error ? err.message : 'Could not change the password.'),
+        });
+    };
+
+    return (
+        <div className="space-y-4 border-t border-border pt-6">
+            <h2 className="text-lg font-semibold flex items-center gap-2">
+                <KeyRound className="h-5 w-5" /> Account
+            </h2>
+            <p className="text-sm text-muted-foreground">
+                Signed in as <span className="font-medium text-foreground">{session.username}</span> ({session.role}).
+            </p>
+            <form onSubmit={submit} className="grid gap-3 max-w-sm" aria-label="Change password">
+                <div className="grid gap-1.5">
+                    <Label htmlFor="current-password">Current password</Label>
+                    <Input id="current-password" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+                </div>
+                <div className="grid gap-1.5">
+                    <Label htmlFor="new-password">New password</Label>
+                    <Input id="new-password" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
+                </div>
+                <div className="grid gap-1.5">
+                    <Label htmlFor="repeat-password">Repeat new password</Label>
+                    <Input id="repeat-password" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
+                </div>
+                {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                <Button type="submit" className="justify-self-start" disabled={!current || !next || changePassword.isPending}>
+                    Change password
+                </Button>
+            </form>
+        </div>
+    );
+}

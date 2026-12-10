@@ -1,11 +1,12 @@
 // src/core/AuthStore.ts — the live /_meta/auth.yaml (SPECIFICATION.md §7.3 Session revocation)
 //
-// Holds the auth config the server enforces. Changes made on disk (the CLI, a hand edit)
-// are picked up by `refresh`, which re-reads the file before each use and applies it when
-// its contents changed. An invalid file is ignored, and a deleted one never turns auth off
-// while the server runs.
+// Holds the auth config the server enforces. Changes made through the API go through
+// `update`; changes made on disk (the CLI, a hand edit) are picked up by `refresh`, which
+// re-reads the file before each use and applies it when its contents changed. An invalid
+// file is ignored, and a deleted one never turns auth off while the server runs.
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { Mutex } from 'async-mutex';
 import { loadAuthConfig } from '../api/middleware/auth';
 import { dumpYaml, loadYaml } from './yaml';
 import { AuthConfigSchema, type AuthConfig, type AuthUser } from '../schemas/AuthSchema';
@@ -24,6 +25,14 @@ export async function writeAuthFile(dataDir: string, config: AuthConfig): Promis
     await fs.chmod(authPath, 0o600);
 }
 
+/** auth.yaml on disk is invalid: a change through the API would overwrite it. */
+export class AuthFileInvalidError extends Error {
+    constructor() {
+        super('auth.yaml on the server is not valid. Fix or restore the file, then try again.');
+        this.name = 'AuthFileInvalidError';
+    }
+}
+
 async function readRaw(file: string): Promise<string | null> {
     try {
         return await fs.readFile(file, 'utf-8');
@@ -35,6 +44,9 @@ async function readRaw(file: string): Promise<string | null> {
 export class AuthStore {
     private inFlight: Promise<void> | null = null;
     private queued: Promise<void> | null = null;
+    private readonly writeLock = new Mutex();
+    /** The file on disk failed to load (we keep enforcing the last valid config). */
+    private fileInvalid = false;
 
     private constructor(
         private readonly dataDir: string,
@@ -84,10 +96,30 @@ export class AuthStore {
         if (raw === null || raw === this.raw) return;
         try {
             this.current = AuthConfigSchema.parse(loadYaml(raw));
+            this.fileInvalid = false;
         } catch (err) {
             console.error(`[Auth] Ignoring invalid ${authFilePath(this.dataDir)}; keeping the last valid config:`,
                 err instanceof Error ? err.message : err);
+            this.fileInvalid = true;
         }
         this.raw = raw; // an invalid file is logged once, until it changes again
+    }
+
+    /**
+     * Change the config: serialized, applied to the latest file on disk, written and
+     * enforced at once. `change` may throw to abort without writing. Refused with
+     * AuthFileInvalidError while the file on disk is invalid, so a hand edit in progress
+     * is never overwritten with the last valid config.
+     */
+    async update<T>(change: (config: AuthConfig) => Promise<{ config: AuthConfig; result: T }>): Promise<T> {
+        return this.writeLock.runExclusive(async () => {
+            await this.refresh();
+            if (this.fileInvalid) throw new AuthFileInvalidError();
+            const { config, result } = await change(this.current);
+            await writeAuthFile(this.dataDir, config);
+            this.current = config;
+            this.raw = await readRaw(authFilePath(this.dataDir));
+            return result;
+        });
     }
 }
