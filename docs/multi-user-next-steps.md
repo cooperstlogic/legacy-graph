@@ -24,5 +24,6 @@ Verified while finishing 5.9 (also in PROGRESS.md):
 
 Resolved since: editors could already only detach story media (deleting the files is admin-only,
 see SPECIFICATION.md §7.3); `PUT /api/people/:id` and every other person write now write the
-schema-parsed person; and the event dialog no longer saves while an upload to the event is in
-flight (see Known Bugs in PROGRESS.md).
+schema-parsed person; and saving an event during or right after an upload to it no longer drops
+the upload's link (the dialog waits for the upload, and the cache gets the upload's events; see
+Known Bugs in PROGRESS.md).

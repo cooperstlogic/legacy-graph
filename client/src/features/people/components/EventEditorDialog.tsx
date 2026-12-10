@@ -234,9 +234,17 @@ export function EventEditorDialog({
     const [deleteAssetTarget, setDeleteAssetTarget] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const uploadEventMedia = useUploadEventMedia();
-    // A save during an event-media upload would send this event without the new file, against
-    // the version from before the upload (a 409 about our own write; Overwrite drops the link).
+    // A save waits in the client's write queue until the upload finishes, then goes out with
+    // events built before it, silently dropping the upload's link. Applies to any event of this
+    // person, so it holds even when the pending upload is for another event.
     const uploading = uploadEventMedia.isPending;
+    // The event the dialog shows now: an upload that settles after the dialog was closed or
+    // switched to another event must not add its file to that event's form.
+    const openEventIdRef = useRef<string | undefined>(undefined);
+    const existingEventId = existingEvent?.id as string | undefined;
+    useEffect(() => {
+        openEventIdRef.current = isOpen ? existingEventId : undefined;
+    }, [isOpen, existingEventId]);
     const deleteGalleryAsset = useDeleteGalleryAsset();
     const { isAdmin } = usePermissions();
 
@@ -704,8 +712,11 @@ export function EventEditorDialog({
                                             uploadEventMedia.mutate(
                                                 { personId, eventId, file },
                                                 {
-                                                    onSuccess: (result) => {
-                                                        setEventAssets((prev) => [...prev, result.filename]);
+                                                    onSuccess: (result, variables) => {
+                                                        if (openEventIdRef.current === variables.eventId) {
+                                                            setEventAssets((prev) => prev.includes(result.filename)
+                                                                ? prev : [...prev, result.filename]);
+                                                        }
                                                         toast.success('File attached.');
                                                     },
                                                     onError: (error) => toastFailure('Upload failed.', error),
