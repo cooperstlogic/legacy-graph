@@ -44,7 +44,8 @@ export async function gedcomRoutes(server: FastifyInstance) {
                 if (part.type === 'field' && part.fieldname === 'mode') {
                     mode = part.value as string;
                 } else if (part.type === 'file' && part.fieldname === 'file') {
-                    if (part.filename) importName = path.basename(part.filename);
+                    // win32 basename strips both / and \\ (a browser may send a Windows path)
+                    if (part.filename) importName = path.win32.basename(part.filename);
                     for await (const chunk of part.file) {
                         chunks.push(chunk);
                     }
@@ -123,10 +124,10 @@ export async function gedcomRoutes(server: FastifyInstance) {
                     throw err;
                 });
                 await fs.mkdir(peopleDir, { recursive: true });
+                // Delete and stage each removal (files the import writes again are committed
+                // as changes); refused if a full restore ran since this request started
                 const removed = existingYamls.filter(f => f.endsWith('.yaml'));
-                await Promise.all(removed.map(f => fs.unlink(path.join(peopleDir, f))));
-                // Stage the removals: files the import writes again are committed as changes
-                for (const f of removed) await txManager.removeFile(path.join('people', f), f);
+                for (const f of removed) await txManager.deleteFile(path.join('people', f), f);
 
                 peopleToWrite = result.people;
             }

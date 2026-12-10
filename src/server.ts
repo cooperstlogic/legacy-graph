@@ -160,9 +160,10 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     }
     const indexHtml = config.clientDist ? await readIndexHtml(config.clientDist) : undefined;
     // Who is writing, for git commit authors: opened before the auth guard, which fills
-    // in the username (SPECIFICATION.md §7.1 Commit Author).
+    // in the username (SPECIFICATION.md §7.1 Commit Author). It also records the repository
+    // epoch, so a request that started before a full restore cannot write after it (§7.2).
     server.addHook('onRequest', (_request, _reply, done) => {
-        runWithWriteContext({ username: null }, done);
+        runWithWriteContext({ username: null, repoEpoch: txManager.repoEpoch }, done);
     });
 
     if (authStore) {

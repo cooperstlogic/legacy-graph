@@ -6,7 +6,7 @@ import * as path from 'path';
 import * as v8 from 'v8';
 import type { AppInstance } from '../types';
 import {
-    commitDetail, deleteSnapshot, gitStatus, headOid, listCommits, listSnapshots, parsePage,
+    commitDetail, deleteSnapshot, gitStatus, headOid, isValidTagName, listCommits, listSnapshots, parsePage,
     resolveBlobAtCommit, resolveCommit,
 } from '../../core/GitHistory';
 import { loadYaml } from '../../core/yaml';
@@ -249,6 +249,7 @@ export async function systemRoutes(server: FastifyInstance) {
                 const version = await writePersonFile(services, id, loaded?.slim ?? null, person, requestUsername(request), {
                     kind: 'update_person',
                     subject: `${personDisplayName(person)} (restored from ${shortHash})`,
+                    target: id,
                 });
                 return { version, previous: loaded?.version ?? null };
             } catch (err) {
@@ -371,6 +372,13 @@ export async function systemRoutes(server: FastifyInstance) {
             return reply.status(400).send({
                 error: 'Snapshot name is required',
                 code: 'MISSING_NAME'
+            });
+        }
+        // The name becomes refs/tags/<name>: it must be a valid tag name, never a path
+        if (typeof name !== 'string' || !isValidTagName(name)) {
+            return reply.status(400).send({
+                error: 'Snapshot name must be a valid git tag name (no spaces, "..", or ~^:?*[\\)',
+                code: 'INVALID_NAME'
             });
         }
 

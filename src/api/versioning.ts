@@ -129,6 +129,7 @@ export async function writePersonFile(
     const why: OperationHint = hint ?? currentWriteContext()?.hint ?? {
         kind: 'update_person',
         subject: personDisplayName(person),
+        target: id,
         detail: changedPersonFields(oldSlim, person).join(', ') || undefined,
     };
     await txManager.writeFile(relativePath, text, label, undefined, why);

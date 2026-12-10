@@ -15,6 +15,11 @@ export interface OperationHint {
     kind: OperationKind;
     /** Who or what the operation is about: a person's name, a story title, a file name. */
     subject: string;
+    /**
+     * What the operation acts on, when the subject may not tell it apart (a person's or a
+     * story's id: two people can share a name). Writes are one operation only if it matches.
+     */
+    target?: string;
     /** What changed (comma-separated field names for `update_person`). */
     detail?: string;
     /** How many items (people imported for `import_gedcom`). */
@@ -26,6 +31,11 @@ export interface WriteContext {
     username: string | null;
     /** The operation the request performs, for commit messages. */
     hint?: OperationHint;
+    /**
+     * `TransactionManager.repoEpoch` when the request started. A request that started
+     * before a full-repo restore may not write after it (its data predates the restore).
+     */
+    repoEpoch?: number;
 }
 
 const storage = new AsyncLocalStorage<WriteContext>();

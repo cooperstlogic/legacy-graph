@@ -18,6 +18,7 @@ import {
 } from '../versioning';
 import { setOperationHint, type OperationHint } from '../../core/writeContext';
 import { fileHistory, parsePage } from '../../core/GitHistory';
+import { RepoChangedError, REPO_RESTORED } from '../../core/TransactionManager';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.heif', '.tiff', '.tif', '.svg']);
 const ALLOWED_EXTS = new Set([...IMAGE_EXTS, '.pdf', '.txt', '.md']);
@@ -232,7 +233,9 @@ export async function peopleRoutes(server: FastifyInstance) {
                 const year = personBirthYear(newPerson);
                 const subject = `${personDisplayName(newPerson)}${year ? ` (${year})` : ''}`;
                 version = await editCoordinator.runExclusive(relativePath, () =>
-                    writePerson(newPerson.id, null, newPerson, requestUsername(request), { kind: 'create_person', subject }));
+                    writePerson(newPerson.id, null, newPerson, requestUsername(request), {
+                        kind: 'create_person', subject, target: newPerson.id,
+                    }));
             } catch (writeError) {
                 // No file was written: take the person back out of the graph
                 if (graph.hasNode(newPerson.id)) graph.dropNode(newPerson.id);
@@ -243,6 +246,7 @@ export async function peopleRoutes(server: FastifyInstance) {
             setVersionHeaders(reply, version);
             return reply.status(201).send({ ...newPerson, _version: version });
         } catch (error: unknown) {
+            if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
             console.error('[API] Error creating person:', error);
             return reply.status(400).send({
                 error: 'Invalid person data',
@@ -316,6 +320,7 @@ export async function peopleRoutes(server: FastifyInstance) {
                 setVersionHeaders(reply, version, previous);
                 return { ...person, _version: version };
             } catch (error: unknown) {
+                if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
                 console.error('[API] Error updating person:', error);
                 return reply.status(400).send({
                     error: 'Invalid person data',
@@ -360,14 +365,16 @@ export async function peopleRoutes(server: FastifyInstance) {
             });
         }
 
-        setOperationHint({ kind: 'delete_person', subject: graphName(id) });
+        setOperationHint({ kind: 'delete_person', subject: graphName(id), target: id });
 
-        // Remove the YAML file
+        // Remove the YAML file and stage the deletion in git (in one step: refused, before
+        // anything is removed, if a full restore ran since this request started)
         const relativePath = path.join('people', `${id}.yaml`);
         try {
-            await fs.unlink(fullPath);
-        } catch {
-            // File may already be gone
+            await txManager.deleteFile(relativePath, id);
+        } catch (error: unknown) {
+            if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
+            throw error;
         }
 
         // Remove person's assets directory if it exists
@@ -391,9 +398,6 @@ export async function peopleRoutes(server: FastifyInstance) {
             graphEngine.emit('graph-updated');
         }
 
-        // Stage the deletion in git
-        await txManager.removeFile(relativePath, id);
-
         return { ok: true };
     });
 
@@ -410,7 +414,7 @@ export async function peopleRoutes(server: FastifyInstance) {
             });
         }
 
-        setOperationHint({ kind: 'upload_media', subject: graphName(id) });
+        setOperationHint({ kind: 'upload_media', subject: graphName(id), target: id });
 
         try {
             const data = await request.file();
@@ -530,7 +534,7 @@ export async function peopleRoutes(server: FastifyInstance) {
 
         // assets[] is client-supplied, so membership alone doesn't make the name safe to unlink
         const assetPath = safeChildPath(path.join(dataDir, 'assets'), filename);
-        setOperationHint({ kind: 'delete_media', subject: graphName(id) });
+        setOperationHint({ kind: 'delete_media', subject: graphName(id), target: id });
 
         // Unlink from person.assets[] and persist
         const unlinked = await editCoordinator.runExclusive(personKey(id), async () => {

@@ -1,5 +1,5 @@
 // Git history & recovery API (SPECIFICATION.md §7.2, Phase 5.8).
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import supertest from 'supertest';
 import git from 'isomorphic-git';
@@ -10,6 +10,7 @@ import bcrypt from 'bcryptjs';
 import * as yaml from 'js-yaml';
 import { createServer } from '../../src/server';
 import { createFixtureDataDir } from '../fixtures/fixtureDataDir';
+import type { AppInstance } from '../../src/api/types';
 
 const PASSWORD = 'git-history-test-password';
 
@@ -279,6 +280,22 @@ describe('Git history API', () => {
                 .set('Cookie', cookie.admin).expect(404);
             expect(await git.resolveRef({ fs, dir: dataDir, ref: 'refs/heads/master' })).toMatch(/^[0-9a-f]{40}$/);
         });
+
+        it('refuses snapshot names that are not valid tag names', async () => {
+            const target = path.join(dataDir, 'people', 'escaped.yaml');
+            for (const name of ['../../../people/escaped.yaml', 'has space', 'a..b', 'x.lock']) {
+                const res = await request.post('/api/system/snapshot').set('Cookie', cookie.editor).send({ name }).expect(400);
+                expect(res.body.code).toBe('INVALID_NAME');
+            }
+            expect(fs.existsSync(target)).toBe(false);
+        });
+
+        it('does not show an annotated tag object as a commit', async () => {
+            await request.post('/api/system/snapshot').set('Cookie', cookie.editor).send({ name: 'tag-object' }).expect(200);
+            const tagOid = await git.resolveRef({ fs, dir: dataDir, ref: 'refs/tags/tag-object' });
+            const res = await request.get(`/api/system/git-log/${tagOid}`).set('Cookie', cookie.viewer).expect(404);
+            expect(res.body.code).toBe('COMMIT_NOT_FOUND');
+        });
     });
 
     describe('GET /api/people/:id/history', () => {
@@ -409,6 +426,50 @@ describe('Git history API', () => {
             const top = await log('?limit=1');
             expect(top.commits[0].message).toBe('Add person: After Restore');
             await request.get(`/api/people/${id}`).set('Cookie', cookie.viewer).expect(200);
+        });
+
+        it('refuses an edit that was in flight when a full restore ran', async () => {
+            const id = await createPerson('Inflight', 'Restore');
+            await commitNow();
+            await request.post('/api/system/snapshot').set('Cookie', cookie.editor).send({ name: 'before-inflight' }).expect(200);
+            const file = path.join(dataDir, 'people', `${id}.yaml`);
+            const restoredText = fs.readFileSync(file, 'utf8');
+
+            // Hold the person's edit lock so the PUT is in flight (past the hydration guard)
+            const { editCoordinator } = (server as AppInstance).appServices;
+            let release!: () => void;
+            const gate = new Promise<void>(resolve => { release = resolve; });
+            let held!: () => void;
+            const holding = new Promise<void>(resolve => { held = resolve; });
+            const key = path.join('people', `${id}.yaml`);
+            const lock = editCoordinator.runExclusive(key, async () => { held(); await gate; });
+            await holding;
+            // Resolves when the PUT asks for the person's lock (it is then past the hydration guard)
+            let queued!: () => void;
+            const putQueued = new Promise<void>(resolve => { queued = resolve; });
+            const original = editCoordinator.runExclusive.bind(editCoordinator);
+            const spy = vi.spyOn(editCoordinator, 'runExclusive').mockImplementation((k, fn) => {
+                if (k === key) queued();
+                return original(k, fn);
+            });
+            const put = request.put(`/api/people/${id}`).set('Cookie', cookie.editor)
+                .send({ names: [{ first: 'Stale', last: 'Edit', primary: true }] })
+                .then(res => res);
+            await putQueued;
+            spy.mockRestore();
+
+            await request.post('/api/system/restore').set('Cookie', cookie.admin)
+                .send({ ref: 'before-inflight', scope: 'full', confirm: true }).expect(200);
+            await waitUntilReady();
+            release();
+            await lock;
+
+            const res = await put;
+            expect(res.status).toBe(409);
+            expect(res.body.code).toBe('REPO_RESTORED');
+            expect(fs.readFileSync(file, 'utf8')).toBe(restoredText);
+            const status = await request.get('/api/system/git-status').set('Cookie', cookie.viewer).expect(200);
+            expect(status.body).toMatchObject({ hasPending: false, dirty: false });
         });
     });
 });

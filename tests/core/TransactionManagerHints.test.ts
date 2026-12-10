@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import git from 'isomorphic-git';
-import { TransactionManager, type OperationHint } from '../../src/core/TransactionManager';
+import { RepoChangedError, TransactionManager, describeOperation, type OperationHint } from '../../src/core/TransactionManager';
 import { runWithWriteContext, setOperationHint } from '../../src/core/writeContext';
 
 describe('TransactionManager semantic commits', () => {
@@ -111,6 +111,45 @@ describe('TransactionManager semantic commits', () => {
         expect(await lastMessage()).toBe('Explicit');
     });
 
+    it('does not merge different people who share a name', async () => {
+        await write('people/a.yaml', { kind: 'update_person', subject: 'John Smith', target: 'N_a', detail: 'events' }, 'John Smith');
+        await write('people/b.yaml', { kind: 'update_person', subject: 'John Smith', target: 'N_b', detail: 'names' }, 'John Smith');
+        await tx.flush();
+        expect(await lastMessage()).toBe('Update 2 files: John Smith, John Smith');
+    });
+
+    it('keeps one operation’s files together when they share a target', async () => {
+        const hint: OperationHint = { kind: 'upload_media', subject: 'Johann Bach', target: 'N_jb' };
+        await write('_meta/assets.yaml', hint, 'asset index');
+        await write('people/jb.yaml', hint, 'Johann Bach');
+        await tx.flush();
+        expect(await lastMessage()).toBe('Upload photo for: Johann Bach');
+    });
+
+    it('names a person created and then edited in one batch as added', async () => {
+        await write('people/a.yaml', { kind: 'create_person', subject: 'Anna Bach (1701)', target: 'N_a' });
+        await write('people/a.yaml', { kind: 'update_person', subject: 'Anna Bach', target: 'N_a', detail: 'events' });
+        await tx.flush();
+        expect(await lastMessage()).toBe('Add person: Anna Bach (1701)');
+    });
+
+    it('names a story created and then edited in one batch as added', async () => {
+        await write('stories/v.md', { kind: 'create_story', subject: 'The Voyage', target: 'v' });
+        await write('stories/v.md', { kind: 'update_story', subject: 'The Voyage', target: 'v' });
+        await tx.flush();
+        expect(await lastMessage()).toBe('Add story: The Voyage');
+    });
+
+    it('keeps a commit message on one line whatever the subject holds', async () => {
+        expect(describeOperation({ kind: 'create_story', subject: 'The\nVoyage\r\n  Home\t' })).toBe('Add story: The Voyage Home');
+        expect(describeOperation({ kind: 'update_person', subject: 'Anna', detail: 'events,\nnames' }))
+            .toBe('Update person: Anna — events, names');
+        await write('people/a.yaml', { kind: 'update_person', subject: 'Anna\nBach' });
+        await tx.flush();
+        const [full] = (await git.log({ fs, dir, depth: 1 })).map(c => c.commit.message);
+        expect(full.trim()).toBe('Update person: Anna Bach');
+    });
+
     describe('getPendingLabels', () => {
         it('lists the labels of queued writes once each, until they are committed', async () => {
             expect(tx.getPendingLabels()).toEqual([]);
@@ -158,6 +197,19 @@ describe('TransactionManager semantic commits', () => {
             const log = await git.log({ fs, dir });
             const byAuthor = Object.fromEntries(log.map(c => [c.commit.author.name, c.commit.message.trim()]));
             expect(byAuthor).toEqual({ alice: 'Update 1 file: A', bob: 'Import 1 person from bob.ged' });
+        });
+
+        it('stamps only the writes the current request queued', async () => {
+            // The same user edits a story, then starts an import within the debounce window
+            await runWithWriteContext({ username: 'bob' }, async () => {
+                await tx.writeFile('stories/s.md', 's', 'story s', undefined, { kind: 'update_story', subject: 'S' });
+            });
+            await runWithWriteContext({ username: 'bob' }, async () => {
+                await tx.writeFile('people/b.yaml', 'b', 'B');
+                tx.setBatchHint({ kind: 'import_gedcom', subject: 'bob.ged', count: 1 });
+            });
+            await tx.flush();
+            expect(await lastMessage()).toBe('Update 2 files: story s, B');
         });
     });
 
@@ -211,6 +263,66 @@ describe('TransactionManager semantic commits', () => {
             await expect(tx.withRepoLock(async () => { ran = true; })).rejects.toThrow(/pending/);
             expect(ran).toBe(false);
             await git.init({ fs, dir }); // let afterEach's destroy commit
+        });
+
+        it('refuses writes from requests that started before the lock ran', async () => {
+            await write('people/a.yaml', undefined, 'A');
+            await tx.flush();
+            // Requests that began before the restore (their write context holds the old epoch)
+            const before = { username: null, repoEpoch: tx.repoEpoch };
+            await tx.withRepoLock(async () => {
+                fs.writeFileSync(path.join(dir, 'people/a.yaml'), 'restored');
+            });
+            const stale = (fn: () => Promise<void>) => runWithWriteContext(before, fn);
+            await expect(stale(() => tx.writeFile('people/a.yaml', 'stale', 'A'))).rejects.toBeInstanceOf(RepoChangedError);
+            await expect(stale(() => tx.deleteFile('people/a.yaml', 'A'))).rejects.toBeInstanceOf(RepoChangedError);
+            await expect(stale(() => tx.removeFile('people/a.yaml', 'A'))).rejects.toBeInstanceOf(RepoChangedError);
+            await expect(stale(() => tx.trackFile('people/a.yaml', 'A'))).rejects.toBeInstanceOf(RepoChangedError);
+            expect(fs.readFileSync(path.join(dir, 'people/a.yaml'), 'utf8')).toBe('restored');
+            expect(tx.hasPending()).toBe(false);
+
+            // A request that starts afterwards writes normally
+            await runWithWriteContext({ username: null, repoEpoch: tx.repoEpoch }, () =>
+                tx.writeFile('people/a.yaml', 'fresh', 'A'));
+            expect(fs.readFileSync(path.join(dir, 'people/a.yaml'), 'utf8')).toBe('fresh');
+        });
+
+        it('refuses a write that was waiting for the lock when it ran', async () => {
+            let release!: () => void;
+            const gate = new Promise<void>(resolve => { release = resolve; });
+            let started!: () => void;
+            const running = new Promise<void>(resolve => { started = resolve; });
+            const epoch = tx.repoEpoch;
+            const locked = tx.withRepoLock(async () => { started(); await gate; });
+            await running;
+            const waiting = runWithWriteContext({ username: null, repoEpoch: epoch }, () =>
+                tx.writeFile('people/late.yaml', 'late', 'Late'));
+            release();
+            await locked;
+            await expect(waiting).rejects.toBeInstanceOf(RepoChangedError);
+            expect(fs.existsSync(path.join(dir, 'people/late.yaml'))).toBe(false);
+        });
+    });
+
+    describe('deleteFile', () => {
+        it('removes the file from disk and stages the removal', async () => {
+            await write('people/a.yaml', undefined, 'Anna Bach');
+            await tx.flush();
+            await tx.deleteFile('people/a.yaml', 'Anna Bach', undefined, { kind: 'delete_person', subject: 'Anna Bach' });
+            expect(fs.existsSync(path.join(dir, 'people/a.yaml'))).toBe(false);
+            expect(tx.getPendingLabels()).toEqual(['Anna Bach (deleted)']);
+            await tx.flush();
+            expect(await lastMessage()).toBe('Delete person: Anna Bach');
+            expect(await git.listFiles({ fs, dir, ref: 'HEAD' })).not.toContain('people/a.yaml');
+        });
+
+        it('stages the removal of a file that is already gone', async () => {
+            await write('people/a.yaml', undefined, 'Anna Bach');
+            await tx.flush();
+            fs.unlinkSync(path.join(dir, 'people/a.yaml'));
+            await tx.deleteFile('people/a.yaml', 'Anna Bach');
+            await tx.flush();
+            expect(await git.listFiles({ fs, dir, ref: 'HEAD' })).not.toContain('people/a.yaml');
         });
     });
 });

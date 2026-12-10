@@ -96,18 +96,48 @@ export async function headOid(dir: string): Promise<string | null> {
     }
 }
 
-// The full log is read once per HEAD: history is append-only while HEAD stays put.
-const logCache = new Map<string, { head: string; commits: ReadCommitResult[] }>();
+/**
+ * isomorphic-git's object cache (parsed packfile indexes and packs). Without one, every
+ * object read from a packed repository re-reads and re-parses the pack index. Kept per
+ * repository and replaced when HEAD moves, which bounds what it holds.
+ */
+type ObjectCache = object;
+
+interface RepoCache {
+    head: string;
+    objects: ObjectCache;
+    /** The full log from `head`, once read. */
+    commits?: ReadCommitResult[];
+    /** `fileHistory`'s matching commits per path, at `head`. */
+    fileCommits: Map<string, ReadCommitResult[]>;
+}
+
+// History is append-only while HEAD stays put, so what is read at one HEAD stays valid.
+const repoCaches = new Map<string, RepoCache>();
+
+/** The cache for `dir` at its current HEAD (null without a repository or commits). */
+async function repoCache(dir: string): Promise<RepoCache | null> {
+    const head = await headOid(dir);
+    if (!head) return null;
+    let cached = repoCaches.get(dir);
+    if (!cached || cached.head !== head) {
+        cached = { head, objects: {}, fileCommits: new Map() };
+        repoCaches.set(dir, cached);
+    }
+    return cached;
+}
+
+/** An object cache for one read: the repository's, else a fresh one. */
+async function objectCache(dir: string): Promise<ObjectCache> {
+    return (await repoCache(dir))?.objects ?? {};
+}
 
 /** Every commit reachable from HEAD, newest first ([] without a repository or commits). */
 export async function fullLog(dir: string): Promise<ReadCommitResult[]> {
-    const head = await headOid(dir);
-    if (!head) return [];
-    const cached = logCache.get(dir);
-    if (cached && cached.head === head) return cached.commits;
-    const commits = await git.log({ fs: nodeFs, dir, ref: head });
-    logCache.set(dir, { head, commits });
-    return commits;
+    const cached = await repoCache(dir);
+    if (!cached) return [];
+    cached.commits ??= await git.log({ fs: nodeFs, dir, ref: cached.head, cache: cached.objects });
+    return cached.commits;
 }
 
 /**
@@ -117,45 +147,65 @@ export async function fullLog(dir: string): Promise<ReadCommitResult[]> {
  */
 export async function resolveCommit(dir: string, ref: string, allowNames = false): Promise<string | null> {
     if (!(await isGitRepo(dir))) return null;
-    let oid: string | null = null;
+    const cache = await objectCache(dir);
     try {
+        let named: string | null = null;
         if (allowNames && ref === 'HEAD') {
-            oid = await headOid(dir);
+            named = await headOid(dir);
         } else if (allowNames && (await git.listTags({ fs: nodeFs, dir })).includes(ref)) {
-            oid = await git.resolveRef({ fs: nodeFs, dir, ref: `refs/tags/${ref}` });
+            named = await git.resolveRef({ fs: nodeFs, dir, ref: `refs/tags/${ref}` });
         } else if (allowNames && (await git.listBranches({ fs: nodeFs, dir })).includes(ref)) {
-            oid = await git.resolveRef({ fs: nodeFs, dir, ref: `refs/heads/${ref}` });
-        } else if (HEX.test(ref)) {
-            oid = await git.expandOid({ fs: nodeFs, dir, oid: ref.toLowerCase() });
+            named = await git.resolveRef({ fs: nodeFs, dir, ref: `refs/heads/${ref}` });
         }
+        // A name is peeled to its commit; a hash must name a commit itself (a tag object's
+        // hash is not a commit hash)
+        if (named) return await peelToCommit(dir, named, cache);
+        if (!HEX.test(ref)) return null;
+        const oid = await git.expandOid({ fs: nodeFs, dir, oid: ref.toLowerCase(), cache });
+        const object = await git.readObject({ fs: nodeFs, dir, oid, format: 'content', cache });
+        return object.type === 'commit' ? oid : null;
     } catch {
         return null;
     }
-    return oid ? peelToCommit(dir, oid) : null;
 }
 
 /** Follow tag objects to the commit they point at; null if the object is not a commit. */
-async function peelToCommit(dir: string, oid: string): Promise<string | null> {
+async function peelToCommit(dir: string, oid: string, cache: ObjectCache): Promise<string | null> {
     let current = oid;
     for (let depth = 0; depth < 10; depth++) {
-        const object = await git.readObject({ fs: nodeFs, dir, oid: current });
+        const object = await git.readObject({ fs: nodeFs, dir, oid: current, format: 'content', cache });
         if (object.type === 'commit') return current;
         if (object.type !== 'tag') return null;
-        const { tag } = await git.readTag({ fs: nodeFs, dir, oid: current });
+        const { tag } = await git.readTag({ fs: nodeFs, dir, oid: current, cache });
         current = tag.object;
     }
     return null;
 }
 
+/**
+ * Whether `name` is a valid tag name (git check-ref-format, applied to `refs/tags/<name>`):
+ * it cannot leave `refs/tags`, hold `..`, control characters, space, `~^:?*[\`, `@{`,
+ * empty or dot-led components, or end in `/`, `.` or `.lock`.
+ */
+export function isValidTagName(name: string): boolean {
+    if (!name || name === '@' || name.startsWith('/') || name.endsWith('/') || name.endsWith('.')) return false;
+    // eslint-disable-next-line no-control-regex -- control characters are what is refused
+    if (/[\x00-\x20\x7f~^:?*[\\]/.test(name) || name.includes('..') || name.includes('@{')) return false;
+    return name.split('/').every(part => part !== '' && !part.startsWith('.') && !part.endsWith('.lock'));
+}
+
 /** The blob oid of `filePath` at a commit, or null if the file does not exist there. */
-export async function resolveBlobAtCommit(dir: string, commitOid: string, filePath: string): Promise<string | null> {
+export async function resolveBlobAtCommit(
+    dir: string, commitOid: string, filePath: string, cache?: ObjectCache,
+): Promise<string | null> {
     const segments = filePath.split(/[\\/]/).filter(Boolean);
     if (segments.length === 0) return null;
+    const objects = cache ?? await objectCache(dir);
     try {
-        const { commit } = await git.readCommit({ fs: nodeFs, dir, oid: commitOid });
+        const { commit } = await git.readCommit({ fs: nodeFs, dir, oid: commitOid, cache: objects });
         let treeOid = commit.tree;
         for (let i = 0; i < segments.length; i++) {
-            const { tree } = await git.readTree({ fs: nodeFs, dir, oid: treeOid });
+            const { tree } = await git.readTree({ fs: nodeFs, dir, oid: treeOid, cache: objects });
             const entry = tree.find(e => e.path === segments[i]);
             if (!entry) return null;
             if (i === segments.length - 1) return entry.type === 'blob' ? entry.oid : null;
@@ -171,13 +221,13 @@ export async function resolveBlobAtCommit(dir: string, commitOid: string, filePa
 interface RawChange { path: string; status: FileChange['status']; before: string | null; after: string | null }
 
 /** Files that differ between a commit and its first parent (all files for a root commit). */
-async function changedFiles(dir: string, commit: ReadCommitResult): Promise<RawChange[]> {
+async function changedFiles(dir: string, commit: ReadCommitResult, cache: ObjectCache): Promise<RawChange[]> {
     const parent = commit.commit.parent[0];
     const trees = parent
         ? [git.TREE({ ref: parent }), git.TREE({ ref: commit.oid })]
         : [git.TREE({ ref: commit.oid })];
     const changes = await git.walk({
-        fs: nodeFs, dir, trees,
+        fs: nodeFs, dir, trees, cache,
         map: async (filepath: string, entries: Array<WalkerEntry | null>) => {
             if (filepath === '.') return undefined;
             const [a, b] = parent ? entries : [null, entries[0]];
@@ -208,10 +258,11 @@ function summarize(commit: ReadCommitResult, filesChanged: number | null): Commi
 }
 
 async function summarizeAll(dir: string, commits: ReadCommitResult[]): Promise<CommitSummary[]> {
+    const cache = await objectCache(dir);
     return Promise.all(commits.map(async commit => {
         let count: number | null;
         try {
-            count = (await changedFiles(dir, commit)).length;
+            count = (await changedFiles(dir, commit, cache)).length;
         } catch {
             count = null;
         }
@@ -236,16 +287,22 @@ export async function listCommits(dir: string, limit: number, offset: number): P
  */
 export async function fileHistory(dir: string, filePath: string, limit: number, offset: number): Promise<CommitPage> {
     const commits = (await fullLog(dir)).slice(0, MAX_FILE_HISTORY_COMMITS);
-    const blobAt = new Map<string, Promise<string | null>>();
-    const blob = (oid: string) => {
-        if (!blobAt.has(oid)) blobAt.set(oid, resolveBlobAtCommit(dir, oid, filePath));
-        return blobAt.get(oid)!;
-    };
-    const touching: ReadCommitResult[] = [];
-    for (const commit of commits) {
-        const parent = commit.commit.parent[0];
-        const [now, before] = await Promise.all([blob(commit.oid), parent ? blob(parent) : Promise.resolve(null)]);
-        if (now !== before) touching.push(commit);
+    const cached = await repoCache(dir);
+    let touching = cached?.fileCommits.get(filePath);
+    if (!touching) {
+        const cache = cached?.objects ?? {};
+        const blobAt = new Map<string, Promise<string | null>>();
+        const blob = (oid: string) => {
+            if (!blobAt.has(oid)) blobAt.set(oid, resolveBlobAtCommit(dir, oid, filePath, cache));
+            return blobAt.get(oid)!;
+        };
+        touching = [];
+        for (const commit of commits) {
+            const parent = commit.commit.parent[0];
+            const [now, before] = await Promise.all([blob(commit.oid), parent ? blob(parent) : Promise.resolve(null)]);
+            if (now !== before) touching.push(commit);
+        }
+        cached?.fileCommits.set(filePath, touching);
     }
     return {
         commits: await summarizeAll(dir, touching.slice(offset, offset + limit)),
@@ -264,11 +321,12 @@ function isBinary(content: Uint8Array): boolean {
 export async function commitDetail(dir: string, hash: string): Promise<CommitDetail | null> {
     const oid = await resolveCommit(dir, hash);
     if (!oid) return null;
-    const [commit] = await git.log({ fs: nodeFs, dir, ref: oid, depth: 1 });
-    const changes = await changedFiles(dir, commit);
+    const cache = await objectCache(dir);
+    const [commit] = await git.log({ fs: nodeFs, dir, ref: oid, depth: 1, cache });
+    const changes = await changedFiles(dir, commit, cache);
     const readText = async (blobOid: string | null): Promise<{ text: string | null; binary: boolean }> => {
         if (!blobOid) return { text: null, binary: false };
-        const { blob } = await git.readBlob({ fs: nodeFs, dir, oid: blobOid });
+        const { blob } = await git.readBlob({ fs: nodeFs, dir, oid: blobOid, cache });
         return isBinary(blob) ? { text: null, binary: true } : { text: Buffer.from(blob).toString('utf8'), binary: false };
     };
     const files: FileChange[] = [];
@@ -298,23 +356,24 @@ export async function commitDetail(dir: string, hash: string): Promise<CommitDet
 export async function listSnapshots(dir: string): Promise<Snapshot[]> {
     if (!(await isGitRepo(dir))) return [];
     const names = await git.listTags({ fs: nodeFs, dir });
+    const cache = await objectCache(dir);
     const snapshots: Snapshot[] = [];
     for (const name of names) {
         try {
             const oid = await git.resolveRef({ fs: nodeFs, dir, ref: `refs/tags/${name}` });
-            const object = await git.readObject({ fs: nodeFs, dir, oid });
+            const object = await git.readObject({ fs: nodeFs, dir, oid, format: 'content', cache });
             let message: string | null = null;
             let taggerName: string | null = null;
             let tagTime: number | null = null;
             if (object.type === 'tag') {
-                const { tag } = await git.readTag({ fs: nodeFs, dir, oid });
+                const { tag } = await git.readTag({ fs: nodeFs, dir, oid, cache });
                 message = tag.message.trim() || null;
                 taggerName = tag.tagger?.name ?? null;
                 tagTime = tag.tagger ? tag.tagger.timestamp * 1000 : null;
             }
-            const commitOid = await peelToCommit(dir, oid);
+            const commitOid = await peelToCommit(dir, oid, cache);
             if (!commitOid) continue; // a tag of a tree or blob is not a snapshot
-            const { commit } = await git.readCommit({ fs: nodeFs, dir, oid: commitOid });
+            const { commit } = await git.readCommit({ fs: nodeFs, dir, oid: commitOid, cache });
             const commitTime = commit.author.timestamp * 1000;
             snapshots.push({
                 name,
@@ -354,7 +413,7 @@ export interface GitStatus {
 export async function gitStatus(dir: string): Promise<GitStatus> {
     if (!(await isGitRepo(dir))) return { branch: null, dirty: false, lastCommit: null };
     const branch = (await git.currentBranch({ fs: nodeFs, dir, fullname: false })) ?? null;
-    const matrix = await git.statusMatrix({ fs: nodeFs, dir });
+    const matrix = await git.statusMatrix({ fs: nodeFs, dir, cache: await objectCache(dir) });
     const dirty = matrix.some(([, head, workdir, stage]) => !(head === 1 && workdir === 1 && stage === 1));
     const [latest] = await fullLog(dir);
     let lastCommit: GitStatus['lastCommit'] = null;
