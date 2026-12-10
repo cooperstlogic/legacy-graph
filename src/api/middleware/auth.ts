@@ -82,6 +82,9 @@ export async function authenticateUser(
  * A user's session fingerprint: an HMAC of everything that, when changed, ends their sessions
  * (token version, password hash, role). Keyed by the JWT secret, so the token reveals nothing
  * about the password hash. A hand edit of auth.yaml revokes sessions just as the CLI does.
+ *
+ * The input is the stored bcrypt hash (cost 12), never a plaintext password: this HMAC is a
+ * keyed revocation stamp, not password hashing (plaintext passwords only go through bcrypt).
  */
 export function sessionFingerprint(authConfig: AuthConfig, user: AuthUser): string {
     return createHmac('sha256', authConfig.jwt_secret)
