@@ -128,7 +128,7 @@ export async function uploadEventMedia(
     personId: string,
     eventId: string,
     file: File
-): Promise<{ filename: string; events: unknown[] }> {
+): Promise<{ filename: string; events: unknown[]; _version?: string }> {
     const formData = new FormData();
     formData.append('file', file);
     const response = await versionedFetch('person', personId,
