@@ -6,6 +6,31 @@ import { readVersioned, quoteVersion, contentVersion } from '../core/EditCoordin
 import { dumpYaml, loadYaml } from '../core/yaml';
 import { PersonSchema, toSlimPerson, type Person, type SlimPerson } from '../schemas/PersonSchema';
 import type { AppServices } from './types';
+import { currentWriteContext, type OperationHint } from '../core/writeContext';
+
+/** A person's display name: the primary (else first) name, or the id. */
+export function personDisplayName(person: Pick<SlimPerson, 'id' | 'names'>): string {
+    const name = person.names?.find(n => n.primary) ?? person.names?.[0];
+    const full = name ? [name.first, name.last].filter(Boolean).join(' ').trim() : '';
+    return full || person.id;
+}
+
+/** Birth year from the birth event's sort date (else its date), or null. */
+export function personBirthYear(person: Pick<SlimPerson, 'events'>): string | null {
+    const birth = person.events?.find(e => e.type === 'birth');
+    const match = (birth?.sort_date || birth?.date || '').match(/\b(\d{4})\b/);
+    return match ? match[1] : null;
+}
+
+/** Fields whose content differs between two versions of a person (for commit messages). */
+const TRACKED_FIELDS = ['names', 'sex', 'tags', 'relationships', 'events', 'assets'] as const;
+export function changedPersonFields(before: SlimPerson | null, after: Person): string[] {
+    if (!before) return [];
+    const changed: string[] = TRACKED_FIELDS.filter(field =>
+        JSON.stringify((before as Record<string, unknown>)[field] ?? null)
+        !== JSON.stringify((after as Record<string, unknown>)[field] ?? null));
+    return changed;
+}
 
 /** Lock / last-writer key for a person file (data-relative path, as written by the API). */
 export const personKey = (id: string) => path.join('people', `${id}.yaml`);
@@ -92,6 +117,7 @@ export async function writePersonFile(
     oldSlim: SlimPerson | null,
     input: Person,
     username: string | null,
+    hint?: OperationHint,
 ): Promise<string> {
     const { graphEngine, txManager, editCoordinator, dataDir } = services;
     const person = PersonSchema.parse(input);
@@ -99,7 +125,13 @@ export async function writePersonFile(
     const primaryName = person.names?.[0];
     const label = primaryName ? `${primaryName.first} ${primaryName.last}` : id;
     const text = dumpYaml(person);
-    await txManager.writeFile(relativePath, text, label);
+    // An edit unless the caller or the route says otherwise (create, upload, restore, ...)
+    const why: OperationHint = hint ?? currentWriteContext()?.hint ?? {
+        kind: 'update_person',
+        subject: personDisplayName(person),
+        detail: changedPersonFields(oldSlim, person).join(', ') || undefined,
+    };
+    await txManager.writeFile(relativePath, text, label, undefined, why);
     const version = contentVersion(text);
     editCoordinator.recordWrite(personKey(id), version, username);
 

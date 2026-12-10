@@ -31,6 +31,8 @@ export async function gedcomRoutes(server: FastifyInstance) {
     server.post('/api/import/gedcom', async (request, reply) => {
         let gedcomContent: string | undefined;
         let mode: string = 'replace';
+        // Names the import in its commit message
+        let importName = 'GEDCOM file';
 
         const contentType = request.headers['content-type'] || '';
 
@@ -42,6 +44,7 @@ export async function gedcomRoutes(server: FastifyInstance) {
                 if (part.type === 'field' && part.fieldname === 'mode') {
                     mode = part.value as string;
                 } else if (part.type === 'file' && part.fieldname === 'file') {
+                    if (part.filename) importName = path.basename(part.filename);
                     for await (const chunk of part.file) {
                         chunks.push(chunk);
                     }
@@ -120,11 +123,10 @@ export async function gedcomRoutes(server: FastifyInstance) {
                     throw err;
                 });
                 await fs.mkdir(peopleDir, { recursive: true });
-                await Promise.all(
-                    existingYamls
-                        .filter(f => f.endsWith('.yaml'))
-                        .map(f => fs.unlink(path.join(peopleDir, f)))
-                );
+                const removed = existingYamls.filter(f => f.endsWith('.yaml'));
+                await Promise.all(removed.map(f => fs.unlink(path.join(peopleDir, f))));
+                // Stage the removals: files the import writes again are committed as changes
+                for (const f of removed) await txManager.removeFile(path.join('people', f), f);
 
                 peopleToWrite = result.people;
             }
@@ -138,6 +140,7 @@ export async function gedcomRoutes(server: FastifyInstance) {
                 await txManager.writeFile(relativePath, dumpYaml(person), label);
             }
 
+            txManager.setBatchHint({ kind: 'import_gedcom', subject: importName, count: peopleToWrite.length });
             await txManager.flush();
             await graphEngine.hydrate();
 

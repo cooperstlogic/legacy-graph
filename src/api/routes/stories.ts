@@ -17,6 +17,7 @@ import { requestUsername, setVersionHeaders, storyKey } from '../versioning';
 import { hasRole } from '../middleware/roles';
 import { referencedAssets } from '../../core/assetRefs';
 import { removeAssetEntries } from '../../core/assetMetaUtils';
+import { currentWriteContext, setOperationHint } from '../../core/writeContext';
 
 /** Strip `.md` from a filename to get the API-facing story id. */
 function filenameToId(filename: string): string {
@@ -146,8 +147,11 @@ export async function storiesRoutes(server: FastifyInstance) {
     const writeStory = async (
         id: string, filePath: string, metadata: Record<string, unknown>, content: string, username: string | null,
     ) => {
+        // An edit unless the route set another operation (create)
+        const hint = currentWriteContext()?.hint
+            ?? { kind: 'update_story' as const, subject: typeof metadata.title === 'string' ? metadata.title : id };
         const story = await writeStoryFile(id, metadata, content,
-            (rel, fc) => txManager.writeFile(rel, fc, `story ${id}`));
+            (rel, fc) => txManager.writeFile(rel, fc, `story ${id}`, undefined, hint));
         editCoordinator.recordWrite(storyKey(id), story._version, username);
         await graphEngine.applyStoryWriteSideEffects(filePath);
         return story;
@@ -325,6 +329,7 @@ export async function storiesRoutes(server: FastifyInstance) {
         const content = body.content ?? '';
 
         try {
+            setOperationHint({ kind: 'create_story', subject: String(metadata.title) });
             const story = await editCoordinator.runExclusive(storyKey(id), () =>
                 writeStory(id, filePath, metadata, content, requestUsername(request)));
             setVersionHeaders(reply, story._version);
@@ -432,6 +437,7 @@ export async function storiesRoutes(server: FastifyInstance) {
             const raw = await fs.readFile(filePath, 'utf8');
             const { data } = matter(raw);
             storyAssets = Array.isArray(data.assets) ? data.assets : [];
+            setOperationHint({ kind: 'delete_story', subject: typeof data.title === 'string' && data.title ? data.title : id });
         } catch {
             return reply.status(404).send(STORY_NOT_FOUND);
         }

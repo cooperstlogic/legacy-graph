@@ -35,6 +35,8 @@ export class GraphEngine extends EventEmitter {
     private _hydrationState: 'loading' | 'ready' = 'loading';
     private _cacheWrittenAt: string | null = null;
     private _hydrationStartTime: number = 0;
+    private _lastHydrationMs: number | null = null;
+    private _lastCacheHitRatio: number | null = null;
 
     constructor(rootDir: string) {
         super();
@@ -63,6 +65,32 @@ export class GraphEngine extends EventEmitter {
      */
     public get cacheAge(): string | null {
         return this._cacheWrittenAt;
+    }
+
+    /** How long the last completed hydration took, in milliseconds (null before the first). */
+    public get lastHydrationDurationMs(): number | null {
+        return this._lastHydrationMs;
+    }
+
+    /**
+     * Share of person files the last hydration took from the graph cache instead of parsing
+     * (0–1), or null before the first hydration or when there were no person files.
+     */
+    public get lastCacheHitRatio(): number | null {
+        return this._lastCacheHitRatio;
+    }
+
+    /** Record a completed hydration's stats and announce it. */
+    private completeHydration(result: HydrationResult): void {
+        const elapsedMs = Date.now() - this._hydrationStartTime;
+        this._lastHydrationMs = elapsedMs;
+        this._lastCacheHitRatio = result.total > 0 ? result.fromCache / result.total : null;
+        this.emit('hydration:complete', {
+            nodeCount: this.graph.order,
+            edgeCount: this.graph.size,
+            elapsedMs
+        });
+        this.emit('graph-updated');
     }
 
     private fileMap: Map<string, string> = new Map(); // Canonical FilePath -> PersonID
@@ -253,14 +281,7 @@ export class GraphEngine extends EventEmitter {
             // Queued behind any other index write (persist() logs failures itself)
             await this.searchService.persist();
 
-            const elapsedMs = Date.now() - this._hydrationStartTime;
-            this.emit('hydration:complete', {
-                nodeCount: this.graph.order,
-                edgeCount: this.graph.size,
-                elapsedMs
-            });
-            this.emit('graph-updated');
-
+            this.completeHydration(result);
             return result;
         } finally {
             this.watcherSuspended = false;
@@ -292,13 +313,7 @@ export class GraphEngine extends EventEmitter {
             );
             // Queued behind any other index write (persist() logs failures itself)
             await this.searchService.persist();
-            const elapsedMs = Date.now() - this._hydrationStartTime;
-            this.emit('hydration:complete', {
-                nodeCount: this.graph.order,
-                edgeCount: this.graph.size,
-                elapsedMs
-            });
-            this.emit('graph-updated');
+            this.completeHydration(result);
             return result;
         } catch (err: any) {
             console.warn(`[GraphEngine] Worker failed, falling back to inline hydration: ${err.message}`);

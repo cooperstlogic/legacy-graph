@@ -211,6 +211,9 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
             if (kind === 'app') return; // the app shell shows hydration progress itself
             const pattern = request.routeOptions?.url;
             if (pattern === '/api/system/status' ||
+                // Git status and Commit Now stay available while the graph rebuilds (§7.2)
+                pattern === '/api/system/git-status' ||
+                pattern === '/api/system/commit' ||
                 pattern === '/api/auth/session' ||
                 pattern === '/api/system/hydration/stream' ||
                 pattern === '/api/auth/login' ||
