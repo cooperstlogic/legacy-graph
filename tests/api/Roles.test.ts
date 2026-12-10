@@ -192,6 +192,8 @@ describe('Roles', () => {
 
         const orphan = await as('legacy-admin').delete(`/api/stories/${id}/media/admin-orphan.jpg?permanent=true`);
         expect(orphan.status).toBe(200);
+        expect(orphan.body.metadata.assets).not.toContain('admin-orphan.jpg');
+        expect(orphan.body.fileDeleted).toBe(true);
         expect(fs.existsSync(assetFile('admin-orphan.jpg'))).toBe(false);
 
         const used = await as('legacy-admin').delete(`/api/stories/${id}/media/admin-event-used.jpg?permanent=true`);
@@ -204,6 +206,7 @@ describe('Roles', () => {
         putAsset('ed-deleted-story.jpg');
         const id = await storyWith(['ed-deleted-story.jpg']);
         await as('ed').delete(`/api/stories/${id}`).expect(204);
+        await as('ed').get(`/api/stories/${id}`).expect(404);
         expect(fs.existsSync(assetFile('ed-deleted-story.jpg'))).toBe(true);
     });
 
@@ -213,6 +216,7 @@ describe('Roles', () => {
         await personWithEventAsset('census-1900.jpg');
         const id = await storyWith(['census-1900.jpg', 'story-only.jpg']);
         await as('legacy-admin').delete(`/api/stories/${id}`).expect(204);
+        await as('legacy-admin').get(`/api/stories/${id}`).expect(404);
         expect(fs.existsSync(assetFile('census-1900.jpg'))).toBe(true);
         expect(fs.existsSync(assetFile('story-only.jpg'))).toBe(false);
     });

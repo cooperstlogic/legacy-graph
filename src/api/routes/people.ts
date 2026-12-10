@@ -12,7 +12,7 @@ import { safeChildPath } from '../../core/safePath';
 import { removeAssetEntries, upsertAssetEntry, extractExifDate, reverseGeocodeExifGps } from '../../core/assetMetaUtils';
 import { storiesUsingAsset } from '../../core/assetRefs';
 import { ifMatchSatisfied } from '../../core/EditCoordinator';
-import { loadFullPerson, personKey, requestUsername, setVersionHeaders, writePersonFile } from '../versioning';
+import { PERSON_FILE_UNREADABLE, loadFullPerson, personKey, requestUsername, setVersionHeaders, writePersonFile } from '../versioning';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.heif', '.tiff', '.tif', '.svg']);
 const ALLOWED_EXTS = new Set([...IMAGE_EXTS, '.pdf', '.txt', '.md']);
@@ -276,30 +276,34 @@ export async function peopleRoutes(server: FastifyInstance) {
                     modified_at: currentPerson.last_modified ?? null,
                 });
             }
+            // Merging over placeholder heavy fields would wipe the notebook and import data
+            if (!loaded.heavyLoaded) return reply.status(409).send(PERSON_FILE_UNREADABLE);
 
             try {
                 // Merge the incoming patch with the existing full person, then validate.
-                // Strip immutable fields from patch to prevent id/filename mismatches, and
-                // response-only fields (§5.5) so they never reach the YAML.
+                // Strip immutable fields from patch to prevent id/filename mismatches,
+                // response-only fields (§5.5) so they never reach the YAML, and `_gedcom`
+                // (GEDCOM import data, not user-editable: its schema accepts any content).
                 const {
                     id: _pid, created: _pc, version: _pv,
                     _version: _v, _computed: _c, timeline: _t,
+                    _gedcom: _g,
                     ...safePatch
                 } = patch as Record<string, unknown>;
-                const merged: Person = {
+                // Write the parsed result, not `merged`: unknown fields (top-level or nested)
+                // are dropped, string locations coerced and defaults filled, as on read.
+                const person: Person = PersonSchema.parse({
                     ...currentPerson,
                     ...safePatch,
                     id,
                     created: currentPerson.created,
                     version: currentPerson.version,
                     last_modified: new Date().toISOString(),
-                };
+                });
 
-                PersonSchema.parse(merged);
-
-                const version = await writePerson(id, oldSlim, merged, requestUsername(request));
+                const version = await writePerson(id, oldSlim, person, requestUsername(request));
                 setVersionHeaders(reply, version, previous);
-                return { ...merged, _version: version };
+                return { ...person, _version: version };
             } catch (error: unknown) {
                 console.error('[API] Error updating person:', error);
                 return reply.status(400).send({
@@ -438,6 +442,7 @@ export async function peopleRoutes(server: FastifyInstance) {
             const written = await editCoordinator.runExclusive(personKey(id), async () => {
                 const loaded = await loadFullPerson(graphEngine, dataDir, id);
                 if (!loaded) return null;
+                if (!loaded.heavyLoaded) return 'unreadable' as const;
                 const fullPerson = { ...loaded.person, assets: [...loaded.person.assets] };
                 if (!fullPerson.assets.includes(uniqueFilename)) {
                     fullPerson.assets.push(uniqueFilename);
@@ -449,6 +454,7 @@ export async function peopleRoutes(server: FastifyInstance) {
             if (!written) {
                 return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
             }
+            if (written === 'unreadable') return reply.status(409).send(PERSON_FILE_UNREADABLE);
 
             setVersionHeaders(reply, written.version, written.previous);
             return {
@@ -498,6 +504,7 @@ export async function peopleRoutes(server: FastifyInstance) {
         const unlinked = await editCoordinator.runExclusive(personKey(id), async () => {
             const loaded = await loadFullPerson(graphEngine, dataDir, id);
             if (!loaded || !assetPath || !loaded.person.assets.includes(filename)) return null;
+            if (!loaded.heavyLoaded) return 'unreadable' as const;
             const fullPerson: Person = {
                 ...loaded.person,
                 assets: loaded.person.assets.filter(a => a !== filename),
@@ -506,6 +513,7 @@ export async function peopleRoutes(server: FastifyInstance) {
             const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
             return { version, previous: loaded.version };
         });
+        if (unlinked === 'unreadable') return reply.status(409).send(PERSON_FILE_UNREADABLE);
         if (!unlinked || !assetPath) {
             return reply.status(404).send({
                 error: 'Asset not found',
@@ -588,6 +596,7 @@ export async function peopleRoutes(server: FastifyInstance) {
             const inPersonAssets = current.assets.includes(filename);
             const inEventAssets = current.events.some(e => e.assets.includes(filename));
             if (!inPersonAssets && !inEventAssets) return null;
+            if (!loaded.heavyLoaded) return 'unreadable' as const;
 
             const fullPerson: Person = {
                 ...current,
@@ -605,6 +614,7 @@ export async function peopleRoutes(server: FastifyInstance) {
         if (!result) {
             return reply.status(404).send({ error: 'Asset not linked to this person', code: 'ASSET_NOT_FOUND' });
         }
+        if (result === 'unreadable') return reply.status(409).send(PERSON_FILE_UNREADABLE);
         setVersionHeaders(reply, result.version, result.previous);
         return reply.status(204).send();
     });
