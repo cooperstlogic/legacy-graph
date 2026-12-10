@@ -286,20 +286,20 @@ export async function peopleRoutes(server: FastifyInstance) {
                     _version: _v, _computed: _c, timeline: _t,
                     ...safePatch
                 } = patch as Record<string, unknown>;
-                const merged: Person = {
+                // Write the parsed result, not `merged`: unknown fields (top-level or nested)
+                // are dropped, string locations coerced and defaults filled, as on read.
+                const person: Person = PersonSchema.parse({
                     ...currentPerson,
                     ...safePatch,
                     id,
                     created: currentPerson.created,
                     version: currentPerson.version,
                     last_modified: new Date().toISOString(),
-                };
+                });
 
-                PersonSchema.parse(merged);
-
-                const version = await writePerson(id, oldSlim, merged, requestUsername(request));
+                const version = await writePerson(id, oldSlim, person, requestUsername(request));
                 setVersionHeaders(reply, version, previous);
-                return { ...merged, _version: version };
+                return { ...person, _version: version };
             } catch (error: unknown) {
                 console.error('[API] Error updating person:', error);
                 return reply.status(400).send({
