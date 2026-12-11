@@ -3,10 +3,28 @@ import git from 'isomorphic-git';
 import * as nodeFs from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import * as v8 from 'v8';
 import type { AppInstance } from '../types';
+import {
+    commitDetail, deleteSnapshot, gitStatus, headOid, isValidTagName, listCommits, listSnapshots, parsePage,
+    resolveBlobAtCommit, resolveCommit,
+} from '../../core/GitHistory';
+import { loadYaml } from '../../core/yaml';
+import { safeChildPath } from '../../core/safePath';
+import { PersonSchema, toSlimPerson } from '../../schemas/PersonSchema';
+import {
+    loadFullPerson, personDisplayName, personFilePath, personKey, requestUsername, setVersionHeaders, writePersonFile,
+} from '../versioning';
+
+/** Longest custom commit message accepted by `POST /api/system/commit`. */
+const MAX_COMMIT_MESSAGE = 1000;
+/** Share of the V8 heap limit above which `GET /api/system/status` sets `heapWarning`. */
+const HEAP_WARNING_RATIO = 0.75;
+const toMB = (bytes: number) => Math.round((bytes / (1024 * 1024)) * 10) / 10;
 
 export async function systemRoutes(server: FastifyInstance) {
-    const { graphEngine, txManager, dataDir } = (server as AppInstance).appServices;
+    const services = (server as AppInstance).appServices;
+    const { graphEngine, txManager, dataDir, editCoordinator } = services;
 
     server.get('/api/system/hydration/stream', async (request, reply) => {
         reply.raw.writeHead(200, {
@@ -97,11 +115,160 @@ export async function systemRoutes(server: FastifyInstance) {
 
     server.get('/api/system/status', async () => {
         const graph = graphEngine.getGraph();
+        const { heapUsed, heapTotal } = process.memoryUsage();
+        const heapLimit = v8.getHeapStatistics().heap_size_limit;
         return {
             nodeCount: graph.order,
             edgeCount: graph.size,
             hydrationState: graphEngine.hydrationState,
-            cacheAge: graphEngine.cacheAge
+            cacheAge: graphEngine.cacheAge,
+            heapUsedMB: toMB(heapUsed),
+            heapTotalMB: toMB(heapTotal),
+            heapLimitMB: toMB(heapLimit),
+            heapWarning: heapUsed / heapLimit > HEAP_WARNING_RATIO,
+            hydrationDurationMs: graphEngine.lastHydrationDurationMs,
+            cacheHitRatio: graphEngine.lastCacheHitRatio,
+        };
+    });
+
+    // ── Git history & recovery (§7.2) ────────────────────────────────────────
+
+    server.get('/api/system/git-status', async () => {
+        const status = await gitStatus(dataDir);
+        const pendingFiles = txManager.getPendingLabels();
+        return {
+            branch: status.branch,
+            dirty: status.dirty,
+            pendingFiles,
+            hasPending: pendingFiles.length > 0,
+            lastCommit: status.lastCommit,
+        };
+    });
+
+    server.post<{ Body: { message?: unknown } | undefined }>('/api/system/commit', async (request, reply) => {
+        const message = request.body?.message;
+        if (message !== undefined && (typeof message !== 'string' || message.length > MAX_COMMIT_MESSAGE)) {
+            return reply.status(400).send({
+                error: `message must be a string of at most ${MAX_COMMIT_MESSAGE} characters`,
+                code: 'VALIDATION_ERROR',
+            });
+        }
+        const before = await headOid(dataDir);
+        await txManager.flush(message);
+        const after = await headOid(dataDir);
+        if (!after || after === before) return { committed: false, hash: null, timestamp: null };
+        const { commit } = await git.readCommit({ fs: nodeFs, dir: dataDir, oid: after });
+        return { committed: true, hash: after, timestamp: commit.committer.timestamp * 1000 };
+    });
+
+    server.get<{ Querystring: { limit?: string; offset?: string } }>('/api/system/git-log', async (request, reply) => {
+        const page = parsePage(request.query);
+        if (!page) return reply.status(400).send({ error: 'Invalid limit or offset', code: 'VALIDATION_ERROR' });
+        return listCommits(dataDir, page.limit, page.offset);
+    });
+
+    server.get<{ Params: { hash: string } }>('/api/system/git-log/:hash', async (request, reply) => {
+        const detail = await commitDetail(dataDir, request.params.hash);
+        if (!detail) return reply.status(404).send({ error: 'Commit not found', code: 'COMMIT_NOT_FOUND' });
+        return detail;
+    });
+
+    server.get('/api/system/snapshots', async () => ({ snapshots: await listSnapshots(dataDir) }));
+
+    server.delete<{ Params: { name: string } }>('/api/system/snapshots/:name', { config: { role: 'admin' } }, async (request, reply) => {
+        if (!(await deleteSnapshot(dataDir, request.params.name))) {
+            return reply.status(404).send({ error: 'Snapshot not found', code: 'SNAPSHOT_NOT_FOUND' });
+        }
+        return reply.status(204).send();
+    });
+
+    server.post<{
+        Body: { ref?: unknown; scope?: unknown; personId?: unknown; confirm?: unknown } | undefined
+    }>('/api/system/restore', { config: { role: 'admin' } }, async (request, reply) => {
+        const { ref, scope, personId, confirm } = request.body ?? {};
+        if (confirm !== true) {
+            return reply.status(400).send({ error: 'Restoring requires confirm: true', code: 'CONFIRM_REQUIRED' });
+        }
+        if (typeof ref !== 'string' || ref === '' || (scope !== 'full' && scope !== 'person')
+            || (scope === 'person' && (typeof personId !== 'string' || personId === ''))) {
+            return reply.status(400).send({
+                error: "Body must be { ref, scope: 'full' | 'person', personId (for scope 'person'), confirm: true }",
+                code: 'VALIDATION_ERROR',
+            });
+        }
+        const commitOid = await resolveCommit(dataDir, ref, true);
+        if (!commitOid) return reply.status(404).send({ error: 'No commit or snapshot of that name', code: 'REF_NOT_FOUND' });
+        const shortHash = commitOid.slice(0, 7);
+
+        if (scope === 'full') {
+            // Commit what is pending (so it stays in history), then check out the target with
+            // no write or commit in between, and rebuild the graph from the restored files.
+            await txManager.withRepoLock(async () => {
+                await git.checkout({ fs: nodeFs, dir: dataDir, ref: commitOid, force: true });
+                graphEngine.hydrateInBackground({ forceFullRebuild: true }).catch(err => {
+                    request.log.error({ err }, 'Rebuild after a full restore failed');
+                });
+            });
+            request.log.info({ ref: commitOid }, 'Restored the repository');
+            return { scope: 'full', ref: commitOid, rebuildTriggered: true };
+        }
+
+        const id = personId as string;
+        // Ids are file names: a single path segment
+        if (!safeChildPath(path.join(dataDir, 'people'), `${id}.yaml`)) {
+            return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
+        }
+        const graph = graphEngine.getGraph();
+        const relativePath = graph.hasNode(id) ? personFilePath(graphEngine, dataDir, id) : personKey(id);
+        const blobOid = await resolveBlobAtCommit(dataDir, commitOid, relativePath)
+            ?? (relativePath !== personKey(id) ? await resolveBlobAtCommit(dataDir, commitOid, personKey(id)) : null);
+        if (!blobOid) {
+            return reply.status(404).send(graph.hasNode(id)
+                ? { error: 'This person did not exist at that commit', code: 'PERSON_NOT_IN_REF' }
+                : { error: 'Person not found', code: 'PERSON_NOT_FOUND' });
+        }
+        const { blob } = await git.readBlob({ fs: nodeFs, dir: dataDir, oid: blobOid });
+        const parsed = PersonSchema.safeParse(loadYaml(Buffer.from(blob).toString('utf8')));
+        if (!parsed.success || parsed.data.id !== id) {
+            return reply.status(422).send({
+                error: 'The person file at that commit is not a valid person with this id',
+                code: 'RESTORE_INVALID',
+            });
+        }
+
+        const restored = await editCoordinator.runExclusive(personKey(id), async () => {
+            const loaded = graph.hasNode(id) ? await loadFullPerson(graphEngine, dataDir, id) : null;
+            const added = !loaded;
+            if (added) {
+                // A deleted person comes back: add the node as POST /api/people does
+                graph.addNode(id, { type: 'person', data: toSlimPerson(parsed.data) });
+                graphEngine.registerPersonFile(id, path.join(dataDir, relativePath));
+            }
+            const person = { ...parsed.data, last_modified: new Date().toISOString() };
+            try {
+                const version = await writePersonFile(services, id, loaded?.slim ?? null, person, requestUsername(request), {
+                    kind: 'update_person',
+                    subject: `${personDisplayName(person)} (restored from ${shortHash})`,
+                    target: id,
+                });
+                return { version, previous: loaded?.version ?? null };
+            } catch (err) {
+                if (added && graph.hasNode(id)) {
+                    graph.dropNode(id);
+                    graphEngine.unregisterPersonFile(id);
+                }
+                throw err;
+            }
+        });
+        await txManager.flush();
+        setVersionHeaders(reply, restored.version, restored.previous);
+        return {
+            scope: 'person',
+            personId: id,
+            ref: commitOid,
+            hash: await headOid(dataDir),
+            rebuildTriggered: false,
+            _version: restored.version,
         };
     });
 
@@ -197,14 +364,21 @@ export async function systemRoutes(server: FastifyInstance) {
     });
 
     server.post<{
-        Body: { name?: string }
+        Body: { name?: string; description?: string }
     }>('/api/system/snapshot', async (request, reply) => {
-        const { name } = request.body;
+        const { name, description } = request.body;
 
         if (!name) {
             return reply.status(400).send({
                 error: 'Snapshot name is required',
                 code: 'MISSING_NAME'
+            });
+        }
+        // The name becomes refs/tags/<name>: it must be a valid tag name, never a path
+        if (typeof name !== 'string' || !isValidTagName(name)) {
+            return reply.status(400).send({
+                error: 'Snapshot name must be a valid git tag name (no spaces, "..", or ~^:?*[\\)',
+                code: 'INVALID_NAME'
             });
         }
 
@@ -245,11 +419,9 @@ export async function systemRoutes(server: FastifyInstance) {
                 fs: nodeFs,
                 dir: dataDir,
                 ref: name,
-                message: `Snapshot: ${name}`,
-                tagger: {
-                    name: 'LegacyGraph',
-                    email: 'legacygraph@localhost'
-                }
+                message: typeof description === 'string' && description.trim() ? description.trim() : `Snapshot: ${name}`,
+                // The signed-in user (the server's identity when auth is off)
+                tagger: await txManager.identityFor(requestUsername(request)),
             });
 
             return {

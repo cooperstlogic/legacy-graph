@@ -160,9 +160,10 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     }
     const indexHtml = config.clientDist ? await readIndexHtml(config.clientDist) : undefined;
     // Who is writing, for git commit authors: opened before the auth guard, which fills
-    // in the username (SPECIFICATION.md §7.1 Commit Author).
+    // in the username (SPECIFICATION.md §7.1 Commit Author). It also records the repository
+    // epoch, so a request that started before a full restore cannot write after it (§7.2).
     server.addHook('onRequest', (_request, _reply, done) => {
-        runWithWriteContext({ username: null }, done);
+        runWithWriteContext({ username: null, repoEpoch: txManager.repoEpoch }, done);
     });
 
     if (authStore) {
@@ -211,6 +212,9 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
             if (kind === 'app') return; // the app shell shows hydration progress itself
             const pattern = request.routeOptions?.url;
             if (pattern === '/api/system/status' ||
+                // Git status and Commit Now stay available while the graph rebuilds (§7.2)
+                pattern === '/api/system/git-status' ||
+                pattern === '/api/system/commit' ||
                 pattern === '/api/auth/session' ||
                 pattern === '/api/system/hydration/stream' ||
                 pattern === '/api/auth/login' ||

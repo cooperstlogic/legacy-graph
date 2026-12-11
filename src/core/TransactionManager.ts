@@ -5,7 +5,9 @@ import * as nodeFs from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { resolveWithinRoot } from './safePath';
-import { currentWriteContext } from './writeContext';
+import { currentWriteContext, type OperationHint, type WriteContext } from './writeContext';
+
+export type { OperationHint, OperationKind } from './writeContext';
 
 export interface TransactionManagerOptions {
     debounceMs?: number; // Default: 5000 (5 seconds)
@@ -16,6 +18,25 @@ export interface TransactionManagerOptions {
 }
 
 export interface GitIdentity { name: string; email: string }
+
+/**
+ * A write refused because a full-repo restore ran after the request that made it started:
+ * what it would write was read before the restore (SPECIFICATION.md §7.2).
+ */
+export class RepoChangedError extends Error {
+    readonly statusCode = 409;
+    readonly code = 'REPO_RESTORED';
+    constructor() {
+        super('The data was restored while this request ran; reload and try again');
+        this.name = 'RepoChangedError';
+    }
+}
+
+/** `409` body for a write refused with `RepoChangedError`. */
+export const REPO_RESTORED = {
+    error: 'The data was restored while this request ran; reload and try again',
+    code: 'REPO_RESTORED',
+};
 
 /**
  * A user's git identity (SPECIFICATION.md §7.1 Commit Author). The name is the username
@@ -35,6 +56,71 @@ interface PendingWrite {
     label: string;
     /** Username, or null for writes with no signed-in user (committed as the server). */
     author: string | null;
+    /** The operation that made this write, for a semantic commit message. */
+    hint?: OperationHint;
+    /** Queued by `removeFile`. */
+    removal: boolean;
+    /** The request that queued it (undefined outside a request), for `setBatchHint`. */
+    context?: WriteContext;
+}
+
+/** Commit messages follow the 72-character git convention. */
+const MAX_MESSAGE = 72;
+
+/** Whether two hints name the same operation on the same thing. */
+function sameOperation(a: OperationHint, b: OperationHint): boolean {
+    return a.kind === b.kind && a.subject === b.subject && a.target === b.target;
+}
+
+/** The kind a later update of a just-created file keeps (it is still an addition). */
+const CREATED_BY: Partial<Record<OperationHint['kind'], OperationHint['kind']>> = {
+    update_person: 'create_person',
+    update_story: 'create_story',
+};
+
+/** Text on one line: runs of whitespace (newlines included) become one space. */
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/** An explicit hint, else the one the request in progress set. */
+function resolveHint(hint: OperationHint | undefined): OperationHint | undefined {
+    return hint ?? currentWriteContext()?.hint;
+}
+
+/** Comma-separated detail parts, each once, in first-seen order. */
+function mergeDetails(details: Array<string | undefined>): string | undefined {
+    const parts = new Set<string>();
+    for (const detail of details) {
+        for (const part of (detail ?? '').split(',')) {
+            const trimmed = part.trim();
+            if (trimmed) parts.add(trimmed);
+        }
+    }
+    return parts.size > 0 ? [...parts].join(', ') : undefined;
+}
+
+/** The semantic commit message for one operation (SPECIFICATION.md §7.1 Commit Message). */
+export function describeOperation(hint: OperationHint): string {
+    const subject = oneLine(hint.subject);
+    const detail = hint.detail !== undefined ? oneLine(hint.detail) : undefined;
+    const { count } = hint;
+    let message: string;
+    switch (hint.kind) {
+        case 'create_person': message = `Add person: ${subject}`; break;
+        case 'update_person': message = `Update person: ${subject}${detail ? ` — ${detail}` : ''}`; break;
+        case 'delete_person': message = `Delete person: ${subject}`; break;
+        case 'upload_media': message = `Upload photo for: ${subject}`; break;
+        case 'delete_media': message = `Remove photo from: ${subject}`; break;
+        case 'import_gedcom': {
+            const n = count ?? 0;
+            message = `Import ${n} ${n === 1 ? 'person' : 'people'} from ${subject}`;
+            break;
+        }
+        case 'create_story': message = `Add story: ${subject}`; break;
+        case 'update_story': message = `Update story: ${subject}`; break;
+        case 'delete_story': message = `Delete story: ${subject}`; break;
+        default: message = subject;
+    }
+    return message.length > MAX_MESSAGE ? `${message.slice(0, MAX_MESSAGE - 1).trimEnd()}…` : message;
 }
 
 /** An explicit author, else the signed-in user of the request in progress. */
@@ -52,6 +138,7 @@ export class TransactionManager {
     private author: { name: string; email: string };
     private onFileWritten?: (absolutePath: string) => void;
     private authorIdentity: (username: string) => GitIdentity;
+    private epoch = 0;
 
     constructor(rootDir: string, options: TransactionManagerOptions = {}) {
         this.rootDir = rootDir;
@@ -64,17 +151,46 @@ export class TransactionManager {
     }
 
     /**
+     * Bumped each time `withRepoLock` changes the working tree. API requests record it when
+     * they start (`WriteContext.repoEpoch`); a write from a request that started before the
+     * latest bump is refused with `RepoChangedError`.
+     */
+    get repoEpoch(): number {
+        return this.epoch;
+    }
+
+    /** Throws if the request in progress started before the working tree was last replaced. Call under the write lock. */
+    private assertCurrentEpoch(context: WriteContext | undefined): void {
+        if (context?.repoEpoch !== undefined && context.repoEpoch !== this.epoch) throw new RepoChangedError();
+    }
+
+    /** Queue one write for the next commit (under the write lock). */
+    private enqueue(
+        relativePath: string, label: string, author: string | null, hint: OperationHint | undefined,
+        removal: boolean, context: WriteContext | undefined,
+    ): void {
+        this.pendingWrites.push({ relativePath, label, author, hint, removal, context });
+        this.resetDebounce();
+    }
+
+    /**
      * Write a file to disk immediately and queue it for the next batched git commit.
      * The commit fires after `debounceMs` of inactivity.
      */
-    async writeFile(relativePath: string, content: string, label: string, author?: string | null): Promise<void> {
+    async writeFile(
+        relativePath: string, content: string, label: string, author?: string | null, hint?: OperationHint,
+    ): Promise<void> {
         const by = resolveAuthor(author);
+        const why = resolveHint(hint);
+        const context = currentWriteContext();
         // Checked absolute path for the file system (throws if it escapes rootDir)
         const targetPath = resolveWithinRoot(this.rootDir, relativePath);
         // Reported to GraphEngine as a self-write; it canonicalizes the path to match
         // the watcher's event paths.
         const selfWriteKey = path.join(this.rootDir, relativePath);
         await this.writeMutex.runExclusive(async () => {
+            this.assertCurrentEpoch(context);
+
             // Ensure parent directory exists
             await fs.mkdir(path.dirname(targetPath), { recursive: true });
 
@@ -86,24 +202,38 @@ export class TransactionManager {
                 this.onFileWritten(selfWriteKey);
             }
 
-            // Queue for commit
-            this.pendingWrites.push({ relativePath, label, author: by });
-
-            // Reset debounce timer
-            this.resetDebounce();
+            this.enqueue(relativePath, label, by, why, false, context);
         });
     }
 
     /**
      * Stage a file deletion for the next batched git commit.
-     * The file must already be removed from disk before calling this.
+     * The file must already be removed from disk before calling this (see `deleteFile`).
      */
-    async removeFile(relativePath: string, label: string, author?: string | null): Promise<void> {
+    async removeFile(relativePath: string, label: string, author?: string | null, hint?: OperationHint): Promise<void> {
         resolveWithinRoot(this.rootDir, relativePath);
         const by = resolveAuthor(author);
+        const why = resolveHint(hint);
+        const context = currentWriteContext();
         await this.writeMutex.runExclusive(async () => {
-            this.pendingWrites.push({ relativePath, label, author: by });
-            this.resetDebounce();
+            this.assertCurrentEpoch(context);
+            this.enqueue(relativePath, label, by, why, true, context);
+        });
+    }
+
+    /**
+     * Delete a file from disk (if it is there) and stage the deletion, in one step under
+     * the write lock, so it cannot land after a full-repo restore its request predates.
+     */
+    async deleteFile(relativePath: string, label: string, author?: string | null, hint?: OperationHint): Promise<void> {
+        const targetPath = resolveWithinRoot(this.rootDir, relativePath);
+        const by = resolveAuthor(author);
+        const why = resolveHint(hint);
+        const context = currentWriteContext();
+        await this.writeMutex.runExclusive(async () => {
+            this.assertCurrentEpoch(context);
+            await fs.rm(targetPath, { force: true });
+            this.enqueue(relativePath, label, by, why, true, context);
         });
     }
 
@@ -111,22 +241,80 @@ export class TransactionManager {
      * Track a file that was already written to disk (e.g., binary uploads).
      * Queues it for git staging in the next batched commit.
      */
-    async trackFile(relativePath: string, label: string, author?: string | null): Promise<void> {
+    async trackFile(relativePath: string, label: string, author?: string | null, hint?: OperationHint): Promise<void> {
         resolveWithinRoot(this.rootDir, relativePath);
         const by = resolveAuthor(author);
+        const why = resolveHint(hint);
+        const context = currentWriteContext();
         await this.writeMutex.runExclusive(async () => {
-            this.pendingWrites.push({ relativePath, label, author: by });
-            this.resetDebounce();
+            this.assertCurrentEpoch(context);
+            this.enqueue(relativePath, label, by, why, false, context);
         });
     }
 
     /**
      * Force an immediate commit of all pending changes, bypassing the debounce window.
-     * Safe to call even when nothing is pending (no-op).
+     * Safe to call even when nothing is pending (no-op). A non-blank `messageOverride`
+     * replaces the generated message of every commit this flush makes.
      */
-    async flush(): Promise<void> {
+    async flush(messageOverride?: string): Promise<void> {
         this.clearDebounce();
-        await this.commitPending();
+        await this.commitPending(messageOverride);
+    }
+
+    /**
+     * Commit everything pending, then run `fn` while no write can be queued and no commit
+     * can run (writes made meanwhile wait until `fn` finishes). For operations that change
+     * the working tree wholesale, such as a full-repo restore. Bumps `repoEpoch`, so
+     * requests that started before `fn` ran cannot write afterwards.
+     */
+    async withRepoLock<T>(fn: () => Promise<T>): Promise<T> {
+        this.clearDebounce();
+        return this.commitMutex.runExclusive(async () => {
+            // A write can be queued while the commit runs (it holds only the commit lock):
+            // commit again until nothing is pending under the write lock.
+            for (let attempt = 0; attempt < 5; attempt++) {
+                await this.commitPendingLocked();
+                const outcome = await this.writeMutex.runExclusive(async () => {
+                    if (this.pendingWrites.length > 0) return null;
+                    this.epoch++;
+                    return { value: await fn() };
+                });
+                if (outcome) return outcome.value;
+            }
+            throw new Error('Could not commit pending changes');
+        });
+    }
+
+    /**
+     * Human-readable labels of the queued writes, one per path (its latest label), in the
+     * order the paths were first queued. A path whose latest write is a removal reads
+     * `"<label> (deleted)"`.
+     */
+    getPendingLabels(): string[] {
+        const latest = new Map<string, PendingWrite>();
+        for (const write of this.pendingWrites) latest.set(write.relativePath, write);
+        const labels = new Set<string>();
+        for (const write of latest.values()) labels.add(write.removal ? `${write.label} (deleted)` : write.label);
+        return [...labels];
+    }
+
+    /**
+     * Stamp the writes the current request has queued with one hint (e.g. a GEDCOM import's
+     * N person files become one "Import N people from …" commit). Outside a request, the
+     * writes queued outside any request. Writes queued afterwards, and other requests'
+     * writes (even the same user's), keep their own hints.
+     */
+    setBatchHint(hint: OperationHint): void {
+        const context = currentWriteContext();
+        for (const write of this.pendingWrites) {
+            if (write.context === context) write.hint = hint;
+        }
+    }
+
+    /** The git identity commits by `username` get (the server's for null). */
+    async identityFor(username: string | null): Promise<GitIdentity> {
+        return username === null ? this.serverIdentity() : this.authorIdentity(username);
     }
 
     /**
@@ -167,8 +355,14 @@ export class TransactionManager {
      * Uses isomorphic-git (pure JS, in-process — no child-process spawning).
      * Protected by a mutex to prevent concurrent commit operations.
      */
-    private async commitPending(): Promise<void> {
-        await this.commitMutex.runExclusive(async () => {
+    private async commitPending(messageOverride?: string): Promise<void> {
+        await this.commitMutex.runExclusive(() => this.commitPendingLocked(messageOverride));
+    }
+
+    /** `commitPending` for a caller that holds the commit lock. */
+    private async commitPendingLocked(messageOverride?: string): Promise<void> {
+        const override = messageOverride?.trim() || undefined;
+        {
             // Drain the queue and snapshot each path's content in one step, under the write
             // lock: a write made after this belongs to the next batch, so a later edit by
             // another user cannot end up in (and be credited to) this batch's commits.
@@ -192,8 +386,19 @@ export class TransactionManager {
             // batch, and re-queue it forever. A path belongs to its last writer.
             const latestByPath = new Map<string, PendingWrite>();
             for (const write of batch) {
+                const previous = latestByPath.get(write.relativePath);
                 latestByPath.delete(write.relativePath);
-                latestByPath.set(write.relativePath, write);
+                let merged = write;
+                if (previous?.hint && write.hint && previous.author === write.author) {
+                    if (sameOperation(previous.hint, write.hint)) {
+                        // Repeated updates to one subject: the commit names every detail they changed
+                        merged = { ...write, hint: { ...write.hint, detail: mergeDetails([previous.hint.detail, write.hint.detail]) } };
+                    } else if (!write.removal && CREATED_BY[write.hint.kind] === previous.hint.kind) {
+                        // Created, then edited before the commit: still an addition
+                        merged = { ...write, hint: previous.hint };
+                    }
+                }
+                latestByPath.set(write.relativePath, merged);
             }
 
             // One commit per author, in the order each author first wrote in the batch.
@@ -210,7 +415,7 @@ export class TransactionManager {
                 const paths = new Set(writes.map(w => w.relativePath));
                 try {
                     const identity = author === null ? serverIdentity : this.authorIdentity(author);
-                    await this.commitGroup(writes, snapshot, identity, serverIdentity);
+                    await this.commitGroup(writes, snapshot, identity, serverIdentity, override);
                 } catch (err: unknown) {
                     console.error('[TransactionManager] Commit failed:', err instanceof Error ? err.message : String(err));
                     // Unstage this group so its changes cannot ride along in another commit
@@ -221,7 +426,7 @@ export class TransactionManager {
             // Re-queue failed writes ahead of any made since, so a newer write to the same
             // path stays its last writer.
             if (failed.length > 0) this.pendingWrites.unshift(...failed);
-        });
+        }
     }
 
     /** Each path's content now: the blob oid it is stored as, or null if the file is gone. */
@@ -246,6 +451,7 @@ export class TransactionManager {
     /** Stage one author's paths from the batch snapshot and commit them, if anything changed. */
     private async commitGroup(
         writes: PendingWrite[], snapshot: Map<string, string | null>, author: GitIdentity, committer: GitIdentity,
+        messageOverride?: string,
     ): Promise<void> {
         const filepaths = writes.map(w => w.relativePath);
         // Paths staged as removals: the commit message describes what was staged
@@ -271,8 +477,7 @@ export class TransactionManager {
         await git.commit({
             fs: nodeFs,
             dir: this.rootDir,
-            // Truncated at 72 chars per git convention
-            message: this.buildCommitMessage(committed, removed),
+            message: messageOverride ?? this.buildCommitMessage(committed, removed),
             author,
             committer,
         });
@@ -309,6 +514,12 @@ export class TransactionManager {
      * and appending a count of omitted labels rather than cutting mid-word.
      */
     private buildCommitMessage(batch: PendingWrite[], removed: Set<string>): string {
+        // One operation (every write carries the same kind, subject and target): its semantic message
+        const first = batch[0]?.hint;
+        if (first && batch.every(w => w.hint && sameOperation(w.hint, first))) {
+            return describeOperation({ ...first, detail: mergeDetails(batch.map(w => w.hint!.detail)) });
+        }
+
         const fileWord = batch.length === 1 ? 'file' : 'files';
         const allRemoved = batch.every(w => removed.has(w.relativePath));
         const prefix = `${allRemoved ? 'Delete' : 'Update'} ${batch.length} ${fileWord}: `;

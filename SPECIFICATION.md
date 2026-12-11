@@ -65,7 +65,7 @@ Graphology and FlexSearch run entirely in memory. While 10,000 nodes is trivial 
 - **Slim Node Principle**: The in-memory Graphology runtime stores **only the fields required for graph traversal, search indexing, and computed relationships**. Heavy payload fields — `scrapbook_md` (free-form Markdown) and `_gedcom` (loss-prevention data) — are **stripped from the in-memory `data` attribute** during hydration and hot-patching. This applies to both the Graphology node and the binary cache.
 - **Lazy Loading**: When `GET /api/people/:id` is called, the server reads the source YAML file from disk to retrieve `scrapbook_md` and `_gedcom`, then merges them into the response. This is a single async `fs.readFile` + YAML parse — negligible latency for a detail-page request, but it keeps ~100MB+ of idle text out of the V8 heap.
 - **What Stays In Memory**: `id`, `version`, `created`, `last_modified`, `names`, `sex`, `tags`, `relationships`, `events`, `assets`, and the volatile `_computed` cache. These fields are sufficient for graph traversal, edge reconciliation, search indexing, timeline slicing, and computed relationship derivation.
-- **Monitoring**: `GET /system/status` should be extended (Phase 5+) to expose `heapUsedMB` from `process.memoryUsage()` so operators can monitor runtime memory consumption.
+- **Monitoring**: `GET /system/status` exposes `heapUsedMB` / `heapTotalMB` (from `process.memoryUsage()`), `heapLimitMB` (V8 `heap_size_limit`) and `heapWarning` (used > 75% of the limit) so operators can monitor runtime memory consumption (Phase 5.8).
 - **Scaling Ceiling**: With the Slim Node Strategy, the architecture comfortably serves datasets up to ~100,000 nodes within default V8 memory. Beyond that, further evolution (LRU eviction of event arrays, graph partitioning) would be needed — but this is well beyond typical genealogy datasets.
 
 **C. Worker Thread Hydration**
@@ -412,7 +412,7 @@ Pre-computes the "Integrated Feed" for the UI Person Detail page.
 ### **5.3 System Operations**
 
 - `POST /system/snapshot`: Flush pending commits, create a Git Tag.
-  - _Body_: `{ name: string, description?: string }`.
+  - _Body_: `{ name: string, description?: string }`. The annotated tag's message is the `description` (else `"Snapshot: <name>"`) and its tagger is the signed-in user's git identity (§7.1 Commit Author; the server's identity when auth is off). `name` must be a valid git tag name (`git check-ref-format` rules for `refs/tags/<name>`: no `..`, control characters, space, `~^:?*[\`, `@{`, empty or dot-led components, no leading or trailing `/`, no trailing `.` or `.lock`), else `400 INVALID_NAME`; it never becomes a path outside `refs/tags`.
 - `GET /system/snapshots`: List all snapshot tags. See Section 7.2.
 - `DELETE /system/snapshots/:name`: Delete a snapshot tag. Auth required. See Section 7.2.
 - `GET /system/git-status`: Git status including pending file list. See Section 7.2.
@@ -424,7 +424,9 @@ Pre-computes the "Integrated Feed" for the UI Person Detail page.
   - _Warning_: Destructive. Wipes current data directory (except `.git`).
 - `GET /api/stats`: Returns dashboard statistics (`totalPeople`, `totalFamilies`, `lastModified`).
 - `GET /system/status`: Returns runtime health info. **Always available**, even during hydration (see 2.3C).
-  - _Returns_: `{ nodeCount: number, edgeCount: number, hydrationState: "ready" | "loading", cacheAge: string | null }`.
+  - _Returns_: `{ nodeCount: number, edgeCount: number, hydrationState: "ready" | "loading", cacheAge: string | null, heapUsedMB: number, heapTotalMB: number, heapLimitMB: number, heapWarning: boolean, hydrationDurationMs: number | null, cacheHitRatio: number | null }`.
+  - _Heap_: megabytes with one decimal. `heapWarning` is `heapUsed / heap_size_limit > 0.75`.
+  - _Hydration_: `hydrationDurationMs` is how long the last completed hydration took (null before the first); `cacheHitRatio` is the share (0–1) of person files it took from the graph cache instead of parsing (null before the first hydration or with no person files).
   - _Note_: When `hydrationState` is `"loading"`, `nodeCount` and `edgeCount` are `0` until hydration completes.
 - `GET /system/hydration/stream`: Server-Sent Events (SSE) stream of hydration progress. **Always available**.
   - _Content-Type_: `text/event-stream`.
@@ -1034,7 +1036,7 @@ The Map View is deliberately bounded. The following are **not** part of v1 and p
 
 ---
 
-### **6.12 Settings Page — Git History & Recovery** *(not yet implemented — Phase 5.8)*
+### **6.12 Settings Page — Git History & Recovery** *(backend implemented, UI not yet — Phase 5.8)*
 
 The Settings page is the primary surface for the git history/recovery UX. It is restructured into four sections:
 
@@ -1178,18 +1180,24 @@ The `TransactionManager` uses `isomorphic-git` (pure JavaScript, in-process) for
 - **Commit Window**: File writes are queued. After the last write in a burst, a **5-second debounce timer** starts. When the timer fires, all pending changes are committed in a single atomic Git commit via `isomorphic-git`.
 - **Commit Message**: Semantic, operation-aware. `TransactionManager` accepts an optional `OperationHint` on each write that produces context-specific messages:
   ```typescript
-  type OperationKind = 'create_person' | 'update_person' | 'upload_media' | 'delete_media'
+  // src/core/writeContext.ts
+  type OperationKind = 'create_person' | 'update_person' | 'delete_person' | 'upload_media' | 'delete_media'
                      | 'import_gedcom' | 'create_story' | 'update_story' | 'delete_story' | 'generic';
-  interface OperationHint { kind: OperationKind; subject: string; detail?: string; count?: number; }
+  interface OperationHint { kind: OperationKind; subject: string; target?: string; detail?: string; count?: number; }
+  // target: what the operation acts on (a person's or story's id), since two people can share a name
   ```
-  - `create_person` → `"Add person: Johann Sebastian Bach (1685)"`
-  - `update_person` → `"Update person: Anna Bach — events, relationships"`
+  - `create_person` → `"Add person: Johann Sebastian Bach (1685)"` (subject: display name + birth year when known)
+  - `update_person` → `"Update person: Anna Bach — events, relationships"` (detail: the top-level fields whose content changed, of `names`, `sex`, `tags`, `relationships`, `events`, `assets`; no `— …` when none did)
+  - `delete_person` → `"Delete person: Anna Bach"`
   - `upload_media` → `"Upload photo for: Johann Bach"`
   - `delete_media` → `"Remove photo from: Johann Bach"`
-  - `import_gedcom` → `"Import 47 people from Bach-Family.ged"`
+  - `import_gedcom` → `"Import 47 people from Bach-Family.ged"` (`"1 person"` for one; subject: the uploaded file's name, else `"GEDCOM file"`)
   - `create_story` / `update_story` / `delete_story` → `"Add/Update/Delete story: {title}"`
-  - Batches with mixed operation kinds fall back to: `"Update N files: Person X, ..."` (72-char truncated). Labels of paths staged as removals read `"Person X (deleted)"`, and a batch of removals only reads `"Delete N files: ..."`.
-  - `flush(messageOverride?)` accepts an optional user-supplied message (wired to the "Commit Now" button in Settings).
+  - `generic` → the subject itself.
+  - Semantic messages are one line (whitespace runs in `subject` and `detail`, newlines included, become one space); messages longer than 72 characters are cut to 71 plus `…`.
+  - **Where hints come from**: `writeFile`, `removeFile` and `trackFile` take an optional `hint` (after `author`). Without one, a write takes the hint the request in progress set with `setOperationHint(hint)` (stored in the write context, like the author), so every file one request writes (the person YAML, the uploaded file, `_meta/assets.yaml`) carries the same hint. Routes set: `POST /api/people` (create), `DELETE /api/people/:id` (delete), `PUT /api/people/:id/media` (upload), `DELETE /api/people/:id/media/:filename` (remove photo), `POST /api/stories` / `DELETE /api/stories/:id` (story create/delete), GEDCOM import (`setBatchHint`) and person restore. Other person writes (`writePersonFile`) default to `update_person`, other story writes to `update_story`. Person and story hints carry the person's or story's id as `target`.
+  - A commit gets the semantic message when every write in it carries a hint of the same kind, subject and target; repeated updates of one subject in a batch merge their details (`events` then `relationships, events` → `events, relationships`). A file created and then updated by the same author in one batch keeps its create hint (`"Add person: …"`, `"Add story: …"`). Otherwise (mixed operations, or any write without a hint) it falls back to: `"Update N files: Person X, ..."` (72-char truncated). Labels of paths staged as removals read `"Person X (deleted)"`, and a batch of removals only reads `"Delete N files: ..."`.
+  - `flush(messageOverride?)` accepts an optional user-supplied message (wired to the "Commit Now" button in Settings). It replaces the message of every commit that flush makes (one per author); a blank override is ignored.
 - **Commit Author** (Phase 5.9 item 7): each queued write records who made it. `writeFile`, `removeFile` and `trackFile` take an optional `author` (a username); when omitted, it is the signed-in user of the API request in progress (an `AsyncLocalStorage` request context, `src/core/writeContext.ts`, opened for every request before the auth guard), so helpers that write on a route's behalf need no extra parameter. Writes with no user (auth off, the file watcher's auto-ID, scripts) have no author.
   - A batch is split into one commit per author, in the order each author first wrote in the batch. A path queued by several authors in one batch is committed once, from its final state, attributed to the last writer. Each commit's message follows the rules above for its own writes.
   - Each batch is snapshotted when it is taken from the queue (under the write lock): every path is staged with its content at that moment, so a write made while the batch is being committed belongs to the next batch and its author.
@@ -1199,9 +1207,13 @@ The `TransactionManager` uses `isomorphic-git` (pure JavaScript, in-process) for
 - **Graceful Shutdown Flush**: Node process `SIGTERM`/`SIGINT` signals are trapped. The application blocks shutdown until `TransactionManager.destroy()` finishes flushing any buffered `isomorphic-git` commits, preventing data loss.
 - **Mutex Retained**: The global Mutex still protects concurrent write access to the file system. The debounce only affects when `git commit` is invoked, not when files are written.
 - **Extended Public API**:
-  - `getPendingLabels(): string[]` — returns human-readable labels of all queued writes (exposed by `GET /api/system/git-status` to show the pending file list to the user).
-  - `setBatchHint(hint: OperationHint): void` — stamps all currently-queued writes with a single bulk hint (used by GEDCOM import to collapse N individual file writes into one message: `"Import 47 people from Bach-Family.ged"`).
+  - `getPendingLabels(): string[]` — returns human-readable labels of all queued writes (exposed by `GET /api/system/git-status` to show the pending file list to the user): one per path (its latest label, `"<label> (deleted)"` when its latest write is a removal), each label once, in the order the paths were first queued.
+  - `setBatchHint(hint: OperationHint): void` — stamps the writes the current request queued with a single bulk hint (used by GEDCOM import to collapse N individual file writes into one message: `"Import 47 people from Bach-Family.ged"`); outside a request, the writes queued outside any request. Other requests' writes (the same user's included) and writes queued afterwards keep their own hints (a batch hint never renames another commit's changes).
+  - `deleteFile(relativePath, label, author?, hint?): Promise<void>` — deletes the file from disk (if present) and stages the removal in one step under the write lock (`removeFile` stages a file already deleted). Used by `DELETE /api/people/:id` and GEDCOM replace import.
   - `flush(messageOverride?: string): Promise<void>` — extended to accept an optional user-supplied commit message, overriding the auto-generated message for that single flush operation.
+  - `withRepoLock<T>(fn): Promise<T>` — commits everything pending, then runs `fn` while no write can be queued and no commit can run (writes made meanwhile wait). It commits again if a write was queued while the first commit ran, and throws (`fn` not run) when pending writes cannot be committed. Used by full-repo restore. Before `fn` runs it bumps `repoEpoch`.
+  - `repoEpoch: number` — each API request records it when it starts (in its write context). `writeFile`, `removeFile`, `deleteFile` and `trackFile` from a request whose recorded epoch is older throw `RepoChangedError` (nothing written): its data was read before a full restore replaced the working tree. Person create/edit/delete answer `409 REPO_RESTORED`; other routes refuse the write with their own error.
+  - `identityFor(username | null): Promise<GitIdentity>` — the git identity a user's commits get (the server's for null); used as the snapshot tagger.
 
 **isomorphic-git (Complete — Phase 3.6)**:
 
@@ -1219,13 +1231,13 @@ The git history is surfaced as a first-class, actionable feature. Users can brow
 | Method | Path | Description |
 |:-------|:-----|:------------|
 | `GET` | `/api/system/git-status` | Enhanced: `{ branch, dirty, pendingFiles: string[], hasPending, lastCommit: { hash, fullHash, message, author, timestamp } \| null }` |
-| `POST` | `/api/system/commit` | Flush `TransactionManager` immediately; optional `{ message? }` body overrides auto-generated message → `{ committed: bool, hash, timestamp }` |
-| `GET` | `/api/system/git-log` | Paginated commit history — `?limit=20&offset=0` → `{ commits[], totalCount, offset, limit }`. Each commit: `hash`, `fullHash`, `message`, `author`, `timestamp`, `filesChanged: number \| null` |
-| `GET` | `/api/system/git-log/:hash` | Single commit detail: full message, author, email, timestamp, and per-file `{ path, status: 'added'\|'modified'\|'deleted', before: string\|null, after: string\|null }` content via `git.readBlob`. Binary assets: `{ isBinary: true }`. Commits with >50 changed files: `{ truncated: true, totalFiles: N }` |
-| `GET` | `/api/system/snapshots` | List all git tags → `{ snapshots: [{ name, message, taggerName, timestamp, targetCommit: { hash, fullHash, message, timestamp } }] }`, sorted newest-first |
-| `DELETE` | `/api/system/snapshots/:name` | Delete a snapshot tag → `204 No Content`. Auth required. `404 SNAPSHOT_NOT_FOUND` if missing. |
-| `POST` | `/api/system/restore` | Restore to a ref. Body: `{ ref: string, scope: 'full'\|'person', personId?: string, confirm: true }`. `confirm` must be `true` → `400 CONFIRM_REQUIRED` otherwise. |
-| `GET` | `/api/people/:id/history` | Path-filtered commit log for a single person's YAML file. Same pagination shape as `git-log`. Lives in `src/api/routes/people.ts`. |
+| `POST` | `/api/system/commit` | Flush `TransactionManager` immediately; optional `{ message? }` body (string, ≤ 1000 characters, else `400 VALIDATION_ERROR`) overrides auto-generated message → `{ committed: true, hash, timestamp }` (the new HEAD's full hash, committer time in ms), or `{ committed: false, hash: null, timestamp: null }` when nothing was committed. Editor. |
+| `GET` | `/api/system/git-log` | Paginated commit history reachable from HEAD — `?limit=20&offset=0` → `{ commits[], totalCount, offset, limit }`. `limit` defaults to 20 and is capped at 100; a non-integer or negative `limit`/`offset` (or `limit=0`) is `400 VALIDATION_ERROR`. Each commit: `hash` (7 chars), `fullHash`, `message` (first line), `author` (name; the username for a signed-in user's commit), `email`, `timestamp` (author time, ms), `filesChanged: number \| null` (files changed against the first parent; all files for a root commit) |
+| `GET` | `/api/system/git-log/:hash` | Single commit detail: `hash`, `fullHash`, `message` (first line), `fullMessage`, `author`, `email`, `timestamp`, `parents` (full hashes), and per-file `{ path, status: 'added'\|'modified'\|'deleted', isBinary, before: string\|null, after: string\|null }` (against the first parent, sorted by path) content via `git.readBlob`. Binary files (a NUL byte in the first 8000 bytes): `isBinary: true`, `before`/`after` null. Always `truncated` and `totalFiles`; commits with >50 changed files list the first 50 with `truncated: true`. `:hash` is 4–40 hex characters naming one commit; anything else (unknown, ambiguous, a ref name, not a commit) is `404 COMMIT_NOT_FOUND` |
+| `GET` | `/api/system/snapshots` | List all git tags → `{ snapshots: [{ name, message, taggerName, timestamp, targetCommit: { hash, fullHash, message, timestamp } }] }`, sorted newest-first. Lightweight tags have `message` and `taggerName` null and the target commit's time as `timestamp`; tags that do not point at a commit are left out |
+| `DELETE` | `/api/system/snapshots/:name` | Delete a snapshot tag → `204 No Content`. Admin. `404 SNAPSHOT_NOT_FOUND` if no tag has that exact name (names are matched against the tag list, never used as paths). |
+| `POST` | `/api/system/restore` | Restore to a ref. Body: `{ ref: string, scope: 'full'\|'person', personId?: string, confirm: true }`. Admin. `confirm` must be `true` → `400 CONFIRM_REQUIRED` otherwise (checked first). `ref` is a commit hash (4–40 hex), a tag (snapshot) name, a branch name or `HEAD`; tags are peeled to their commit. A missing `ref`, another `scope`, or `scope: 'person'` without `personId` is `400 VALIDATION_ERROR`; an unknown ref is `404 REF_NOT_FOUND`. |
+| `GET` | `/api/people/:id/history` | Path-filtered commit log for a single person's YAML file (the file the person was loaded from). Same pagination shape and `limit`/`offset` rules as `git-log`. `404 PERSON_NOT_FOUND` for a person not in the graph. Lives in `src/api/routes/people.ts`. |
 
 **`GET /api/system/git-status` implementation notes**:
 - `branch`: `git.currentBranch()` — returns `null` for detached HEAD (shown as `"HEAD"` in the UI).
@@ -1237,8 +1249,15 @@ The git history is surfaced as a first-class, actionable feature. Users can brow
 
 **`POST /api/system/restore` — two scopes**:
 
-- `scope: 'full'`: `git.checkout({ ref, force: true })` restores the entire working directory to the target state. Enters detached HEAD (the frontend shows a prominent warning and offers to create a new branch). Triggers full graph hydration rebuild via `graphEngine.hydrateInBackground()`. The `HydrationProgress` overlay re-appears automatically (server sets `hydrationState: 'loading'`). Pending writes are flushed first.
-- `scope: 'person'`: reads the person's YAML blob at the target commit via `git.readBlob` + a `resolveBlobAtCommit(dir, commitOid, filePath)` helper (walks commit tree to resolve blob OID), then writes the content back via `TransactionManager.writeFile()`. This creates a new **forward commit** — linear history preserved, no `git reset`. Only hot-patches the single person node; no full rebuild needed. Commit message: `"Update person: {name} (restored from {shortHash})"`.
+- `scope: 'full'`: `git.checkout({ ref, force: true })` restores the entire working directory to the target state. Enters detached HEAD (the frontend shows a prominent warning and offers to create a new branch). Triggers full graph hydration rebuild via `graphEngine.hydrateInBackground({ forceFullRebuild: true })`. The `HydrationProgress` overlay re-appears automatically (server sets `hydrationState: 'loading'`). Pending writes are flushed first: the flush, the checkout and the start of the rebuild run under `TransactionManager.withRepoLock`, so they stay in history and no write lands between them. A request that started before the restore cannot write after it (`repoEpoch`, §7.1): an edit in flight gets `409 REPO_RESTORED` instead of overwriting a restored file. Tracked files absent from the target are removed; untracked and ignored files (`_meta/auth.yaml`, caches) are kept. Responds `{ scope: 'full', ref: <commit>, rebuildTriggered: true }` without waiting for the rebuild. Later writes commit on the detached HEAD (the branch keeps the history from before the restore).
+- `scope: 'person'`: reads the person's YAML blob at the target commit via `git.readBlob` + a `resolveBlobAtCommit(dir, commitOid, filePath)` helper (walks commit tree to resolve blob OID), then writes the content back through the person write path (`writePersonFile`: validation, the per-file lock, graph, search index and watcher self-write). This creates a new **forward commit** — linear history preserved, no `git reset`. Only hot-patches the single person node; no full rebuild needed. Commit message: `"Update person: {name} (restored from {shortHash})"`, authored by the admin; the commit is made at once (flush). `last_modified` is set to the restore time.
+  - The file read is the person's current file (else `people/<id>.yaml`). A person deleted since the target commit is brought back (graph node added, as `POST /api/people` does).
+  - Errors: `404 PERSON_NOT_FOUND` when the person is neither in the graph nor in that commit (or the id is not a single path segment); `404 PERSON_NOT_IN_REF` when the person exists now but not at that commit; `422 RESTORE_INVALID` when the file there is not a valid person with that id.
+  - Responds `{ scope: 'person', personId, ref: <commit>, hash: <new HEAD>, rebuildTriggered: false, _version }` with `ETag` / `X-Previous-Version` (§5.5).
+
+**History reads**: the full log from HEAD is read once per HEAD commit and cached (history is append-only while HEAD stays put), as is each file's history (`GET /api/people/:id/history`). Every isomorphic-git read passes an object cache kept per repository and HEAD, so a packed repository's pack index is parsed once rather than per object. A `:hash` (git-log detail) must name a commit object itself: an annotated tag object's hash is `404`; tag *names* given to restore are peeled. `src/core/GitHistory.ts` holds the read-only views.
+
+**GEDCOM replace import**: the person files it deletes are deleted and staged as removals (`deleteFile`), so the import's single commit leaves a clean working tree. The import name in the message is the upload's file name without any directory (`/` or `\`).
 
 **`GET /api/people/:id/history` algorithm**: Walk git log from HEAD (capped at 1000 commits). For each commit, compare the person's blob OID against the parent commit's blob OID via `resolveBlobAtCommit`. Include only commits where the OID changed. `O(n)` in commit count — acceptable at genealogy-dataset scales.
 
@@ -1261,8 +1280,8 @@ The git history is surfaced as a first-class, actionable feature. Users can brow
     | Role | Routes |
     |:-----|:-------|
     | `viewer` | Every `GET`/`HEAD` route, and `POST /api/places/resolve` (a lookup that writes nothing). |
-    | `editor` | Every other write: people (`POST`, `PUT`, media upload/link/unlink, event media), stories (create, edit, delete, removing media without deleting the file), asset upload / metadata / linking, GEDCOM import in `additive` mode, batch geocoding (start, selections, results delete, apply), `POST /api/system/snapshot`. |
-    | `admin` | `POST /api/import/gedcom` in `replace` mode (the default: it deletes every `people/*.yaml`), `POST /api/system/rebuild`, `DELETE /api/people/:id`, `DELETE /api/people/:id/media/:filename?permanent=true`, `DELETE /api/stories/:id/media/:filename?permanent=true`, `DELETE /api/assets/:filename` (it always deletes the file; `force=true` also unlinks it everywhere). Deleting asset files is admin-only everywhere: `DELETE /api/stories/:id` is an editor route, but only an admin's call also deletes the story's unused asset files (an editor's leaves them in the asset library for an admin to clean up). Planned admin-only routes: `POST /api/system/restore`, `DELETE /api/system/snapshots/:name`. |
+    | `editor` | Every other write: people (`POST`, `PUT`, media upload/link/unlink, event media), stories (create, edit, delete, removing media without deleting the file), asset upload / metadata / linking, GEDCOM import in `additive` mode, batch geocoding (start, selections, results delete, apply), `POST /api/system/snapshot`, `POST /api/system/commit`. |
+    | `admin` | `POST /api/import/gedcom` in `replace` mode (the default: it deletes every `people/*.yaml`), `POST /api/system/rebuild`, `DELETE /api/people/:id`, `DELETE /api/people/:id/media/:filename?permanent=true`, `DELETE /api/stories/:id/media/:filename?permanent=true`, `DELETE /api/assets/:filename` (it always deletes the file; `force=true` also unlinks it everywhere). Deleting asset files is admin-only everywhere: `DELETE /api/stories/:id` is an editor route, but only an admin's call also deletes the story's unused asset files (an editor's leaves them in the asset library for an admin to clean up). `POST /api/system/restore`, `DELETE /api/system/snapshots/:name` (Phase 5.8). |
   - **Client**: `GET /api/auth/session` returns `role` (`null` when signed out; `admin` when auth is off). Viewers don't see create, edit, upload, import or delete controls; editors don't see admin-only ones (GEDCOM replace import, Force Rebuild, permanent asset deletion). Any `403 FORBIDDEN` from `/api/*` shows a toast: "You don't have permission to do that." The action's own failure toast is skipped for a 403 (`toastFailure`, `client/src/shared/lib/errorToast.ts`), so a refusal shows one toast. The GEDCOM import mode is derived from the role, so a user who stops being an admin while Settings is open falls back to `additive`.
 - **Session revocation** (Phase 5.9 item 9):
   - Each user has a `token_version` in `auth.yaml` (an integer, `0` when absent). A JWT carries a session fingerprint (`sv`): an HMAC-SHA256, keyed by `jwt_secret`, of the user's username, `token_version`, `password_hash` and role (base64url, 22 characters). A token whose fingerprint differs from the user's current one gets `401 INVALID_TOKEN`, as does a token without one (issued before this, so upgrading signs everyone out once) or for a user no longer in the file.

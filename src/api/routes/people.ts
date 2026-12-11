@@ -12,7 +12,13 @@ import { safeChildPath } from '../../core/safePath';
 import { removeAssetEntries, upsertAssetEntry, extractExifDate, reverseGeocodeExifGps } from '../../core/assetMetaUtils';
 import { storiesUsingAsset } from '../../core/assetRefs';
 import { ifMatchSatisfied } from '../../core/EditCoordinator';
-import { PERSON_FILE_UNREADABLE, loadFullPerson, personKey, requestUsername, setVersionHeaders, writePersonFile } from '../versioning';
+import {
+    PERSON_FILE_UNREADABLE, loadFullPerson, personBirthYear, personDisplayName, personFilePath, personKey,
+    requestUsername, setVersionHeaders, writePersonFile,
+} from '../versioning';
+import { setOperationHint, type OperationHint } from '../../core/writeContext';
+import { fileHistory, parsePage } from '../../core/GitHistory';
+import { RepoChangedError, REPO_RESTORED } from '../../core/TransactionManager';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.heif', '.tiff', '.tif', '.svg']);
 const ALLOWED_EXTS = new Set([...IMAGE_EXTS, '.pdf', '.txt', '.md']);
@@ -53,8 +59,12 @@ export async function peopleRoutes(server: FastifyInstance) {
         };
     };
 
-    const writePerson = (id: string, oldSlim: SlimPerson | null, person: Person, username: string | null) =>
-        writePersonFile({ graphEngine, txManager, editCoordinator, dataDir }, id, oldSlim, person, username);
+    const writePerson = (
+        id: string, oldSlim: SlimPerson | null, person: Person, username: string | null, hint?: OperationHint,
+    ) => writePersonFile({ graphEngine, txManager, editCoordinator, dataDir }, id, oldSlim, person, username, hint);
+
+    /** Display name of a person in the graph (for commit messages). */
+    const graphName = (id: string) => personDisplayName(graphEngine.getGraph().getNodeAttributes(id).data as SlimPerson);
 
     server.get<{
         Querystring: { limit?: string; offset?: string; sort?: string; order?: string }
@@ -220,8 +230,12 @@ export async function peopleRoutes(server: FastifyInstance) {
             graphEngine.registerPersonFile(newPerson.id, path.join(dataDir, relativePath));
             let version: string;
             try {
+                const year = personBirthYear(newPerson);
+                const subject = `${personDisplayName(newPerson)}${year ? ` (${year})` : ''}`;
                 version = await editCoordinator.runExclusive(relativePath, () =>
-                    writePerson(newPerson.id, null, newPerson, requestUsername(request)));
+                    writePerson(newPerson.id, null, newPerson, requestUsername(request), {
+                        kind: 'create_person', subject, target: newPerson.id,
+                    }));
             } catch (writeError) {
                 // No file was written: take the person back out of the graph
                 if (graph.hasNode(newPerson.id)) graph.dropNode(newPerson.id);
@@ -232,6 +246,7 @@ export async function peopleRoutes(server: FastifyInstance) {
             setVersionHeaders(reply, version);
             return reply.status(201).send({ ...newPerson, _version: version });
         } catch (error: unknown) {
+            if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
             console.error('[API] Error creating person:', error);
             return reply.status(400).send({
                 error: 'Invalid person data',
@@ -305,6 +320,7 @@ export async function peopleRoutes(server: FastifyInstance) {
                 setVersionHeaders(reply, version, previous);
                 return { ...person, _version: version };
             } catch (error: unknown) {
+                if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
                 console.error('[API] Error updating person:', error);
                 return reply.status(400).send({
                     error: 'Invalid person data',
@@ -313,6 +329,22 @@ export async function peopleRoutes(server: FastifyInstance) {
                 });
             }
         });
+    });
+
+    // GET /api/people/:id/history — commits that changed this person's file (§7.2)
+    server.get<{
+        Params: { id: string },
+        Querystring: { limit?: string; offset?: string }
+    }>('/api/people/:id/history', async (request, reply) => {
+        const { id } = request.params;
+        if (!graphEngine.getGraph().hasNode(id)) {
+            return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
+        }
+        const page = parsePage(request.query);
+        if (!page) return reply.status(400).send({ error: 'Invalid limit or offset', code: 'VALIDATION_ERROR' });
+        // Git paths use forward slashes
+        const filePath = personFilePath(graphEngine, dataDir, id).split(path.sep).join('/');
+        return fileHistory(dataDir, filePath, page.limit, page.offset);
     });
 
     // DELETE /api/people/:id — remove a person and their assets
@@ -333,12 +365,16 @@ export async function peopleRoutes(server: FastifyInstance) {
             });
         }
 
-        // Remove the YAML file
+        setOperationHint({ kind: 'delete_person', subject: graphName(id), target: id });
+
+        // Remove the YAML file and stage the deletion in git (in one step: refused, before
+        // anything is removed, if a full restore ran since this request started)
         const relativePath = path.join('people', `${id}.yaml`);
         try {
-            await fs.unlink(fullPath);
-        } catch {
-            // File may already be gone
+            await txManager.deleteFile(relativePath, id);
+        } catch (error: unknown) {
+            if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
+            throw error;
         }
 
         // Remove person's assets directory if it exists
@@ -362,9 +398,6 @@ export async function peopleRoutes(server: FastifyInstance) {
             graphEngine.emit('graph-updated');
         }
 
-        // Stage the deletion in git
-        await txManager.removeFile(relativePath, id);
-
         return { ok: true };
     });
 
@@ -380,6 +413,8 @@ export async function peopleRoutes(server: FastifyInstance) {
                 code: 'PERSON_NOT_FOUND'
             });
         }
+
+        setOperationHint({ kind: 'upload_media', subject: graphName(id), target: id });
 
         try {
             const data = await request.file();
@@ -499,6 +534,7 @@ export async function peopleRoutes(server: FastifyInstance) {
 
         // assets[] is client-supplied, so membership alone doesn't make the name safe to unlink
         const assetPath = safeChildPath(path.join(dataDir, 'assets'), filename);
+        setOperationHint({ kind: 'delete_media', subject: graphName(id), target: id });
 
         // Unlink from person.assets[] and persist
         const unlinked = await editCoordinator.runExclusive(personKey(id), async () => {
