@@ -19,8 +19,7 @@ Verified while finishing 5.9 (also in PROGRESS.md):
 - **Author in the git log UI** waits for Phase 5.8, which builds the Settings history log and
   the person History tab.
 - **Phase 5.6** (private persons, guest mode).
-- **Backups**: the README covers setting up `backup/backup.sh`, but not restoring (clone the
-  backup remote as the data folder, copy `auth.yaml` back from the local copy, restart).
+- ~~**Backups**: restore procedure undocumented~~ — documented in the README.
 
 Resolved since: editors could already only detach story media (deleting the files is admin-only,
 see SPECIFICATION.md §7.3); `PUT /api/people/:id` and every other person write now write the
