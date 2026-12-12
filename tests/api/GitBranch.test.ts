@@ -83,14 +83,45 @@ describe('POST /api/system/branch', () => {
         expect((await branch({ name: 'master' }).expect(409)).body.code).toBe('BRANCH_EXISTS');
     });
 
+    it('refuses names that clash with a branch by case or as a folder, without moving HEAD', async () => {
+        const head = await git.resolveRef({ fs, dir: dataDir, ref: 'HEAD' });
+        // Case-insensitive disks (macOS, Windows) cannot hold both; "master/x" and "master"
+        // cannot both be refs (one would be a file and a folder)
+        for (const name of ['Master', 'MASTER', 'master/x', 'Master/x']) {
+            expect((await branch({ name }).expect(409)).body.code, name).toBe('BRANCH_EXISTS');
+        }
+        await git.branch({ fs, dir: dataDir, ref: 'topic/one' });
+        for (const name of ['topic', 'Topic', 'topic/one/deeper']) {
+            expect((await branch({ name }).expect(409)).body.code, name).toBe('BRANCH_EXISTS');
+        }
+        await git.deleteBranch({ fs, dir: dataDir, ref: 'topic/one' });
+        expect(await git.resolveRef({ fs, dir: dataDir, ref: 'HEAD' })).toBe(head);
+        expect((await status()).branch).toBe('master');
+    });
+
     it('after a full restore, starts a branch at the restored commit and moves HEAD onto it', async () => {
         await request.post('/api/system/snapshot').set('Cookie', cookie.editor).send({ name: 'base' }).expect(200);
         const later = await createPerson('Later');
         await request.post('/api/system/commit').set('Cookie', cookie.editor).send({}).expect(200);
         const masterBefore = await git.resolveRef({ fs, dir: dataDir, ref: 'refs/heads/master' });
 
-        await request.post('/api/system/restore').set('Cookie', cookie.admin)
-            .send({ ref: 'base', scope: 'full', confirm: true }).expect(200);
+        // Hold the rebuild's worker: once the restore has answered, clients must see the
+        // rebuild (HydrationProgress reconnects when the status reports loading)
+        const { graphEngine } = (server as AppInstance).appServices;
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        const engine = graphEngine as unknown as { runWorker: (full: boolean) => Promise<unknown> };
+        const runWorker = engine.runWorker.bind(graphEngine);
+        const spy = vi.spyOn(engine, 'runWorker').mockImplementation(async (full) => { await gate; return runWorker(full); });
+        try {
+            await request.post('/api/system/restore').set('Cookie', cookie.admin)
+                .send({ ref: 'base', scope: 'full', confirm: true }).expect(200);
+            expect((await request.get('/api/system/status')).body.hydrationState).toBe('loading');
+            await request.get('/api/people').set('Cookie', cookie.viewer).expect(503);
+        } finally {
+            release();
+            spy.mockRestore();
+        }
         await waitUntilReady();
         expect((await status()).branch).toBeNull();
 

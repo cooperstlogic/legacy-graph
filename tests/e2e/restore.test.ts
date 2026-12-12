@@ -65,6 +65,44 @@ test.describe('Restore', () => {
         await expect(history.getByRole('listitem').first()).toContainText('restored from');
     });
 
+    test('the History tab starts on the first page for each person', async ({ page, request }) => {
+        const stamp = Date.now().toString(36);
+        const parent = await request.post(`${API}/people`, {
+            data: { names: [{ first: 'Parent', last: `Hist${stamp}`, primary: true }], sex: 'F' },
+        });
+        const parentId = (await parent.json()).id as string;
+        personIds.push(parentId);
+        const child = await request.post(`${API}/people`, {
+            data: {
+                names: [{ first: 'Version0', last: 'Restorable', primary: true }],
+                sex: 'M',
+                relationships: { parents: [{ id: parentId, type: 'biological' }] },
+            },
+        });
+        expect(child.status()).toBe(201);
+        const childId = (await child.json()).id as string;
+        personIds.push(childId);
+        await commit(request);
+        // 12 commits for the child: two pages of 10
+        for (let i = 1; i <= 11; i++) {
+            await rename(request, childId, `Version${i}`);
+            await commit(request);
+        }
+
+        await page.goto(`/people/${childId}`);
+        await page.getByRole('tab', { name: 'History' }).click();
+        const history = page.getByRole('list', { name: 'Person history' });
+        await expect(history.getByRole('listitem')).toHaveCount(10);
+        await page.getByRole('button', { name: 'Older' }).click();
+        await expect(history.getByRole('listitem')).toHaveCount(2);
+
+        await page.getByRole('link', { name: new RegExp(`Parent Hist${stamp}`) }).first().click();
+        await expect(page.getByRole('heading', { name: `Parent Hist${stamp}` })).toBeVisible();
+        await page.getByRole('tab', { name: 'History' }).click();
+        await expect(history.getByRole('listitem')).toHaveCount(1);
+        await expect(history.getByRole('listitem')).toContainText(`Parent Hist${stamp}`);
+    });
+
     test('a full restore to a snapshot rebuilds the graph; a branch then leaves detached HEAD', async ({ page, request }) => {
         const stamp = Date.now().toString(36);
         const snapshot = `e2e-before-restore-${stamp}`;
@@ -80,10 +118,12 @@ test.describe('Restore', () => {
         await commit(request);
 
         await page.goto('/settings');
-        await expect(page.getByRole('region', { name: 'Git Status' }).getByText(branchBefore)).toBeVisible();
+        // The badge truncates long names; its title has the whole name
+        await expect(page.getByRole('region', { name: 'Git Status' }).getByTitle(branchBefore, { exact: true })).toBeVisible();
 
         // Hold the rebuild in view: the status reports loading, and the stream sends one
-        // progress event and no reconnect, until the test lets go
+        // progress event and no reconnect, until the test lets go. (That the real server
+        // reports loading once the restore has answered is tested in tests/api/GitBranch.test.ts.)
         let holdLoading = false;
         await page.route('**/api/system/status', async route => {
             const response = await route.fetch();
@@ -120,6 +160,26 @@ test.describe('Restore', () => {
         await expect(page.getByText(`Now on branch e2e-restored-${stamp}`)).toBeVisible();
         await expect(gitStatus.getByRole('status')).toHaveCount(0);
         expect((await (await request.get(`${API}/system/git-status`)).json()).branch).toBe(`e2e-restored-${stamp}`);
+    });
+
+    test('the hydration overlay stays dismissed when its stream keeps failing while the server loads', async ({ page }) => {
+        // E.g. behind a proxy that buffers server-sent events: every stream ends at once,
+        // and the status keeps saying loading
+        let streams = 0;
+        await page.route('**/api/system/status', async route => {
+            const response = await route.fetch();
+            await route.fulfill({ response, json: { ...(await response.json()), hydrationState: 'loading' } });
+        });
+        await page.route('**/api/system/hydration/stream', route => {
+            streams++;
+            return route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream' }, body: 'retry: 50\n\n' });
+        });
+        await page.goto('/settings');
+        await expect.poll(() => streams).toBeGreaterThanOrEqual(3);
+        // Given up: no new connections while the status still says loading
+        const settled = streams;
+        await page.waitForTimeout(1500);
+        expect(streams).toBeLessThanOrEqual(settled + 1);
     });
 
     test('the History Log offers a full restore of a commit, and Cancel changes nothing', async ({ page, request }) => {

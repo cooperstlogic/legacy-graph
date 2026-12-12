@@ -58,6 +58,8 @@ export function PersonHistoryTab({ person }: { person: PersonDetail }) {
                                     size="sm"
                                     className="h-6 px-2 text-xs"
                                     aria-label={`Restore this version (${commit.hash})`}
+                                    // The list is the previous page's until the new one loads
+                                    disabled={isPlaceholderData}
                                     onClick={() => setRestoring(commit)}
                                 >
                                     <RotateCcw className="h-3 w-3 mr-1" /> Restore this version

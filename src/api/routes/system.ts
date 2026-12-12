@@ -6,7 +6,7 @@ import * as path from 'path';
 import * as v8 from 'v8';
 import type { AppInstance } from '../types';
 import {
-    commitDetail, deleteSnapshot, gitStatus, headOid, isValidBranchName, isValidTagName, listCommits, listSnapshots, parsePage,
+    commitDetail, deleteSnapshot, gitStatus, branchNameClashes, headOid, isValidBranchName, isValidTagName, listCommits, listSnapshots, parsePage,
     resolveBlobAtCommit, resolveCommit,
 } from '../../core/GitHistory';
 import { loadYaml } from '../../core/yaml';
@@ -287,11 +287,18 @@ export async function systemRoutes(server: FastifyInstance) {
         }
         // Pending writes are committed first, so they end up on the new branch
         const result = await txManager.withRepoLock(async () => {
-            if ((await git.listBranches({ fs: nodeFs, dir: dataDir })).includes(name)) return null;
-            await git.branch({ fs: nodeFs, dir: dataDir, ref: name, checkout: true });
+            if (branchNameClashes(await git.listBranches({ fs: nodeFs, dir: dataDir }), name)) return null;
+            try {
+                await git.branch({ fs: nodeFs, dir: dataDir, ref: name, checkout: true });
+            } catch (err) {
+                // A clash the check above missed (e.g. a ref only on disk): HEAD has not moved
+                const code = (err as { code?: string }).code;
+                if (code === 'AlreadyExistsError' || code === 'ENOTDIR' || code === 'EEXIST') return null;
+                throw err;
+            }
             return { branch: name, hash: await headOid(dataDir) };
         }, { changesWorkingTree: false });
-        if (!result) return reply.status(409).send({ error: 'A branch of that name exists', code: 'BRANCH_EXISTS' });
+        if (!result) return reply.status(409).send({ error: 'A branch of that name (or one it clashes with) exists', code: 'BRANCH_EXISTS' });
         request.log.info(result, 'Created a branch at HEAD');
         return result;
     });

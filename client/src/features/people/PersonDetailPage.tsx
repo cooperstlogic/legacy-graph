@@ -828,7 +828,9 @@ export function PersonDetailPage({ id }: { id: string }) {
                         </TabsContent>
 
                         <TabsContent value="history" className="flex-1 overflow-auto p-4 mt-0">
-                            <PersonHistoryTab person={person} />
+                            {/* Keyed by person: the page and any open dialog belong to one person, and this page
+                                is reused when moving to a relative */}
+                            <PersonHistoryTab key={person.id} person={person} />
                         </TabsContent>
                     </Tabs>
                 </ResizablePanel>

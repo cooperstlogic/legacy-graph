@@ -23,7 +23,11 @@ export function HydrationProgress() {
     useEffect(() => {
         if (systemStatus?.hydrationState === 'ready' && state.status !== 'ready') {
             setState({ status: 'ready' });
-        } else if (systemStatus?.hydrationState === 'loading' && (state.status === 'ready' || state.status === 'dismissed')) {
+        } else if (systemStatus?.hydrationState === 'loading' && state.status === 'ready') {
+            // A rebuild after the first hydration (a full restore). Not after 'dismissed': the
+            // stream gave up, and retrying for the whole load would loop. Once the status says
+            // ready again, the branch above moves 'dismissed' to 'ready', so the next rebuild
+            // reconnects.
             retriesRef.current = 0;
             setState({ status: 'connecting' });
             setGeneration(g => g + 1);

@@ -1089,7 +1089,7 @@ Shared by both the History Log and Snapshots sections, and by the Person Detail 
   > "This will restore ALL files to the state at `[commit/tag]` from `[time]`. Uncommitted changes are committed first, so they stay in history. The repository will enter detached HEAD state, and the graph will be rebuilt automatically."
   > [Cancel] · [Restore to this commit]
 
-  Post-restore: server returns `{ rebuildTriggered: true }`; the client invalidates every query, shows a toast pointing to Create branch in Settings, and navigates to `/` (Dashboard). The `HydrationProgress` overlay re-appears: when `GET /system/status` reports `loading` after the overlay had finished (or been dismissed), it reconnects to `GET /system/hydration/stream`.
+  Post-restore: server returns `{ rebuildTriggered: true }`; the client invalidates every query, shows a toast pointing to Create branch in Settings, and navigates to `/` (Dashboard). The `HydrationProgress` overlay re-appears: when `GET /system/status` reports `loading` after the overlay had reached `ready`, it reconnects to `GET /system/hydration/stream`. An overlay that gave up (`dismissed`, after three failed stream connections) does not reconnect while the server is still loading, which would retry for the whole load; it returns to `ready` when the status does, so a later rebuild reconnects.
 
 - **`scope: 'person'`** — single-person restore:
   > "This is **safe**: a new commit will be created with the restored data. Your commit history is fully preserved."
@@ -1103,7 +1103,7 @@ A 4th tab added to the right Context Panel alongside Assets / Notebook / GEDCOM:
 
 - Backed by `usePersonHistory(personId, { limit: 10, offset })` → `GET /api/people/:id/history`.
 - Compact commit list (10/page; sized for the narrow panel).
-- Each entry: short hash (monospace), semantic commit message, author, relative time; the newest is marked "latest". Like the History Log, the query is keyed by HEAD, so new commits appear.
+- Each entry: short hash (monospace), semantic commit message, author, relative time; the newest is marked "latest". Like the History Log, the query is keyed by HEAD, so new commits appear. The tab is keyed by person (`key={person.id}`): moving to a relative starts on page 1, and Restore is disabled while the previous page's list is still shown.
 - **"Restore this version"** button per entry (admins only) → opens `RestoreDialog` in `scope: 'person'` mode.
 - Simple `Newer` / `Older` pagination buttons (no full pagination component — panel is too narrow).
 
@@ -1149,7 +1149,7 @@ In addition to the endpoints in Section 6.10, the following new backend endpoint
 | `GET` | `/api/system/snapshots` | List all git tags / snapshots (see Section 7.2) |
 | `DELETE` | `/api/system/snapshots/:name` | Delete a snapshot tag (see Section 7.2) |
 | `POST` | `/api/system/restore` | Restore to commit or snapshot — full or single-person scope (see Section 7.2) |
-| `POST` | `/api/system/branch` | Start a branch at HEAD and move HEAD onto it (the way out of detached HEAD after a full restore). Body `{ name }`. Admin. A missing or non-string `name` is `400 VALIDATION_ERROR`; a name that is not a valid branch name (the tag-name rules, applied to `refs/heads/<name>`, and not `HEAD` or starting with `-`) is `400 INVALID_NAME`; an existing branch is `409 BRANCH_EXISTS`. Pending writes are committed first (under `withRepoLock`, so they land on the new branch), but `repoEpoch` is not bumped: the working tree does not change, so edits in flight still succeed. → `{ branch, hash }` (the new HEAD's full hash). |
+| `POST` | `/api/system/branch` | Start a branch at HEAD and move HEAD onto it (the way out of detached HEAD after a full restore). Body `{ name }`. Admin. A missing or non-string `name` is `400 VALIDATION_ERROR`; a name that is not a valid branch name (the tag-name rules, applied to `refs/heads/<name>`, and not `HEAD` or starting with `-`) is `400 INVALID_NAME`; a name that clashes with an existing branch is `409 BRANCH_EXISTS`: the same name, the same name in another case (case-insensitive disks cannot hold both refs), or one name being a folder of the other (`main` and `main/x`), and HEAD does not move. Pending writes are committed first (under `withRepoLock`, so they land on the new branch), but `repoEpoch` is not bumped: the working tree does not change, so edits in flight still succeed. → `{ branch, hash }` (the new HEAD's full hash). |
 | `GET` | `/api/people/:id/history` | Path-filtered commit log for a single person's YAML file (see Section 7.2) |
 
 ---
@@ -1357,7 +1357,7 @@ This spec defines _what_ to build. `PROGRESS.md` tracks _how far_ and _what's ne
 
 *   **Media Upload**: Test multipart upload -> FS write -> YAML update.
 *   **Snapshots**: Trigger snapshot → verify git tag exists. Verify pending commits flushed before tagging. Verify `GET /system/snapshots` lists the tag. Verify `DELETE /system/snapshots/:name` removes the tag (204). Verify 404 for missing snapshot name.
-*   **Git History API** (`tests/api/GitHistory.test.ts`): `GET /system/git-status` — branch, dirty, pending, lastCommit. `GET /system/git-log` — pagination, empty repo graceful. `GET /system/git-log/:hash` — file before/after, 404 for unknown hash. `POST /system/commit` — flushes pending, uses custom message, no-op when nothing pending. `POST /system/restore` — 400 without `confirm: true`, person-scope creates forward commit, person-scope 404 for unknown personId. `GET /api/people/:id/history` — correct commits returned, pagination, 404 for missing person. `POST /system/branch` (`tests/api/GitBranch.test.ts`) — admin-only, name validation, 409 for an existing branch, leaves detached HEAD with pending writes on the new branch, does not refuse an edit in flight.
+*   **Git History API** (`tests/api/GitHistory.test.ts`): `GET /system/git-status` — branch, dirty, pending, lastCommit. `GET /system/git-log` — pagination, empty repo graceful. `GET /system/git-log/:hash` — file before/after, 404 for unknown hash. `POST /system/commit` — flushes pending, uses custom message, no-op when nothing pending. `POST /system/restore` — 400 without `confirm: true`, person-scope creates forward commit, person-scope 404 for unknown personId. `GET /api/people/:id/history` — correct commits returned, pagination, 404 for missing person. `POST /system/branch` (`tests/api/GitBranch.test.ts`) — admin-only, name validation, 409 for an existing branch, leaves detached HEAD with pending writes on the new branch, refuses clashing names by case or folder with HEAD unmoved, does not refuse an edit in flight, and `/system/status` reports `loading` (other routes 503) as soon as a full restore has answered.
 *   **Graph Hydration**: Verify `BootLoader` correctly populates the `GraphEngine`.
 *   **API `_computed` Contract**: Verify `GET /people/:id` returns pre-computed relationships without triggering on-the-fly traversal.
 *   **System Status**: Verify `GET /system/status` returns accurate node/edge counts and hydration state.
