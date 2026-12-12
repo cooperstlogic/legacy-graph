@@ -387,6 +387,24 @@ Settings: `LG_BACKUP_REMOTE` (default `backup`) and `LG_BACKUP_LOCAL` (default
 `~/Backups/legacy-graph`). Log: `~/Library/Logs/legacy-graph-backup.log`. Files you change by
 hand outside the app are not committed by it; the log counts them.
 
+Every branch and every snapshot (git tag) is pushed; branches are never force-pushed, so a
+branch that has moved on at the remote fails the backup instead of being overwritten. After a
+full restore the data folder is on a detached HEAD: until you create a branch in Settings → Git
+Status, its commits are pushed to the branch `detached-HEAD-backup` and each backup warns.
+
+**Restoring from a backup:**
+
+```bash
+docker compose down
+git clone git@github.com:you/family-tree-backup.git /path/to/family-data
+git -C /path/to/family-data remote rename origin backup
+mkdir -p /path/to/family-data/_meta
+cp ~/Backups/legacy-graph/auth/auth-YYYY-MM-DD.yaml /path/to/family-data/_meta/auth.yaml
+```
+
+Point `LG_DATA_DIR` at the new folder and `docker compose up -d`; caches rebuild on first start.
+Without a copy of `auth.yaml`, add a login again with `auth:add-user`.
+
 ### Updating
 
 ```bash
