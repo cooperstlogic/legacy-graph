@@ -90,14 +90,14 @@ Manual smoke test (post-UX-polish): backend on `:3000`, frontend on `:5173`, Dev
 9. ~~Extend `GET /system/status` with heap metrics + hydration duration.~~
 
 Still open on the backend (not in the original list, found while building it):
-- **Leaving detached HEAD after a full restore.** The spec has the UI "offer to create a new branch", but there is no endpoint for it yet (e.g. `POST /api/system/branch { name }`, admin). Until then, edits after a full restore commit on the detached HEAD; the branch keeps the earlier history, and an admin can create a branch with the git CLI.
+- ~~**Leaving detached HEAD after a full restore.**~~ Done: `POST /api/system/branch { name }` (admin) starts a branch at HEAD and switches to it, committing pending writes first; Settings → Git Status offers it on a detached HEAD. Covered by `tests/api/GitBranch.test.ts`.
 - **Semantic messages for asset-library routes** (`/api/assets/*` link, unlink, metadata, bulk upload, event media): they fall back to `"Update N files: …"`, or `update_person` with `— assets` when they only rewrite a person.
 
-**Frontend:** items 10, 11 and 14 done (branch `feat/phase-5.8-git-history-ui`).
+**Frontend:** items 10, 11 and 14 done (PR #178); 12 and 13 on branch `feat/phase-5.8-restore-ui`.
 10. ~~`useGitStatus()` (adaptive polling), `useGitLog()`, `useGitCommitDetail()`, `useSnapshots()`, mutation hooks.~~ Done (`client/src/shared/api/git.ts`, `hooks.ts`; formatting helpers in `shared/lib/gitFormat.ts`). `usePersonHistory()` comes with item 13.
 11. ~~Settings page: 4 sections (System Status, Git Status + Commit Now, History Log, Snapshots).~~ Done (`features/settings/GitStatusPanel`, `HistoryLogPanel`, `SnapshotsPanel`). The History Log shows each commit's author, closing the Phase 5.9 "author in the git log UI" item for Settings. The "Restore to this commit" / snapshot "Restore" buttons come with item 12.
-12. `RestoreDialog` component (full-repo + single-person scopes), plus the Restore buttons in the History Log and Snapshots sections, and a way to leave detached HEAD (see the backend note above).
-13. `PersonHistoryTab` as 4th tab in Person Detail Context Panel (`usePersonHistory()`), showing authors.
+12. ~~`RestoreDialog` component (full-repo + single-person scopes).~~ Done (`shared/components/RestoreDialog.tsx`, preview logic in `shared/lib/personSnapshot.ts`), with admin-only Restore buttons in the History Log and Snapshots, the Create branch form on a detached HEAD, and `HydrationProgress` reconnecting when a full restore starts a rebuild. Covered by `tests/e2e/restore.test.ts` and `tests/e2e/roles.test.ts`.
+13. ~~`PersonHistoryTab` as 4th tab in Person Detail Context Panel.~~ Done (`features/people/components/PersonHistoryTab.tsx`, `usePersonHistory()`), showing authors.
 14. ~~Sidebar dirty indicator (branch name + amber dot).~~ Done: amber dot on the Settings gear, branch in its tooltip.
 
 `COMMIT_DEBOUNCE_MS` (new) sets the commit debounce; the e2e backend uses 10 minutes so `tests/e2e/git-history.test.ts` sees pending writes without racing the auto-commit.
@@ -128,7 +128,7 @@ LegacyGraph should work as a shared instance where several people can edit, not 
 
 All Phase 5.9 items are done. Still open for shared instances (verified while finishing 5.9):
 - ~~**Editors can delete asset files through stories.**~~ Resolved (already enforced since the roles review fixes in 5.9.4, this bullet was stale): `DELETE /api/stories/:id/media/:filename?permanent=true` is admin-only (editors can still detach media), and `DELETE /api/stories/:id` deletes the story for editors but unlinks its unused asset files only for admins. Covered by `tests/api/Roles.test.ts`.
-- **Author shown in the git log UI**: done in the Settings History Log; the person History tab (Phase 5.8 item 13) is still to come. The API returns `author` and `email` on every commit (`git-log`, `git-log/:hash`, `people/:id/history`).
+- ~~**Author shown in the git log UI**~~: done in the Settings History Log and the person History tab. The API returns `author` and `email` on every commit (`git-log`, `git-log/:hash`, `people/:id/history`).
 - **Phase 5.6** (private persons, guest mode).
 
 ### Phase 6 — Distribution & Deployment

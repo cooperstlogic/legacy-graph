@@ -67,6 +67,14 @@ export interface CommitResult {
     timestamp: number | null;
 }
 
+export type RestoreRequest =
+    | { scope: 'full'; ref: string }
+    | { scope: 'person'; ref: string; personId: string };
+
+export type RestoreResult =
+    | { scope: 'full'; ref: string; rebuildTriggered: true }
+    | { scope: 'person'; personId: string; ref: string; hash: string | null; rebuildTriggered: false; _version: string };
+
 const json = (body: unknown): RequestInit => ({
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -81,6 +89,10 @@ export const gitApi = {
     snapshots: () => apiFetch<{ snapshots: GitSnapshot[] }>('/system/snapshots'),
     createSnapshot: (name: string, description?: string) =>
         apiFetch<{ tag: string; timestamp: string }>('/system/snapshot', json(description ? { name, description } : { name })),
+    restore: (body: RestoreRequest) => apiFetch<RestoreResult>('/system/restore', json({ ...body, confirm: true })),
+    createBranch: (name: string) => apiFetch<{ branch: string; hash: string | null }>('/system/branch', json({ name })),
+    personHistory: (personId: string, limit: number, offset: number) =>
+        apiFetch<GitLogPage>(`/people/${encodeURIComponent(personId)}/history?limit=${limit}&offset=${offset}`),
     deleteSnapshot: async (name: string): Promise<void> => {
         const response = await fetch(`/api/system/snapshots/${encodeURIComponent(name)}`, { method: 'DELETE' });
         if (!response.ok) await throwApiError(response);

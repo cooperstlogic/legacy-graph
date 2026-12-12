@@ -27,7 +27,10 @@ export default defineConfig({
             // COMMIT_DEBOUNCE_MS: writes stay pending until something commits them
             // (Commit Now, a snapshot, shutdown), so git-history tests don't race the
             // 5 s auto-commit.
-            command: 'DATA_DIR=./tests/fixtures/e2e-data PORT=3000 COMMIT_DEBOUNCE_MS=600000 npm start',
+            // RATE_LIMIT_MAX: every test shares one client IP, so the whole suite would
+            // share one 600-per-minute bucket and a busy minute gets 429s (rate limiting
+            // has its own tests in tests/api/RateLimit.test.ts).
+            command: 'DATA_DIR=./tests/fixtures/e2e-data PORT=3000 COMMIT_DEBOUNCE_MS=600000 RATE_LIMIT_MAX=100000 npm start',
             url: 'http://localhost:3000/api/system/status',
             reuseExistingServer: false,
             timeout: 90_000,

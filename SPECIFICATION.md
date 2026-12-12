@@ -420,6 +420,7 @@ Pre-computes the "Integrated Feed" for the UI Person Detail page.
 - `GET /system/git-log`: Paginated commit history. See Section 7.2.
 - `GET /system/git-log/:hash`: Single commit detail with file diffs. See Section 7.2.
 - `POST /system/restore`: Full-repo or single-person restore. See Section 7.2.
+- `POST /system/branch`: Start a branch at HEAD and switch to it. See Section 7.2.
 - `POST /import/gedcom`: Bulk Import.
   - _Warning_: Destructive. Wipes current data directory (except `.git`).
 - `GET /api/stats`: Returns dashboard statistics (`totalPeople`, `totalFamilies`, `lastModified`).
@@ -450,7 +451,7 @@ Pre-computes the "Integrated Feed" for the UI Person Detail page.
 - **Auth Guard**: All `/api/*` endpoints except `POST /auth/login`, `GET /auth/session`, `GET /system/status`, and `GET /system/hydration/stream` require a valid JWT, and so does static delivery under `/assets/` (family photos and documents). The client app shell (see 7.4) is public: it holds no family data and must load to show the login page. The guard, the rate limiter and the 503 gate classify a request by the route the router matched (`request.routeOptions.url`), never by the raw URL: the router percent-decodes paths, so `/%61pi/people` is the `/api/people` route and must be guarded as one.
 - **Exposure**: The server listens on `HOST`, default `localhost`. On any non-loopback host (anything but `localhost`, `127.0.0.0/8`, `::1`) it refuses to start without `/_meta/auth.yaml`, unless `ALLOW_UNAUTHENTICATED=true` (another gate, such as Cloudflare Access, restricts who can reach it).
 - **CORS**: Same-origin only by default; no `Access-Control-Allow-Origin` is sent. `CORS_ORIGINS` (comma-separated) allowlists origins, with credentials.
-- **Rate Limiting**: LegacyGraph must work as a shared, multi-user instance, so every API endpoint is rate-limited: 600 requests per minute by default (`RATE_LIMIT_MAX`), keyed by authenticated username, or by client IP when unauthenticated. Exceeding it returns `429 { error, code: "RATE_LIMITED" }`. Static delivery under `/assets/` is exempt. Behind a reverse proxy, `TRUST_PROXY` must be set to the proxy's comma-separated addresses/CIDRs (Fastify `trustProxy`), so the client IP is the real client rather than the proxy, and `X-Forwarded-For` from anyone else is ignored. `true` is accepted but logs a warning at boot: it trusts the header from every client, so a client can rotate a spoofed IP to get a fresh bucket per request. A hop count is rejected at boot, because Fastify fails closed on numeric `trustProxy`, which would silently key everyone by the proxy's IP.
+- **Rate Limiting**: LegacyGraph must work as a shared, multi-user instance, so every API endpoint is rate-limited: 600 requests per minute by default (`RATE_LIMIT_MAX`; the e2e backend raises it, since the whole suite shares one client IP), keyed by authenticated username, or by client IP when unauthenticated. Exceeding it returns `429 { error, code: "RATE_LIMITED" }`. Static delivery under `/assets/` is exempt. Behind a reverse proxy, `TRUST_PROXY` must be set to the proxy's comma-separated addresses/CIDRs (Fastify `trustProxy`), so the client IP is the real client rather than the proxy, and `X-Forwarded-For` from anyone else is ignored. `true` is accepted but logs a warning at boot: it trusts the header from every client, so a client can rotate a spoofed IP to get a fresh bucket per request. A hop count is rejected at boot, because Fastify fails closed on numeric `trustProxy`, which would silently key everyone by the proxy's IP.
 
 ### **5.5 Concurrent Editing (Optimistic Concurrency)**
 
@@ -1036,7 +1037,7 @@ The Map View is deliberately bounded. The following are **not** part of v1 and p
 
 ---
 
-### **6.12 Settings Page — Git History & Recovery** *(Settings sections and sidebar indicator implemented; restore and the person History tab not yet — Phase 5.8)*
+### **6.12 Settings Page — Git History & Recovery** *(implemented — Phase 5.8)*
 
 The Settings page is the primary surface for the git history/recovery UX. It is restructured into four sections:
 
@@ -1054,7 +1055,7 @@ Backed by `useGitStatus()` hook → `GET /api/system/git-status`. Polls every 5s
 - **Pending files list** (collapsible, shown when `hasPending: true`): human-readable labels from `pendingFiles[]` — e.g., "Johann Bach", "Anna Magdalena Bach". Helps the user understand what is queued before pressing "Commit Now".
 - **Last commit line**: `{message} — {relative time}  [{shortHash}]` (muted text below the badges).
 - **"Commit Now"** button + optional `<Input>` for a custom commit message (≤ 1000 characters). Button disabled when `!hasPending`. Calls `POST /api/system/commit` with optional `{ message }`. On success, invalidates `gitStatus` and `gitLog` queries and shows a success toast ("Changes committed", or "Nothing to commit" when `committed: false`). Editors and admins only; viewers see the status without the button.
-- **Detached HEAD** (`branch: null` with a last commit): an amber note that new changes are not on a branch.
+- **Detached HEAD** (`branch: null` with a last commit): an amber `role="status"` box saying new changes are not on a branch. Admins get a **Create branch** form (name input + button) → `POST /api/system/branch { name }`; the server's error (e.g. `400 INVALID_NAME`, `409 BRANCH_EXISTS`) shows under it, and success toasts "Now on branch {name}". Others are told an admin can create one.
 - **Freshness**: besides polling, every settled mutation invalidates `gitStatus` (a `MutationCache` hook on the app's `QueryClient`), so the sidebar dot appears right after an edit.
 
 #### **Section 3 — History Log**
@@ -1067,7 +1068,7 @@ Backed by `useGitLog({ limit: 20, offset })` → `GET /api/system/git-log`. Pagi
   - Author with email and the full date.
   - Per-file list with `+` (added, emerald), `M` (modified, amber), `-` (deleted, red) prefix and file path.
   - If `truncated: true`, shows `"...and {N - 50} more files"`.
-  - **"Restore to this commit"** button → opens `RestoreDialog` in `scope: 'full'` mode.
+  - **"Restore to this commit"** button (admins only) → opens `RestoreDialog` in `scope: 'full'` mode.
 
 #### **Section 4 — Snapshots**
 Backed by `useSnapshots()` → `GET /api/system/snapshots`.
@@ -1077,7 +1078,7 @@ Backed by `useSnapshots()` → `GET /api/system/snapshots`.
   - Snapshot name (bold)
   - Creation date (formatted)
   - Linked commit: short hash (monospace badge) + first line of commit message (muted, truncated)
-  - **"Restore"** button → opens `RestoreDialog` in `scope: 'full'` mode with `ref: snapshot.name`.
+  - **"Restore"** button (admins only) → opens `RestoreDialog` in `scope: 'full'` mode with `ref: snapshot.name`.
   - Tagger name, and the tag message when it is not the default `Snapshot: <name>`.
   - **"Delete"** button (destructive icon, admins only) → `DELETE /api/system/snapshots/:name` with confirmation toast.
 
@@ -1085,25 +1086,25 @@ Backed by `useSnapshots()` → `GET /api/system/snapshots`.
 Shared by both the History Log and Snapshots sections, and by the Person Detail History tab:
 
 - **`scope: 'full'`** — full-repo restore:
-  > "This will restore ALL files to the state at `[commit/tag]` from `[time]`. Uncommitted changes will be lost. The repository will enter detached HEAD state. The graph will be rebuilt automatically."
+  > "This will restore ALL files to the state at `[commit/tag]` from `[time]`. Uncommitted changes are committed first, so they stay in history. The repository will enter detached HEAD state, and the graph will be rebuilt automatically."
   > [Cancel] · [Restore to this commit]
 
-  Post-restore: server returns `{ rebuildTriggered: true }`, frontend navigates to `/` (Dashboard), `HydrationProgress` overlay re-appears.
+  Post-restore: server returns `{ rebuildTriggered: true }`; the client invalidates every query, shows a toast pointing to Create branch in Settings, and navigates to `/` (Dashboard). The `HydrationProgress` overlay re-appears: when `GET /system/status` reports `loading` after the overlay had reached `ready`, it reconnects to `GET /system/hydration/stream`. An overlay that gave up (`dismissed`, after three failed stream connections) does not reconnect while the server is still loading, which would retry for the whole load; it returns to `ready` when the status does, so a later rebuild reconnects.
 
 - **`scope: 'person'`** — single-person restore:
   > "This is **safe**: a new commit will be created with the restored data. Your commit history is fully preserved."
-  > Shows a **semantic diff preview** (fetched from `GET /api/system/git-log/:hash`): field-level comparison of the current vs. target YAML (name, event count, asset count — not line-by-line diff). Aimed at non-technical users.
+  > Shows a **semantic diff preview** (fetched from `GET /api/system/git-log/:hash`): a "What changes" table comparing the person now (from the loaded person) with the person's YAML in that commit (`after` of the file `people/…/<id>.yaml`, parsed with `js-yaml`): name, sex, born, died, event count, asset count, parent count, changed rows highlighted (`client/src/shared/lib/personSnapshot.ts`). Not a line-by-line diff; aimed at non-technical users. When the commit's file list does not include the person (over 50 files) or the YAML is not a person, it says no preview is available and the restore is still offered.
   > [Cancel] · [Restore this person]
 
-  Post-restore: `queryClient.invalidateQueries(['person', personId])` — no full rebuild.
+  Post-restore: invalidates the person, people list, search, graph data, stats, the person's history, the git log and git status — no full rebuild. A server error (e.g. `404 PERSON_NOT_IN_REF`) shows in the dialog, which stays open.
 
 #### **Person Detail — History Tab** (`client/src/features/people/PersonDetailPage.tsx`)
 A 4th tab added to the right Context Panel alongside Assets / Notebook / GEDCOM:
 
 - Backed by `usePersonHistory(personId, { limit: 10, offset })` → `GET /api/people/:id/history`.
 - Compact commit list (10/page; sized for the narrow panel).
-- Each entry: short hash (monospace), semantic commit message, relative time.
-- **"Restore this version"** button per entry → opens `RestoreDialog` in `scope: 'person'` mode.
+- Each entry: short hash (monospace), semantic commit message, author, relative time; the newest is marked "latest". Like the History Log, the query is keyed by HEAD, so new commits appear. The tab is keyed by person (`key={person.id}`): moving to a relative starts on page 1, and Restore is disabled while the previous page's list is still shown.
+- **"Restore this version"** button per entry (admins only) → opens `RestoreDialog` in `scope: 'person'` mode.
 - Simple `Newer` / `Older` pagination buttons (no full pagination component — panel is too narrow).
 
 #### **Sidebar Dirty Indicator** (update to Section 6.2.2)
@@ -1148,6 +1149,7 @@ In addition to the endpoints in Section 6.10, the following new backend endpoint
 | `GET` | `/api/system/snapshots` | List all git tags / snapshots (see Section 7.2) |
 | `DELETE` | `/api/system/snapshots/:name` | Delete a snapshot tag (see Section 7.2) |
 | `POST` | `/api/system/restore` | Restore to commit or snapshot — full or single-person scope (see Section 7.2) |
+| `POST` | `/api/system/branch` | Start a branch at HEAD and move HEAD onto it (the way out of detached HEAD after a full restore). Body `{ name }`. Admin. A missing or non-string `name` is `400 VALIDATION_ERROR`; a name that is not a valid branch name (the tag-name rules, applied to `refs/heads/<name>`, and not `HEAD` or starting with `-`) is `400 INVALID_NAME`; a name that clashes with an existing branch is `409 BRANCH_EXISTS`: the same name, the same name in another case (case-insensitive disks cannot hold both refs), or one name being a folder of the other (`main` and `main/x`), and HEAD does not move. Pending writes are committed first (under `withRepoLock`, so they land on the new branch), but `repoEpoch` is not bumped: the working tree does not change, so edits in flight still succeed. → `{ branch, hash }` (the new HEAD's full hash). |
 | `GET` | `/api/people/:id/history` | Path-filtered commit log for a single person's YAML file (see Section 7.2) |
 
 ---
@@ -1253,7 +1255,7 @@ The git history is surfaced as a first-class, actionable feature. Users can brow
 
 **`POST /api/system/restore` — two scopes**:
 
-- `scope: 'full'`: `git.checkout({ ref, force: true })` restores the entire working directory to the target state. Enters detached HEAD (the frontend shows a prominent warning and offers to create a new branch). Triggers full graph hydration rebuild via `graphEngine.hydrateInBackground({ forceFullRebuild: true })`. The `HydrationProgress` overlay re-appears automatically (server sets `hydrationState: 'loading'`). Pending writes are flushed first: the flush, the checkout and the start of the rebuild run under `TransactionManager.withRepoLock`, so they stay in history and no write lands between them. A request that started before the restore cannot write after it (`repoEpoch`, §7.1): an edit in flight gets `409 REPO_RESTORED` instead of overwriting a restored file. Tracked files absent from the target are removed; untracked and ignored files (`_meta/auth.yaml`, caches) are kept. Responds `{ scope: 'full', ref: <commit>, rebuildTriggered: true }` without waiting for the rebuild. Later writes commit on the detached HEAD (the branch keeps the history from before the restore).
+- `scope: 'full'`: `git.checkout({ ref, force: true })` restores the entire working directory to the target state. Enters detached HEAD (the frontend shows a prominent warning and offers to create a new branch, `POST /api/system/branch`). Triggers full graph hydration rebuild via `graphEngine.hydrateInBackground({ forceFullRebuild: true })`. The `HydrationProgress` overlay re-appears automatically (server sets `hydrationState: 'loading'`). Pending writes are flushed first: the flush, the checkout and the start of the rebuild run under `TransactionManager.withRepoLock`, so they stay in history and no write lands between them. A request that started before the restore cannot write after it (`repoEpoch`, §7.1): an edit in flight gets `409 REPO_RESTORED` instead of overwriting a restored file. Tracked files absent from the target are removed; untracked and ignored files (`_meta/auth.yaml`, caches) are kept. Responds `{ scope: 'full', ref: <commit>, rebuildTriggered: true }` without waiting for the rebuild. Later writes commit on the detached HEAD (the branch keeps the history from before the restore).
 - `scope: 'person'`: reads the person's YAML blob at the target commit via `git.readBlob` + a `resolveBlobAtCommit(dir, commitOid, filePath)` helper (walks commit tree to resolve blob OID), then writes the content back through the person write path (`writePersonFile`: validation, the per-file lock, graph, search index and watcher self-write). This creates a new **forward commit** — linear history preserved, no `git reset`. Only hot-patches the single person node; no full rebuild needed. Commit message: `"Update person: {name} (restored from {shortHash})"`, authored by the admin; the commit is made at once (flush). `last_modified` is set to the restore time.
   - The file read is the person's current file (else `people/<id>.yaml`). A person deleted since the target commit is brought back (graph node added, as `POST /api/people` does).
   - Errors: `404 PERSON_NOT_FOUND` when the person is neither in the graph nor in that commit (or the id is not a single path segment); `404 PERSON_NOT_IN_REF` when the person exists now but not at that commit; `422 RESTORE_INVALID` when the file there is not a valid person with that id.
@@ -1285,7 +1287,7 @@ The git history is surfaced as a first-class, actionable feature. Users can brow
     |:-----|:-------|
     | `viewer` | Every `GET`/`HEAD` route, and `POST /api/places/resolve` (a lookup that writes nothing). |
     | `editor` | Every other write: people (`POST`, `PUT`, media upload/link/unlink, event media), stories (create, edit, delete, removing media without deleting the file), asset upload / metadata / linking, GEDCOM import in `additive` mode, batch geocoding (start, selections, results delete, apply), `POST /api/system/snapshot`, `POST /api/system/commit`. |
-    | `admin` | `POST /api/import/gedcom` in `replace` mode (the default: it deletes every `people/*.yaml`), `POST /api/system/rebuild`, `DELETE /api/people/:id`, `DELETE /api/people/:id/media/:filename?permanent=true`, `DELETE /api/stories/:id/media/:filename?permanent=true`, `DELETE /api/assets/:filename` (it always deletes the file; `force=true` also unlinks it everywhere). Deleting asset files is admin-only everywhere: `DELETE /api/stories/:id` is an editor route, but only an admin's call also deletes the story's unused asset files (an editor's leaves them in the asset library for an admin to clean up). `POST /api/system/restore`, `DELETE /api/system/snapshots/:name` (Phase 5.8). |
+    | `admin` | `POST /api/import/gedcom` in `replace` mode (the default: it deletes every `people/*.yaml`), `POST /api/system/rebuild`, `DELETE /api/people/:id`, `DELETE /api/people/:id/media/:filename?permanent=true`, `DELETE /api/stories/:id/media/:filename?permanent=true`, `DELETE /api/assets/:filename` (it always deletes the file; `force=true` also unlinks it everywhere). Deleting asset files is admin-only everywhere: `DELETE /api/stories/:id` is an editor route, but only an admin's call also deletes the story's unused asset files (an editor's leaves them in the asset library for an admin to clean up). `POST /api/system/restore`, `POST /api/system/branch`, `DELETE /api/system/snapshots/:name` (Phase 5.8). |
   - **Client**: `GET /api/auth/session` returns `role` (`null` when signed out; `admin` when auth is off). Viewers don't see create, edit, upload, import or delete controls; editors don't see admin-only ones (GEDCOM replace import, Force Rebuild, permanent asset deletion). Any `403 FORBIDDEN` from `/api/*` shows a toast: "You don't have permission to do that." The action's own failure toast is skipped for a 403 (`toastFailure`, `client/src/shared/lib/errorToast.ts`), so a refusal shows one toast. The GEDCOM import mode is derived from the role, so a user who stops being an admin while Settings is open falls back to `additive`.
 - **Session revocation** (Phase 5.9 item 9):
   - Each user has a `token_version` in `auth.yaml` (an integer, `0` when absent). A JWT carries a session fingerprint (`sv`): an HMAC-SHA256, keyed by `jwt_secret`, of the user's username, `token_version`, `password_hash` and role (base64url, 22 characters). A token whose fingerprint differs from the user's current one gets `401 INVALID_TOKEN`, as does a token without one (issued before this, so upgrading signs everyone out once) or for a user no longer in the file.
@@ -1355,7 +1357,7 @@ This spec defines _what_ to build. `PROGRESS.md` tracks _how far_ and _what's ne
 
 *   **Media Upload**: Test multipart upload -> FS write -> YAML update.
 *   **Snapshots**: Trigger snapshot → verify git tag exists. Verify pending commits flushed before tagging. Verify `GET /system/snapshots` lists the tag. Verify `DELETE /system/snapshots/:name` removes the tag (204). Verify 404 for missing snapshot name.
-*   **Git History API** (`tests/api/GitHistory.test.ts`): `GET /system/git-status` — branch, dirty, pending, lastCommit. `GET /system/git-log` — pagination, empty repo graceful. `GET /system/git-log/:hash` — file before/after, 404 for unknown hash. `POST /system/commit` — flushes pending, uses custom message, no-op when nothing pending. `POST /system/restore` — 400 without `confirm: true`, person-scope creates forward commit, person-scope 404 for unknown personId. `GET /api/people/:id/history` — correct commits returned, pagination, 404 for missing person.
+*   **Git History API** (`tests/api/GitHistory.test.ts`): `GET /system/git-status` — branch, dirty, pending, lastCommit. `GET /system/git-log` — pagination, empty repo graceful. `GET /system/git-log/:hash` — file before/after, 404 for unknown hash. `POST /system/commit` — flushes pending, uses custom message, no-op when nothing pending. `POST /system/restore` — 400 without `confirm: true`, person-scope creates forward commit, person-scope 404 for unknown personId. `GET /api/people/:id/history` — correct commits returned, pagination, 404 for missing person. `POST /system/branch` (`tests/api/GitBranch.test.ts`) — admin-only, name validation, 409 for an existing branch, leaves detached HEAD with pending writes on the new branch, refuses clashing names by case or folder with HEAD unmoved, does not refuse an edit in flight, and `/system/status` reports `loading` (other routes 503) as soon as a full restore has answered.
 *   **Graph Hydration**: Verify `BootLoader` correctly populates the `GraphEngine`.
 *   **API `_computed` Contract**: Verify `GET /people/:id` returns pre-computed relationships without triggering on-the-fly traversal.
 *   **System Status**: Verify `GET /system/status` returns accurate node/edge counts and hydration state.

@@ -194,6 +194,24 @@ export function isValidTagName(name: string): boolean {
     return name.split('/').every(part => part !== '' && !part.startsWith('.') && !part.endsWith('.lock'));
 }
 
+/** Whether `name` is a valid branch name: a valid ref name under `refs/heads`, not `HEAD`, not starting with `-`. */
+export function isValidBranchName(name: string): boolean {
+    return isValidTagName(name) && name !== 'HEAD' && !name.startsWith('-');
+}
+
+/**
+ * Whether a new branch `name` clashes with an existing one: the same name ignoring case
+ * (case-insensitive disks cannot hold both refs), or one being a folder of the other
+ * (`main` and `main/x` cannot both exist, as a ref is a file).
+ */
+export function branchNameClashes(existing: string[], name: string): boolean {
+    const wanted = name.toLowerCase();
+    return existing.some(branch => {
+        const have = branch.toLowerCase();
+        return have === wanted || have.startsWith(`${wanted}/`) || wanted.startsWith(`${have}/`);
+    });
+}
+
 /** The blob oid of `filePath` at a commit, or null if the file does not exist there. */
 export async function resolveBlobAtCommit(
     dir: string, commitOid: string, filePath: string, cache?: ObjectCache,

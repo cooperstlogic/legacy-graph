@@ -267,9 +267,10 @@ export class TransactionManager {
      * Commit everything pending, then run `fn` while no write can be queued and no commit
      * can run (writes made meanwhile wait until `fn` finishes). For operations that change
      * the working tree wholesale, such as a full-repo restore. Bumps `repoEpoch`, so
-     * requests that started before `fn` ran cannot write afterwards.
+     * requests that started before `fn` ran cannot write afterwards, unless
+     * `changesWorkingTree` is false (e.g. moving HEAD onto a new branch at the same commit).
      */
-    async withRepoLock<T>(fn: () => Promise<T>): Promise<T> {
+    async withRepoLock<T>(fn: () => Promise<T>, { changesWorkingTree = true }: { changesWorkingTree?: boolean } = {}): Promise<T> {
         this.clearDebounce();
         return this.commitMutex.runExclusive(async () => {
             // A write can be queued while the commit runs (it holds only the commit lock):
@@ -278,7 +279,7 @@ export class TransactionManager {
                 await this.commitPendingLocked();
                 const outcome = await this.writeMutex.runExclusive(async () => {
                     if (this.pendingWrites.length > 0) return null;
-                    this.epoch++;
+                    if (changesWorkingTree) this.epoch++;
                     return { value: await fn() };
                 });
                 if (outcome) return outcome.value;

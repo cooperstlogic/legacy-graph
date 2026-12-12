@@ -11,7 +11,7 @@ import type { Place } from './people';
 import { storiesApi } from './stories';
 import type { CreateStoryInput, UpdateStoryInput, StoryFeedItem, FullStory } from './stories';
 import { cacheConflictCurrent, onWrite, versionedFetch, type BaseVersion } from './versions';
-import { gitApi } from './git';
+import { gitApi, type RestoreRequest } from './git';
 import { gitStatusPollMs } from '@/shared/lib/gitFormat';
 
 // ── Versions (§5.5) ────────────────────────────────────────────────────────
@@ -558,6 +558,50 @@ export const useDeleteSnapshot = () => {
         mutationFn: (name: string) => gitApi.deleteSnapshot(name),
         onSettled: () => {
             queryClient.invalidateQueries({ queryKey: ['snapshots'] });
+        },
+    });
+};
+
+/** Commits that changed one person's file, newest first. */
+export const usePersonHistory = (personId: string, { limit, offset }: { limit: number; offset: number }) => {
+    const { data: status } = useGitStatus();
+    const head = status?.lastCommit?.fullHash ?? null;
+    return useQuery({
+        queryKey: ['personHistory', personId, head, { limit, offset }],
+        queryFn: () => gitApi.personHistory(personId, limit, offset),
+        placeholderData: (previous) => previous,
+        enabled: !!personId,
+    });
+};
+
+/**
+ * Restore (admin). A person restore is a new commit for one person; a full restore
+ * replaces every file and rebuilds the graph, so everything cached is out of date.
+ */
+export const useRestore = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (body: RestoreRequest) => gitApi.restore(body),
+        onSuccess: (result) => {
+            if (result.scope === 'full') {
+                queryClient.invalidateQueries();
+                return;
+            }
+            for (const key of [['person', result.personId], ['people'], ['search'], ['graphData'], ['stats'],
+                ['personHistory', result.personId], ['gitLog'], GIT_STATUS_QUERY_KEY]) {
+                queryClient.invalidateQueries({ queryKey: key });
+            }
+        },
+    });
+};
+
+/** Start a branch at HEAD and move onto it (admin): the way out of detached HEAD. */
+export const useCreateBranch = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (name: string) => gitApi.createBranch(name),
+        onSettled: () => {
+            queryClient.invalidateQueries({ queryKey: GIT_STATUS_QUERY_KEY });
         },
     });
 };
