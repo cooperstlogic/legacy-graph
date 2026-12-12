@@ -33,6 +33,10 @@ jobs:
       - name: Lint backend
         run: npm run lint
 
+      # tests/backup runs backup/backup.sh, a zsh script; it is skipped without zsh.
+      - name: Install zsh
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+
       - name: Run Vitest
         run: npm test -- --reporter=verbose --run
 

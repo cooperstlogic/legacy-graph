@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -113,37 +113,149 @@ describe.skipIf(!ZSH)('backup/backup.sh', () => {
         expect(refs['refs/heads/after-restore']).toBe(git(data, 'rev-parse', 'after-restore'));
     });
 
-    it('backs up a detached HEAD (after a full restore) and warns', () => {
+    /** Remote refs under refs/heads/detached/. */
+    function detachedRefs(): Record<string, string> {
+        return Object.fromEntries(Object.entries(remoteRefs()).filter(([r]) => r.startsWith('refs/heads/detached/')));
+    }
+
+    /** A full restore checks out an older commit detached; edits then commit on top of it. */
+    function restoreTo(sha: string) {
+        git(data, 'checkout', '-q', '--detach', sha);
+    }
+
+    it('keeps "latest" at the current HEAD', () => {
+        const { status, output } = runBackup();
+        expect(status, output).toBe(0);
+        expect(remoteRefs()['refs/heads/latest']).toBe(git(data, 'rev-parse', 'HEAD'));
+    });
+
+    it('re-pushes a snapshot deleted and re-created under the same name', () => {
+        git(data, 'tag', '-a', 'snapshot-1', '-m', 'First');
+        expect(runBackup().status).toBe(0);
+        git(data, 'tag', '-d', 'snapshot-1');
+        commit('people/b.yaml', 'id: b\n', 'Add person: B');
+        git(data, 'tag', '-a', 'snapshot-1', '-m', 'Second');
+
+        const { status, output } = runBackup();
+        expect(status, output).toBe(0);
+        expect(remoteRefs()['refs/tags/snapshot-1']).toBe(git(data, 'rev-parse', 'refs/tags/snapshot-1'));
+    });
+
+    it('backs up edits on a detached HEAD (after a full restore) and warns', () => {
         const first = git(data, 'rev-parse', 'HEAD');
         commit('people/b.yaml', 'id: b\n', 'Add person: B');
         git(data, 'tag', 'snapshot-1');
-        // A full restore checks out an older commit detached; edits then commit on top of it.
-        git(data, 'checkout', '-q', '--detach', first);
+        restoreTo(first);
         const edited = commit('people/a.yaml', 'id: a\nedited: true\n', 'Update person: A');
 
         const { status, output } = runBackup();
         expect(status, output).toBe(0);
         expect(output).toMatch(/WARNING: .*detached/);
         const refs = remoteRefs();
-        expect(refs['refs/heads/detached-HEAD-backup']).toBe(edited);
+        expect(refs[`refs/heads/detached/${edited.slice(0, 12)}`]).toBe(edited);
+        expect(refs['refs/heads/latest']).toBe(edited);
         expect(refs['refs/heads/main']).toBe(git(data, 'rev-parse', 'main'));
         expect(refs['refs/tags/snapshot-1']).toBeDefined();
     });
 
-    it('replaces the detached-HEAD backup after another restore', () => {
-        const first = git(data, 'rev-parse', 'HEAD');
-        git(data, 'checkout', '-q', '--detach', first);
-        commit('people/x.yaml', 'x\n', 'Edit on first restore');
+    it('moves the detached backup forward as edits continue', () => {
+        restoreTo(git(data, 'rev-parse', 'HEAD'));
+        const firstEdit = commit('people/x.yaml', 'x\n', 'Edit 1');
         expect(runBackup().status).toBe(0);
-
-        git(data, 'checkout', '-q', '--detach', first);
-        const second = commit('people/y.yaml', 'y\n', 'Edit on second restore');
+        const secondEdit = commit('people/y.yaml', 'y\n', 'Edit 2');
         const { status, output } = runBackup();
         expect(status, output).toBe(0);
-        expect(remoteRefs()['refs/heads/detached-HEAD-backup']).toBe(second);
+        expect(detachedRefs()).toEqual({ [`refs/heads/detached/${firstEdit.slice(0, 12)}`]: secondEdit });
     });
 
-    it('fails when a branch on the remote has moved on (never force-pushes branches)', () => {
+    it("keeps the first restore's edits after a second restore", () => {
+        const first = git(data, 'rev-parse', 'HEAD');
+        restoreTo(first);
+        const one = commit('people/x.yaml', 'x\n', 'Edit on first restore');
+        expect(runBackup().status).toBe(0);
+        restoreTo(first);
+        const two = commit('people/y.yaml', 'y\n', 'Edit on second restore');
+
+        const { status, output } = runBackup();
+        expect(status, output).toBe(0);
+        expect(detachedRefs()).toEqual({
+            [`refs/heads/detached/${one.slice(0, 12)}`]: one,
+            [`refs/heads/detached/${two.slice(0, 12)}`]: two,
+        });
+        expect(remoteRefs()['refs/heads/latest']).toBe(two);
+    });
+
+    it('neither warns nor adds a branch on a detached HEAD with no new edits', () => {
+        restoreTo(git(data, 'rev-parse', 'HEAD'));
+        const { status, output } = runBackup();
+        expect(status, output).toBe(0);
+        expect(output).not.toContain('WARNING');
+        expect(detachedRefs()).toEqual({});
+    });
+
+    it('removes a detached backup once a branch holds its edits', () => {
+        restoreTo(git(data, 'rev-parse', 'HEAD'));
+        commit('people/x.yaml', 'x\n', 'Edit after restore');
+        expect(runBackup().status).toBe(0);
+        git(data, 'switch', '-q', '-c', 'restored');   // Settings → Git Status → Create branch
+
+        const { status, output } = runBackup();
+        expect(status, output).toBe(0);
+        expect(detachedRefs()).toEqual({});
+        expect(remoteRefs()['refs/heads/restored']).toBe(git(data, 'rev-parse', 'HEAD'));
+    });
+
+    it('restoring with clone --branch latest brings back the edits made after a restore', () => {
+        const old = git(data, 'rev-parse', 'HEAD');
+        commit('people/b.yaml', 'id: b\n', 'Add person: B');   // main moves on, then is rolled back
+        restoreTo(old);
+        commit('people/a.yaml', 'id: a\nedited: 1\n', 'Edit after restore');
+        git(data, 'switch', '-q', '-c', 'restored');
+        const current = commit('people/a.yaml', 'id: a\nedited: 2\n', 'Edit on branch');
+        expect(runBackup().status).toBe(0);
+
+        const restoredDir = path.join(root, 'restored-data');
+        git(root, 'clone', '-q', '--branch', 'latest', remote, restoredDir);
+        expect(git(restoredDir, 'rev-parse', 'HEAD')).toBe(current);
+    });
+
+    it('keeps working in a data folder restored from a backup (on branch latest)', () => {
+        expect(runBackup().status).toBe(0);
+        const restoredDir = path.join(root, 'restored-data');
+        git(root, 'clone', '-q', '--branch', 'latest', remote, restoredDir);
+        git(restoredDir, 'remote', 'rename', 'origin', 'backup');
+        data = restoredDir;
+        const next = commit('people/c.yaml', 'id: c\n', 'Add person: C');
+
+        const { status, output } = runBackup();
+        expect(status, output).toBe(0);
+        expect(remoteRefs()['refs/heads/latest']).toBe(next);
+    });
+
+    it('copies auth.yaml and drops copies older than 14 days', () => {
+        mkdirSync(path.join(data, '_meta'), { recursive: true });
+        writeFileSync(path.join(data, '_meta/auth.yaml'), 'users: []\n');
+        writeFileSync(path.join(data, '.gitignore'), '_meta/auth.yaml\n');
+        mkdirSync(path.join(local, 'auth'), { recursive: true });
+        writeFileSync(path.join(local, 'auth/auth-2000-01-01.yaml'), 'old\n');
+
+        const { status, output } = runBackup();
+        expect(status, output).toBe(0);
+        const today = new Date();
+        const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+        expect(readdirSync(path.join(local, 'auth'))).toEqual([`auth-${day}.yaml`]);
+        expect(output).not.toContain('WARNING');
+    });
+
+    it('warns when auth.yaml is not ignored by git (it could be pushed)', () => {
+        mkdirSync(path.join(data, '_meta'), { recursive: true });
+        writeFileSync(path.join(data, '_meta/auth.yaml'), 'users: []\n');
+        const { status, output } = runBackup();
+        expect(status, output).toBe(0);
+        expect(output).toMatch(/WARNING: .*auth\.yaml.*\.gitignore/);
+    });
+
+    it('fails when a branch on the remote has moved on (branches are never forced)', () => {
         expect(runBackup().status).toBe(0);
         const clone = path.join(root, 'clone');
         git(root, 'clone', '-q', '--branch', 'main', remote, clone);
