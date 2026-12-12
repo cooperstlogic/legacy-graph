@@ -1,4 +1,4 @@
-import { createServer, closeServer, parseTrustProxy, parseCorsOrigins } from './server';
+import { createServer, closeServer, parseTrustProxy, parseCorsOrigins, parseCommitDebounceMs } from './server';
 
 if (!process.env.DATA_DIR) {
     console.error('[Boot] FATAL: DATA_DIR environment variable is not set. Please set DATA_DIR to the path of your data directory.');
@@ -26,6 +26,7 @@ async function bootstrap() {
         // limits apply per real client instead of to the proxy's IP. Parsed here so a bad
         // value fails through the bootstrap error path with its message.
         const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
+        const commitDebounceMs = parseCommitDebounceMs(process.env.COMMIT_DEBOUNCE_MS);
         const server = await createServer({
             dataDir,
             port,
@@ -35,6 +36,7 @@ async function bootstrap() {
             allowUnauthenticated,
             corsOrigins,
             clientDist,
+            commitDebounceMs,
             ...(rateLimitMax && { rateLimit: { max: rateLimitMax, timeWindow: '1 minute' } }),
             awaitHydration: false // Run hydration in background while server accepts early connections
         });

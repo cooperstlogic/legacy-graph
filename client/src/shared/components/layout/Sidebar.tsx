@@ -4,6 +4,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/shar
 import { useUIStore } from '@/shared/store/uiStore';
 import { cn } from '@/shared/lib/cn';
 import { useSession, useLogout } from '@/shared/api/auth';
+import { useGitStatus } from '@/shared/api/hooks';
+import { branchLabel } from '@/shared/lib/gitFormat';
 
 const navItems = [
     { icon: Network, label: 'Graph', to: '/' },
@@ -13,14 +15,13 @@ const navItems = [
     { icon: Image, label: 'Assets', to: '/assets' },
 ];
 
-const bottomItems = [
-    { icon: Settings, label: 'Settings', to: '/settings' },
-];
-
 export function Sidebar() {
     const { sidebarOpen, toggleSidebar, setSearchOpen } = useUIStore();
     const { data: session } = useSession();
     const logout = useLogout();
+    // Shares Settings' git status query: no extra requests
+    const { data: git } = useGitStatus();
+    const hasUncommitted = !!git && (git.dirty || git.hasPending);
 
     function handleNavClick() {
         if (window.innerWidth < 768) {
@@ -68,20 +69,32 @@ export function Sidebar() {
                         </TooltipTrigger>
                         <TooltipContent side="right">Search <kbd className="ml-1 font-mono text-[10px]">/</kbd></TooltipContent>
                     </Tooltip>
-                    {bottomItems.map((item) => (
-                        <Tooltip key={item.to}>
-                            <TooltipTrigger asChild>
-                                <Link
-                                    to={item.to}
-                                    onClick={handleNavClick}
-                                    className="flex items-center justify-center rounded-md px-3 py-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:bg-muted/80 [&.active]:bg-primary/10 [&.active]:text-primary"
-                                >
-                                    <item.icon className="h-5 w-5 shrink-0" />
-                                </Link>
-                            </TooltipTrigger>
-                            <TooltipContent side="right">{item.label}</TooltipContent>
-                        </Tooltip>
-                    ))}
+                    <Tooltip>
+                        <TooltipTrigger asChild>
+                            <Link
+                                to="/settings"
+                                onClick={handleNavClick}
+                                aria-label={hasUncommitted ? 'Settings (uncommitted changes)' : 'Settings'}
+                                className="relative flex items-center justify-center rounded-md px-3 py-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:bg-muted/80 [&.active]:bg-primary/10 [&.active]:text-primary"
+                            >
+                                <Settings className="h-5 w-5 shrink-0" />
+                                {hasUncommitted && (
+                                    <span
+                                        data-testid="git-dirty-indicator"
+                                        aria-hidden="true"
+                                        className="absolute top-1.5 right-2.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-card"
+                                    />
+                                )}
+                            </Link>
+                        </TooltipTrigger>
+                        <TooltipContent side="right">
+                            Settings
+                            {git && git.lastCommit && (
+                                <span className="ml-1.5 font-mono text-[10px] opacity-70">{branchLabel(git.branch)}</span>
+                            )}
+                            {hasUncommitted && <span className="ml-1.5 text-amber-500">• uncommitted changes</span>}
+                        </TooltipContent>
+                    </Tooltip>
                     {session?.username && (
                         <Tooltip>
                             <TooltipTrigger asChild>

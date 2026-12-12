@@ -11,6 +11,8 @@ import type { Place } from './people';
 import { storiesApi } from './stories';
 import type { CreateStoryInput, UpdateStoryInput, StoryFeedItem, FullStory } from './stories';
 import { cacheConflictCurrent, onWrite, versionedFetch, type BaseVersion } from './versions';
+import { gitApi } from './git';
+import { gitStatusPollMs } from '@/shared/lib/gitFormat';
 
 // ── Versions (§5.5) ────────────────────────────────────────────────────────
 
@@ -59,6 +61,12 @@ export interface SystemStatus {
     edgeCount: number;
     hydrationState: string;
     cacheAge: number | null;
+    heapUsedMB?: number;
+    heapTotalMB?: number;
+    heapLimitMB?: number;
+    heapWarning?: boolean;
+    hydrationDurationMs?: number | null;
+    cacheHitRatio?: number | null;
 }
 
 export interface StatsResponse {
@@ -471,3 +479,85 @@ export const useUnlinkAsset = () => {
     });
 };
 
+
+// ── Git history & recovery (§6.12, §7.2) ──────────────────────────────────
+
+export const GIT_STATUS_QUERY_KEY = ['gitStatus'] as const;
+
+/** Shared by Settings and the sidebar's dirty indicator: polls faster while there is work to commit. */
+export const useGitStatus = () => {
+    return useQuery({
+        queryKey: GIT_STATUS_QUERY_KEY,
+        queryFn: gitApi.status,
+        staleTime: 0,
+        refetchInterval: (query) => gitStatusPollMs(query.state.data),
+    });
+};
+
+/**
+ * A page of history. Keyed by the HEAD that `useGitStatus` reports, so a commit made
+ * elsewhere (the automatic commit after an edit, another user) refetches the log as soon
+ * as the polled status sees it.
+ */
+export const useGitLog = ({ limit, offset }: { limit: number; offset: number }) => {
+    const { data: status } = useGitStatus();
+    const head = status?.lastCommit?.fullHash ?? null;
+    return useQuery({
+        queryKey: ['gitLog', head, { limit, offset }],
+        queryFn: () => gitApi.log(limit, offset),
+        placeholderData: (previous) => previous,
+    });
+};
+
+/** A commit's file changes; fetched only once `enabled` (a row is first opened). */
+export const useGitCommitDetail = (hash: string, enabled: boolean) => {
+    return useQuery({
+        queryKey: ['gitCommit', hash],
+        queryFn: () => gitApi.commit(hash),
+        enabled,
+        staleTime: Infinity, // a commit never changes
+    });
+};
+
+export const useSnapshots = () => {
+    return useQuery({
+        queryKey: ['snapshots'],
+        queryFn: gitApi.snapshots,
+        select: (data) => data.snapshots,
+    });
+};
+
+export const useCommitNow = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (message?: string) => gitApi.commitNow(message),
+        onSettled: () => {
+            queryClient.invalidateQueries({ queryKey: GIT_STATUS_QUERY_KEY });
+            queryClient.invalidateQueries({ queryKey: ['gitLog'] });
+        },
+    });
+};
+
+export const useCreateSnapshot = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ name, description }: { name: string; description?: string }) =>
+            gitApi.createSnapshot(name, description),
+        onSettled: () => {
+            // A snapshot commits pending writes first
+            queryClient.invalidateQueries({ queryKey: ['snapshots'] });
+            queryClient.invalidateQueries({ queryKey: GIT_STATUS_QUERY_KEY });
+            queryClient.invalidateQueries({ queryKey: ['gitLog'] });
+        },
+    });
+};
+
+export const useDeleteSnapshot = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (name: string) => gitApi.deleteSnapshot(name),
+        onSettled: () => {
+            queryClient.invalidateQueries({ queryKey: ['snapshots'] });
+        },
+    });
+};

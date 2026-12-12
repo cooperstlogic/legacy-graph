@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
-import { useSystemStatus } from '@/shared/api/hooks';
+import { useSystemStatus, type SystemStatus } from '@/shared/api/hooks';
 import { usePermissions } from '@/shared/api/auth';
 import { throwApiError } from '@/shared/api/errors';
 import { isForbidden } from '@/shared/lib/errorToast';
@@ -19,9 +19,15 @@ import {
 import { BatchGeocodePanel } from '@/features/settings/BatchGeocodePanel';
 import { AccountPanel } from '@/features/settings/AccountPanel';
 import { UsersPanel } from '@/features/settings/UsersPanel';
+import { GitStatusPanel } from '@/features/settings/GitStatusPanel';
+import { HistoryLogPanel } from '@/features/settings/HistoryLogPanel';
+import { SnapshotsPanel } from '@/features/settings/SnapshotsPanel';
+import { SettingsSection } from '@/features/settings/SettingsSection';
+import { formatDuration, heapUsage } from '@/shared/lib/gitFormat';
+import { cn } from '@/shared/lib/cn';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import {
-    RefreshCw, Camera, Loader2, Server, Database, Clock, Activity,
+    RefreshCw, Loader2, Server, Database, Clock, Activity,
     Sun, Moon, Palette, Upload, Download, AlertTriangle, CheckCircle2,
 } from 'lucide-react';
 import { useUIStore } from '@/shared/store/uiStore';
@@ -37,11 +43,8 @@ export function SettingsPage() {
     const navigate = useNavigate();
     const { canEdit, isAdmin } = usePermissions();
 
-    // Cache / snapshot state
+    // Cache state
     const [rebuilding, setRebuilding] = useState(false);
-    const [snapshotName, setSnapshotName] = useState('');
-    const [snapshotDialogOpen, setSnapshotDialogOpen] = useState(false);
-    const [snapshotting, setSnapshotting] = useState(false);
 
     // Import state
     const [importFile, setImportFile] = useState<File | null>(null);
@@ -63,21 +66,6 @@ export function SettingsPage() {
         } catch { /* ignore */ }
         setTimeout(() => setRebuilding(false), 3000);
     }, []);
-
-    const handleSnapshot = useCallback(async () => {
-        if (!snapshotName.trim()) return;
-        setSnapshotting(true);
-        try {
-            await fetch('/api/system/snapshot', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: snapshotName }),
-            });
-        } catch { /* ignore */ }
-        setSnapshotting(false);
-        setSnapshotDialogOpen(false);
-        setSnapshotName('');
-    }, [snapshotName]);
 
     const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
         const f = e.target.files?.[0];
@@ -156,11 +144,7 @@ export function SettingsPage() {
                 <p className="text-sm text-muted-foreground mt-1">System status and configuration</p>
             </div>
 
-            {/* System Status */}
-            <div className="space-y-4">
-                <h2 className="text-lg font-semibold flex items-center gap-2">
-                    <Activity className="h-5 w-5" /> System Status
-                </h2>
+            <SettingsSection id="system-status" title="System Status" icon={Activity} first>
                 {isLoading ? (
                     <div className="space-y-3">
                         {Array.from({ length: 4 }).map((_, i) => (
@@ -175,7 +159,12 @@ export function SettingsPage() {
                         <StatusCard icon={Clock} label="Cache Written" value={status?.cacheAge ? new Date(status.cacheAge).toLocaleString() : '—'} />
                     </div>
                 )}
-            </div>
+                {status && <RuntimeStats status={status} />}
+            </SettingsSection>
+
+            <GitStatusPanel />
+            <HistoryLogPanel />
+            <SnapshotsPanel />
 
             {/* Appearance */}
             <div className="space-y-4 border-t border-border pt-6">
@@ -203,16 +192,13 @@ export function SettingsPage() {
             <UsersPanel />
 
             {/* Cache Management */}
-            {canEdit && <div className="space-y-4 border-t border-border pt-6">
+            {isAdmin && <div className="space-y-4 border-t border-border pt-6">
                 <h2 className="text-lg font-semibold flex items-center gap-2">
                     <RefreshCw className="h-5 w-5" /> Cache Management
                 </h2>
                 <div className="flex gap-3">
-                    {isAdmin && <Button variant="outline" disabled={rebuilding} onClick={handleRebuild}>
+                    <Button variant="outline" disabled={rebuilding} onClick={handleRebuild}>
                         {rebuilding ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Rebuilding...</> : <><RefreshCw className="h-4 w-4 mr-2" /> Force Rebuild</>}
-                    </Button>}
-                    <Button variant="outline" onClick={() => setSnapshotDialogOpen(true)}>
-                        <Camera className="h-4 w-4 mr-2" /> Create Snapshot
                     </Button>
                 </div>
             </div>}
@@ -337,28 +323,6 @@ export function SettingsPage() {
                 </div>
             </div>
 
-            {/* Snapshot dialog */}
-            <Dialog open={snapshotDialogOpen} onOpenChange={setSnapshotDialogOpen}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>Create Snapshot</DialogTitle>
-                        <DialogDescription>Give this snapshot a descriptive name.</DialogDescription>
-                    </DialogHeader>
-                    <Input
-                        placeholder="Snapshot name..."
-                        value={snapshotName}
-                        onChange={(e) => setSnapshotName(e.target.value)}
-                    />
-                    <div className="flex justify-end gap-3 pt-2">
-                        <Button variant="outline" onClick={() => setSnapshotDialogOpen(false)}>Cancel</Button>
-                        <Button disabled={!snapshotName.trim() || snapshotting} onClick={handleSnapshot}>
-                            {snapshotting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
-                            Create
-                        </Button>
-                    </div>
-                </DialogContent>
-            </Dialog>
-
             {/* Import confirmation dialog */}
             <Dialog open={importConfirmOpen} onOpenChange={setImportConfirmOpen}>
                 <DialogContent>
@@ -380,6 +344,46 @@ export function SettingsPage() {
                     </div>
                 </DialogContent>
             </Dialog>
+        </div>
+    );
+}
+
+const HEAP_BAR: Record<'ok' | 'warning' | 'critical', string> = {
+    ok: 'bg-primary',
+    warning: 'bg-amber-500',
+    critical: 'bg-red-500',
+};
+
+/** Heap use, last hydration time and cache hit ratio (SPECIFICATION.md §6.12 Section 1). */
+function RuntimeStats({ status }: { status: SystemStatus }) {
+    const heap = heapUsage(status);
+    return (
+        <div className="space-y-2">
+            {heap && (
+                <div className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                        <span className="text-muted-foreground font-medium">Heap</span>
+                        <span className={cn(heap.level !== 'ok' && 'text-amber-600 dark:text-amber-400 font-medium')}>
+                            {status.heapUsedMB} MB / {status.heapLimitMB} MB
+                        </span>
+                    </div>
+                    <div
+                        role="progressbar"
+                        aria-label="Heap usage"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={heap.percent}
+                        className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+                    >
+                        <div className={cn('h-full transition-all', HEAP_BAR[heap.level])} style={{ width: `${Math.min(100, heap.percent)}%` }} />
+                    </div>
+                </div>
+            )}
+            <p className="text-xs text-muted-foreground">
+                {status.hydrationDurationMs != null && <>Last hydration: {formatDuration(status.hydrationDurationMs)}</>}
+                {status.hydrationDurationMs != null && status.cacheHitRatio != null && ' · '}
+                {status.cacheHitRatio != null && <>Cache: {Math.round(status.cacheHitRatio * 100)}% hit</>}
+            </p>
         </div>
     );
 }

@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import git from 'isomorphic-git';
-import { commitDetail, fileHistory, isValidTagName, listCommits, resolveCommit } from '../../src/core/GitHistory';
+import { commitDetail, fileHistory, gitStatus, isValidTagName, listCommits, resolveCommit } from '../../src/core/GitHistory';
 
 describe('GitHistory', () => {
     let dir: string;
@@ -87,6 +87,32 @@ describe('GitHistory', () => {
             ]) {
                 expect(isValidTagName(name), JSON.stringify(name)).toBe(false);
             }
+        });
+    });
+
+    describe('gitStatus dirty', () => {
+        it('is clean when only the server\'s own _meta cache files are untracked or changed', async () => {
+            fs.mkdirSync(path.join(dir, '_meta'), { recursive: true });
+            for (const f of ['.graph-cache.json', '.search-index.json', '.geocode-cache.json', '.batch-geocode-results.json']) {
+                fs.writeFileSync(path.join(dir, '_meta', f), '{}');
+            }
+            expect((await gitStatus(dir)).dirty).toBe(false);
+        });
+
+        it('is clean when a cache file was committed by hand and has changed since', async () => {
+            await commitFile('_meta/.graph-cache.json', '{}', 'Commit a cache by mistake');
+            fs.writeFileSync(path.join(dir, '_meta', '.graph-cache.json'), '{"changed":true}');
+            expect((await gitStatus(dir)).dirty).toBe(false);
+        });
+
+        it('is dirty for a changed or new data file, including other _meta files', async () => {
+            fs.writeFileSync(path.join(dir, 'people', 'a.yaml'), 'a3');
+            expect((await gitStatus(dir)).dirty).toBe(true);
+            fs.writeFileSync(path.join(dir, 'people', 'a.yaml'), 'a2');
+            expect((await gitStatus(dir)).dirty).toBe(false);
+            fs.mkdirSync(path.join(dir, '_meta'), { recursive: true });
+            fs.writeFileSync(path.join(dir, '_meta', 'assets.yaml'), 'x: 1');
+            expect((await gitStatus(dir)).dirty).toBe(true);
         });
     });
 });

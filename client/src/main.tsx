@@ -1,12 +1,16 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { routeTree } from './routeTree.gen'
 import './index.css'
-import { syncCachedVersions } from './shared/api/hooks'
+import { GIT_STATUS_QUERY_KEY, syncCachedVersions } from './shared/api/hooks'
 
-const queryClient = new QueryClient({
+const queryClient: QueryClient = new QueryClient({
+  // Any write may leave changes to commit: refresh the git status (sidebar dot, Settings)
+  mutationCache: new MutationCache({
+    onSettled: () => queryClient.invalidateQueries({ queryKey: GIT_STATUS_QUERY_KEY }),
+  }),
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,

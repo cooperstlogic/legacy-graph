@@ -516,7 +516,7 @@ On a shared instance two people can open the same person or story. Saves must ne
 - **Persistent Left Sidebar** (VS Code Activity Bar pattern):
   - Icons + labels for: **Dashboard** (Tree), **People** (Users), **Stories** (Book), **Map** (Globe), **Assets** (Image), **Import** (Upload), **Settings** (Cog).
   - System status indicator at bottom (node count, hydration state dot — green/amber/red).
-  - **Settings entry** additionally shows: current Git branch name (muted monospace, max 16 chars) + amber `•` dot when `gitDirty: true`. In icon-only mode: amber dot badge on the gear icon. See Section 6.12.
+  - **Settings entry** additionally shows an amber dot badge on the gear icon while the repository is dirty or has pending writes (`dirty || hasPending` from `GET /api/system/git-status`), and the current Git branch name (muted monospace, max 16 chars) in its tooltip. See Section 6.12.
   - Collapsible to icon-only mode via toggle button or responsive breakpoint.
 - **Top Bar**:
   - Breadcrumb trail (e.g., `People / John Smith`).
@@ -758,9 +758,9 @@ The landing page. Overview of the family graph.
 
 #### **6.8.2 Settings Page**
 
-- **System Status**: Live display of `GET /system/status` data — node count, edge count, hydration state, cache age.
-- **Cache Management**: "Force Rebuild" button → `POST /system/rebuild`. Shows progress via SSE.
-- **Snapshot**: "Create Snapshot" → `POST /system/snapshot`. Input for snapshot name.
+- **System Status**: Live display of `GET /system/status` data — node count, edge count, hydration state, cache age, plus heap use, last hydration time and cache hit ratio (see 6.12).
+- **Git Status, History Log, Snapshots**: see 6.12. Snapshots are created there ("New Snapshot" → `POST /system/snapshot`).
+- **Cache Management** (admins): "Force Rebuild" button → `POST /system/rebuild`.
 - **Authentication** (when active): Current user display, logout button.
 
 ### **6.9 Stories Pages** *(implemented — Phase 5.1)*
@@ -1036,13 +1036,13 @@ The Map View is deliberately bounded. The following are **not** part of v1 and p
 
 ---
 
-### **6.12 Settings Page — Git History & Recovery** *(backend implemented, UI not yet — Phase 5.8)*
+### **6.12 Settings Page — Git History & Recovery** *(Settings sections and sidebar indicator implemented; restore and the person History tab not yet — Phase 5.8)*
 
 The Settings page is the primary surface for the git history/recovery UX. It is restructured into four sections:
 
 #### **Section 1 — System Status** *(existing, extended)*
 Existing cards (hydration state, node count, edge count, cache age) plus:
-- Heap usage mini progress bar: `[====----] 42 MB / 120 MB` — turns amber/red when `heapWarning: true` (>75% of heap limit).
+- Heap usage mini progress bar: `[====----] 42 MB / 120 MB` (used / V8 heap limit, `role="progressbar"` labelled "Heap usage") — amber when `heapWarning: true` (>75% of heap limit), red from 90%.
 - `hydrationDurationMs`: "Last hydration: 1.2s" (muted).
 - `cacheHitRatio`: "Cache: 94% hit" (muted).
 
@@ -1053,14 +1053,18 @@ Backed by `useGitStatus()` hook → `GET /api/system/git-status`. Polls every 5s
 - **State badge**: Green "Clean" / Amber "Dirty" / Amber "N pending" (when `hasPending: true`).
 - **Pending files list** (collapsible, shown when `hasPending: true`): human-readable labels from `pendingFiles[]` — e.g., "Johann Bach", "Anna Magdalena Bach". Helps the user understand what is queued before pressing "Commit Now".
 - **Last commit line**: `{message} — {relative time}  [{shortHash}]` (muted text below the badges).
-- **"Commit Now"** button + optional `<Input>` for a custom commit message. Button disabled when `!hasPending`. Calls `POST /api/system/commit` with optional `{ message }`. On success, invalidates `gitStatus` and `gitLog` queries and shows a success toast.
+- **"Commit Now"** button + optional `<Input>` for a custom commit message (≤ 1000 characters). Button disabled when `!hasPending`. Calls `POST /api/system/commit` with optional `{ message }`. On success, invalidates `gitStatus` and `gitLog` queries and shows a success toast ("Changes committed", or "Nothing to commit" when `committed: false`). Editors and admins only; viewers see the status without the button.
+- **Detached HEAD** (`branch: null` with a last commit): an amber note that new changes are not on a branch.
+- **Freshness**: besides polling, every settled mutation invalidates `gitStatus` (a `MutationCache` hook on the app's `QueryClient`), so the sidebar dot appears right after an edit.
 
 #### **Section 3 — History Log**
-Backed by `useGitLog({ limit: 20, offset })` → `GET /api/system/git-log`. Paginated.
+Backed by `useGitLog({ limit: 20, offset })` → `GET /api/system/git-log`. Paginated. The query is keyed by the HEAD that `useGitStatus()` reports, so the log refetches as soon as the status sees a commit made elsewhere (the automatic commit after an edit, another user).
 
 - Paginated list (20/page) of commits.
-- Each **row**: short hash (monospace), commit message (truncated), relative time, file count. Rows are expandable.
+- Each **row**: short hash (monospace), commit message (truncated), author, relative time, file count. Rows are expandable.
+- **Pagination**: `Newer` / `Older` buttons with "Page N of M".
 - **Expanded row** (lazy-fetches `GET /api/system/git-log/:hash` on first open):
+  - Author with email and the full date.
   - Per-file list with `+` (added, emerald), `M` (modified, amber), `-` (deleted, red) prefix and file path.
   - If `truncated: true`, shows `"...and {N - 50} more files"`.
   - **"Restore to this commit"** button → opens `RestoreDialog` in `scope: 'full'` mode.
@@ -1068,13 +1072,14 @@ Backed by `useGitLog({ limit: 20, offset })` → `GET /api/system/git-log`. Pagi
 #### **Section 4 — Snapshots**
 Backed by `useSnapshots()` → `GET /api/system/snapshots`.
 
-- **"New Snapshot"** button: opens snapshot dialog with name field + optional `description` field. Calls `POST /api/system/snapshot`.
+- **"New Snapshot"** button (editors and admins): opens snapshot dialog with name field + optional `description` field. Calls `POST /api/system/snapshot`. A server error (e.g. `400 INVALID_NAME`) shows in the dialog, which stays open. This replaces the old "Create Snapshot" button under Cache Management (which is now admin-only, holding Force Rebuild).
 - **Snapshot grid**: cards sorted newest-first. Each card shows:
   - Snapshot name (bold)
   - Creation date (formatted)
   - Linked commit: short hash (monospace badge) + first line of commit message (muted, truncated)
   - **"Restore"** button → opens `RestoreDialog` in `scope: 'full'` mode with `ref: snapshot.name`.
-  - **"Delete"** button (destructive icon) → `DELETE /api/system/snapshots/:name` with confirmation toast.
+  - Tagger name, and the tag message when it is not the default `Snapshot: <name>`.
+  - **"Delete"** button (destructive icon, admins only) → `DELETE /api/system/snapshots/:name` with confirmation toast.
 
 #### **`RestoreDialog` component** (`client/src/shared/components/RestoreDialog.tsx`)
 Shared by both the History Log and Snapshots sections, and by the Person Detail History tab:
@@ -1102,10 +1107,9 @@ A 4th tab added to the right Context Panel alongside Assets / Notebook / GEDCOM:
 - Simple `Newer` / `Older` pagination buttons (no full pagination component — panel is too narrow).
 
 #### **Sidebar Dirty Indicator** (update to Section 6.2.2)
-The Settings sidebar entry is enhanced:
-- Shows current branch name (muted monospace, truncated at 16 chars) when sidebar is expanded.
-- Shows an amber `•` dot when `gitDirty: true`.
-- In icon-only mode: amber dot badge on the Settings gear icon.
+The Settings sidebar entry is enhanced (the sidebar is icon-only):
+- Amber dot badge on the Settings gear icon when the repository is dirty or has pending writes; the link's accessible name becomes "Settings (uncommitted changes)".
+- The tooltip shows the current branch name (muted monospace, truncated at 16 chars, "HEAD" when detached) and "• uncommitted changes" when the dot is shown.
 - Data sourced from the shared `useGitStatus()` TanStack Query cache — no extra API calls, no prop drilling.
 
 ---
@@ -1177,7 +1181,7 @@ The following backend additions are needed to support the core frontend views. S
 
 The `TransactionManager` uses `isomorphic-git` (pure JavaScript, in-process) for all programmatic Git operations, avoiding child-process overhead:
 
-- **Commit Window**: File writes are queued. After the last write in a burst, a **5-second debounce timer** starts. When the timer fires, all pending changes are committed in a single atomic Git commit via `isomorphic-git`.
+- **Commit Window**: File writes are queued. After the last write in a burst, a **5-second debounce timer** starts (configurable with `COMMIT_DEBOUNCE_MS`, a non-negative integer of milliseconds; anything else fails at boot. The e2e backend sets it to 10 minutes so tests see pending writes deterministically). When the timer fires, all pending changes are committed in a single atomic Git commit via `isomorphic-git`.
 - **Commit Message**: Semantic, operation-aware. `TransactionManager` accepts an optional `OperationHint` on each write that produces context-specific messages:
   ```typescript
   // src/core/writeContext.ts
@@ -1241,7 +1245,7 @@ The git history is surfaced as a first-class, actionable feature. Users can brow
 
 **`GET /api/system/git-status` implementation notes**:
 - `branch`: `git.currentBranch()` — returns `null` for detached HEAD (shown as `"HEAD"` in the UI).
-- `dirty`: `git.statusMatrix()` — any file with a tuple other than `[1,1,1]` (tracked+unchanged) sets `dirty: true`.
+- `dirty`: `git.statusMatrix()` — any file with a tuple other than `[1,1,1]` (tracked+unchanged) sets `dirty: true`. The server's own cache files (`_meta/.<name>`: `.graph-cache.json`, `.search-index.json`, `.geocode-cache.json`, `.batch-geocode-results.json`) are skipped, untracked or not, so a data folder made with a plain `git init` (no `.gitignore`) is not dirty forever and polls don't hash multi-MB caches.
 - `pendingFiles`: `txManager.getPendingLabels()` — labels of writes not yet committed.
 - `lastCommit.timestamp`: isomorphic-git uses Unix seconds (`commit.author.timestamp * 1000` for `Date`).
 - Non-git repo: returns `{ branch: null, dirty: false, pendingFiles: [], hasPending: false, lastCommit: null }` — not an error.
