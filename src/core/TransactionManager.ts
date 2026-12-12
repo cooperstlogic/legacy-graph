@@ -191,16 +191,17 @@ export class TransactionManager {
         await this.writeMutex.runExclusive(async () => {
             this.assertCurrentEpoch(context);
 
+            // Report the write to GraphEngine (so its watcher skips it) before touching the
+            // disk: the watcher can see the file created while it is still empty, before
+            // fs.writeFile resolves, and would take it for a hand-made file with no ID.
+            // A write that then fails leaves an entry that expires on its own.
+            this.onFileWritten?.(selfWriteKey);
+
             // Ensure parent directory exists
             await fs.mkdir(path.dirname(targetPath), { recursive: true });
 
             // Write to file system immediately
             await fs.writeFile(targetPath, content, 'utf8');
-
-            // Notify GraphEngine to register self-write (prevents watcher deduplication)
-            if (this.onFileWritten) {
-                this.onFileWritten(selfWriteKey);
-            }
 
             this.enqueue(relativePath, label, by, why, false, context);
         });

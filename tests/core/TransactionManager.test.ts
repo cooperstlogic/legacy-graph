@@ -277,6 +277,45 @@ describe('TransactionManager', () => {
         });
     });
 
+    describe('reporting its own writes to the file watcher', () => {
+        // The watcher can see a file being created before fs.writeFile resolves (inotify
+        // reports the create while the file is still empty). If the write is reported only
+        // afterwards, the watcher takes the empty file for a hand-made one and gives it an
+        // ID and a new name (seen in CI as N_unknown-unknown-*.yaml).
+        it('reports the path before the file is created or changed', async () => {
+            const seen: Array<{ reported: string; onDisk: string | null }> = [];
+            const reporting = new TransactionManager(REPO_DIR, {
+                debounceMs: 600_000,
+                onFileWritten: reported => {
+                    const file = path.join(REPO_DIR, 'people/new.yaml');
+                    seen.push({ reported, onDisk: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null });
+                },
+            });
+            try {
+                await reporting.writeFile('people/new.yaml', 'name: First', 'First');
+                await reporting.writeFile('people/new.yaml', 'name: Second', 'Second');
+            } finally {
+                await reporting.destroy();
+            }
+            const reported = path.join(REPO_DIR, 'people/new.yaml');
+            expect(seen).toEqual([
+                { reported, onDisk: null },
+                { reported, onDisk: 'name: First' },
+            ]);
+        });
+
+        it('reports nothing for a write refused before it starts', async () => {
+            const reported: string[] = [];
+            const reporting = new TransactionManager(REPO_DIR, { debounceMs: 600_000, onFileWritten: p => reported.push(p) });
+            try {
+                await expect(reporting.writeFile('../tx-escape.txt', 'x', 'escape')).rejects.toThrow(/outside/);
+            } finally {
+                await reporting.destroy();
+            }
+            expect(reported).toEqual([]);
+        });
+    });
+
     describe('paths outside the root', () => {
         const outside = path.join(REPO_DIR, '..', 'tx-escape.txt');
 
