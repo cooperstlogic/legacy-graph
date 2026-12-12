@@ -28,6 +28,10 @@ test.describe('Roles on a self-hosted instance', () => {
         await page.goto('/settings');
         await expect(page.getByText('Import GEDCOM')).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Force Rebuild' })).toHaveCount(0);
+        // Viewers can read the history but not commit or snapshot
+        await expect(page.getByRole('region', { name: 'History Log' })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Commit Now' })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'New Snapshot' })).toHaveCount(0);
     });
 
     test('a viewer that tries to write gets a 403 and a toast', async ({ page }) => {
@@ -49,12 +53,19 @@ test.describe('Roles on a self-hosted instance', () => {
         await expect(page.getByRole('button', { name: 'Add Event' })).toBeVisible();
         await expect(page.getByTitle('Click to edit name')).toBeEnabled();
 
+        const snapshot = `editor-snap-${Date.now().toString(36)}`;
+        expect((await page.request.post(`${BASE}/api/system/snapshot`, { data: { name: snapshot } })).status()).toBe(200);
+
         await page.goto('/settings');
         await expect(page.getByText('Import GEDCOM')).toBeVisible();
         await expect(page.getByRole('radio', { name: /Replace existing people/ })).toBeDisabled();
         await expect(page.getByRole('radio', { name: 'Add to existing people' })).toBeChecked();
         await expect(page.getByRole('button', { name: 'Force Rebuild' })).toHaveCount(0);
-        await expect(page.getByRole('button', { name: 'Create Snapshot' })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'New Snapshot' })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Commit Now' })).toBeVisible();
+        // Deleting a snapshot is admin-only
+        await expect(page.getByRole('article', { name: snapshot })).toBeVisible();
+        await expect(page.getByRole('button', { name: `Delete snapshot ${snapshot}` })).toHaveCount(0);
 
         expect((await page.request.post(`${BASE}/api/system/rebuild`)).status()).toBe(403);
     });

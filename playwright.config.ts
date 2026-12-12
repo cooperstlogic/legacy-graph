@@ -24,7 +24,10 @@ export default defineConfig({
             // clear error — stop the dev server before running e2e tests.
             // NOTE: setup.ts is run as a pre-script (via package.json test:e2e) so
             // the data directory is always ready before this webServer starts.
-            command: 'DATA_DIR=./tests/fixtures/e2e-data PORT=3000 npm start',
+            // COMMIT_DEBOUNCE_MS: writes stay pending until something commits them
+            // (Commit Now, a snapshot, shutdown), so git-history tests don't race the
+            // 5 s auto-commit.
+            command: 'DATA_DIR=./tests/fixtures/e2e-data PORT=3000 COMMIT_DEBOUNCE_MS=600000 npm start',
             url: 'http://localhost:3000/api/system/status',
             reuseExistingServer: false,
             timeout: 90_000,

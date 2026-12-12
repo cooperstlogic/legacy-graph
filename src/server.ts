@@ -52,6 +52,8 @@ export interface ServerConfig {
     /** Directory of the built client (`client/dist`). When set, the server serves the app
      *  itself: build files, and index.html for any other non-API GET. */
     clientDist?: string;
+    /** Quiet period before queued writes are committed to git (default 5000 ms). */
+    commitDebounceMs?: number;
 }
 
 /** Content-Security-Policy for user files served under /assets/ (see setHeaders). */
@@ -88,6 +90,16 @@ export function isLoopbackHost(host: string): boolean {
 export function parseCorsOrigins(value: string | undefined): string[] {
     if (!value) return [];
     return value.split(',').map(o => o.trim()).filter(Boolean);
+}
+
+/** `COMMIT_DEBOUNCE_MS`: a non-negative integer of milliseconds, or undefined for the default. */
+export function parseCommitDebounceMs(value: string | undefined): number | undefined {
+    if (value === undefined || !value.trim()) return undefined;
+    const trimmed = value.trim();
+    if (!/^\d+$/.test(trimmed)) {
+        throw new Error(`COMMIT_DEBOUNCE_MS must be a non-negative integer of milliseconds, got "${value}"`);
+    }
+    return Number(trimmed);
 }
 
 /** Paths served to the browser as the app itself rather than through the API. */
@@ -188,6 +200,7 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     }
 
     const txManager = new TransactionManager(config.dataDir, {
+        debounceMs: config.commitDebounceMs,
         onFileWritten: (absolutePath: string) => {
             graphEngine.registerSelfWrite(absolutePath);
         },

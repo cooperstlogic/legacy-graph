@@ -93,12 +93,14 @@ Still open on the backend (not in the original list, found while building it):
 - **Leaving detached HEAD after a full restore.** The spec has the UI "offer to create a new branch", but there is no endpoint for it yet (e.g. `POST /api/system/branch { name }`, admin). Until then, edits after a full restore commit on the detached HEAD; the branch keeps the earlier history, and an admin can create a branch with the git CLI.
 - **Semantic messages for asset-library routes** (`/api/assets/*` link, unlink, metadata, bulk upload, event media): they fall back to `"Update N files: …"`, or `update_person` with `— assets` when they only rewrite a person.
 
-**Frontend:**
-10. `useGitStatus()` (adaptive polling), `useGitLog()`, `useGitCommitDetail()`, `useSnapshots()`, `usePersonHistory()`, mutation hooks.
-11. Settings page: 4 sections (System Status, Git Status + Commit Now, History Log, Snapshots).
-12. `RestoreDialog` component (full-repo + single-person scopes).
-13. `PersonHistoryTab` as 4th tab in Person Detail Context Panel.
-14. Sidebar dirty indicator (branch name + amber dot).
+**Frontend:** items 10, 11 and 14 done (branch `feat/phase-5.8-git-history-ui`).
+10. ~~`useGitStatus()` (adaptive polling), `useGitLog()`, `useGitCommitDetail()`, `useSnapshots()`, mutation hooks.~~ Done (`client/src/shared/api/git.ts`, `hooks.ts`; formatting helpers in `shared/lib/gitFormat.ts`). `usePersonHistory()` comes with item 13.
+11. ~~Settings page: 4 sections (System Status, Git Status + Commit Now, History Log, Snapshots).~~ Done (`features/settings/GitStatusPanel`, `HistoryLogPanel`, `SnapshotsPanel`). The History Log shows each commit's author, closing the Phase 5.9 "author in the git log UI" item for Settings. The "Restore to this commit" / snapshot "Restore" buttons come with item 12.
+12. `RestoreDialog` component (full-repo + single-person scopes), plus the Restore buttons in the History Log and Snapshots sections, and a way to leave detached HEAD (see the backend note above).
+13. `PersonHistoryTab` as 4th tab in Person Detail Context Panel (`usePersonHistory()`), showing authors.
+14. ~~Sidebar dirty indicator (branch name + amber dot).~~ Done: amber dot on the Settings gear, branch in its tooltip.
+
+`COMMIT_DEBOUNCE_MS` (new) sets the commit debounce; the e2e backend uses 10 minutes so `tests/e2e/git-history.test.ts` sees pending writes without racing the auto-commit.
 
 ### Phase 5.9 — Shared Multi-User Instances
 
@@ -126,7 +128,7 @@ LegacyGraph should work as a shared instance where several people can edit, not 
 
 All Phase 5.9 items are done. Still open for shared instances (verified while finishing 5.9):
 - ~~**Editors can delete asset files through stories.**~~ Resolved (already enforced since the roles review fixes in 5.9.4, this bullet was stale): `DELETE /api/stories/:id/media/:filename?permanent=true` is admin-only (editors can still detach media), and `DELETE /api/stories/:id` deletes the story for editors but unlinks its unused asset files only for admins. Covered by `tests/api/Roles.test.ts`.
-- **Author shown in the git log UI** waits for the Phase 5.8 frontend: the API now returns `author` and `email` on every commit (`git-log`, `git-log/:hash`, `people/:id/history`).
+- **Author shown in the git log UI**: done in the Settings History Log; the person History tab (Phase 5.8 item 13) is still to come. The API returns `author` and `email` on every commit (`git-log`, `git-log/:hash`, `people/:id/history`).
 - **Phase 5.6** (private persons, guest mode).
 
 ### Phase 6 — Distribution & Deployment
