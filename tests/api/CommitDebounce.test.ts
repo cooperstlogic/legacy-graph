@@ -1,5 +1,5 @@
 // Commit debounce configuration (SPECIFICATION.md §7.1, COMMIT_DEBOUNCE_MS).
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import supertest from 'supertest';
 import git from 'isomorphic-git';
@@ -66,12 +66,12 @@ describe('commitDebounceMs server option', () => {
     it('commits once the configured window has passed', async () => {
         const request = await start(50);
         await createPerson(request);
-        let status = (await request.get('/api/system/git-status').expect(200)).body;
-        for (let i = 0; i < 100 && status.hasPending; i++) {
-            await new Promise(r => setTimeout(r, 25));
-            status = (await request.get('/api/system/git-status').expect(200)).body;
-        }
-        expect(status.hasPending).toBe(false);
-        expect(status.lastCommit.message).toMatch(/Debounce Tester/);
+        // Wait for the commit itself: the pending list empties when a commit starts, before
+        // it has landed, so `hasPending: false` alone does not mean it is in history yet
+        await vi.waitFor(async () => {
+            const status = (await request.get('/api/system/git-status').expect(200)).body;
+            expect(status.lastCommit.message).toMatch(/Debounce Tester/);
+            expect(status.hasPending).toBe(false);
+        }, { timeout: 10_000, interval: 25 });
     });
 });
