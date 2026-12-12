@@ -40,10 +40,16 @@ test.describe('Git history in Settings', () => {
     test('a pending write shows in Git Status and the sidebar; Commit Now commits it with my message', async ({ page, request }) => {
         const stamp = Date.now().toString(36);
         const last = `Pending${stamp}`;
-        personIds.push(await createPerson(request, 'Gitty', last));
 
+        // Nothing to commit: Clean and no dot, although the server has written its caches to _meta/
+        await request.post(`${API}/system/commit`, { data: {} });
         await page.goto('/settings');
         const gitStatus = section(page, 'Git Status');
+        await expect(gitStatus.getByText('Clean', { exact: true })).toBeVisible();
+        await expect(page.getByTestId('git-dirty-indicator')).toHaveCount(0);
+
+        personIds.push(await createPerson(request, 'Gitty', last));
+        await page.reload();
         await expect(gitStatus.getByText(/^\d+ pending$/)).toBeVisible();
         await expect(gitStatus.getByRole('list', { name: 'Pending changes' })).toContainText(`Gitty ${last}`);
         await expect(page.getByTestId('git-dirty-indicator')).toBeVisible();
@@ -63,6 +69,25 @@ test.describe('Git history in Settings', () => {
         await row.click();
         const files = history.getByRole('list', { name: `Files changed in ${message}` });
         await expect(files.getByRole('listitem').filter({ hasText: `people/${personIds[0]}.yaml` })).toContainText('+');
+    });
+
+    test('the history log shows a commit made while I was on another page', async ({ page, request }) => {
+        await page.goto('/settings');
+        await expect(section(page, 'History Log').getByRole('button').first()).toBeVisible();
+
+        await page.locator('a[href="/people"]').click();
+        // The People page itself, not just the URL: until its route has loaded, Settings is
+        // still mounted and clicking back would not remount it
+        await expect(page.getByRole('button', { name: 'New Person' })).toBeVisible();
+        // Stands in for the automatic commit a few seconds after an edit
+        const message = `Committed elsewhere ${Date.now().toString(36)}`;
+        personIds.push(await createPerson(request, 'Elsewhere', 'Commit'));
+        const commit = await request.post(`${API}/system/commit`, { data: { message } });
+        expect(commit.status()).toBe(200);
+        expect((await commit.json()).committed).toBe(true);
+
+        await page.getByRole('link', { name: /^Settings/ }).click();
+        await expect(section(page, 'History Log').getByRole('button', { name: new RegExp(message) })).toBeVisible();
     });
 
     test('the history log pages through commits', async ({ page, request }) => {

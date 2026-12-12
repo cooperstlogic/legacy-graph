@@ -409,11 +409,21 @@ export interface GitStatus {
     lastCommit: Omit<CommitSummary, 'filesChanged' | 'email'> | null;
 }
 
+/** Server-owned cache files (`_meta/.<name>`), which the dirty check ignores. */
+export function isServerCacheFile(filepath: string): boolean {
+    return filepath.startsWith('_meta/.') && !filepath.slice('_meta/'.length).includes('/');
+}
+
 /** Branch (null when detached or no repository), working-tree state and the last commit. */
 export async function gitStatus(dir: string): Promise<GitStatus> {
     if (!(await isGitRepo(dir))) return { branch: null, dirty: false, lastCommit: null };
     const branch = (await git.currentBranch({ fs: nodeFs, dir, fullname: false })) ?? null;
-    const matrix = await git.statusMatrix({ fs: nodeFs, dir, cache: await objectCache(dir) });
+    // The server's own caches in _meta/ (dot files: graph cache, search index, geocode
+    // caches) are not data: skipping them keeps a plain `git init` repo from reading as
+    // dirty forever, and spares hashing multi-MB files on every poll.
+    const matrix = await git.statusMatrix({
+        fs: nodeFs, dir, cache: await objectCache(dir), filter: filepath => !isServerCacheFile(filepath),
+    });
     const dirty = matrix.some(([, head, workdir, stage]) => !(head === 1 && workdir === 1 && stage === 1));
     const [latest] = await fullLog(dir);
     let lastCommit: GitStatus['lastCommit'] = null;

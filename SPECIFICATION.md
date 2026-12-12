@@ -516,7 +516,7 @@ On a shared instance two people can open the same person or story. Saves must ne
 - **Persistent Left Sidebar** (VS Code Activity Bar pattern):
   - Icons + labels for: **Dashboard** (Tree), **People** (Users), **Stories** (Book), **Map** (Globe), **Assets** (Image), **Import** (Upload), **Settings** (Cog).
   - System status indicator at bottom (node count, hydration state dot — green/amber/red).
-  - **Settings entry** additionally shows: current Git branch name (muted monospace, max 16 chars) + amber `•` dot when `gitDirty: true`. In icon-only mode: amber dot badge on the gear icon. See Section 6.12.
+  - **Settings entry** additionally shows an amber dot badge on the gear icon while the repository is dirty or has pending writes (`dirty || hasPending` from `GET /api/system/git-status`), and the current Git branch name (muted monospace, max 16 chars) in its tooltip. See Section 6.12.
   - Collapsible to icon-only mode via toggle button or responsive breakpoint.
 - **Top Bar**:
   - Breadcrumb trail (e.g., `People / John Smith`).
@@ -758,9 +758,9 @@ The landing page. Overview of the family graph.
 
 #### **6.8.2 Settings Page**
 
-- **System Status**: Live display of `GET /system/status` data — node count, edge count, hydration state, cache age.
-- **Cache Management**: "Force Rebuild" button → `POST /system/rebuild`. Shows progress via SSE.
-- **Snapshot**: "Create Snapshot" → `POST /system/snapshot`. Input for snapshot name.
+- **System Status**: Live display of `GET /system/status` data — node count, edge count, hydration state, cache age, plus heap use, last hydration time and cache hit ratio (see 6.12).
+- **Git Status, History Log, Snapshots**: see 6.12. Snapshots are created there ("New Snapshot" → `POST /system/snapshot`).
+- **Cache Management** (admins): "Force Rebuild" button → `POST /system/rebuild`.
 - **Authentication** (when active): Current user display, logout button.
 
 ### **6.9 Stories Pages** *(implemented — Phase 5.1)*
@@ -1058,7 +1058,7 @@ Backed by `useGitStatus()` hook → `GET /api/system/git-status`. Polls every 5s
 - **Freshness**: besides polling, every settled mutation invalidates `gitStatus` (a `MutationCache` hook on the app's `QueryClient`), so the sidebar dot appears right after an edit.
 
 #### **Section 3 — History Log**
-Backed by `useGitLog({ limit: 20, offset })` → `GET /api/system/git-log`. Paginated.
+Backed by `useGitLog({ limit: 20, offset })` → `GET /api/system/git-log`. Paginated. The query is keyed by the HEAD that `useGitStatus()` reports, so the log refetches as soon as the status sees a commit made elsewhere (the automatic commit after an edit, another user).
 
 - Paginated list (20/page) of commits.
 - Each **row**: short hash (monospace), commit message (truncated), author, relative time, file count. Rows are expandable.
@@ -1245,7 +1245,7 @@ The git history is surfaced as a first-class, actionable feature. Users can brow
 
 **`GET /api/system/git-status` implementation notes**:
 - `branch`: `git.currentBranch()` — returns `null` for detached HEAD (shown as `"HEAD"` in the UI).
-- `dirty`: `git.statusMatrix()` — any file with a tuple other than `[1,1,1]` (tracked+unchanged) sets `dirty: true`.
+- `dirty`: `git.statusMatrix()` — any file with a tuple other than `[1,1,1]` (tracked+unchanged) sets `dirty: true`. The server's own cache files (`_meta/.<name>`: `.graph-cache.json`, `.search-index.json`, `.geocode-cache.json`, `.batch-geocode-results.json`) are skipped, untracked or not, so a data folder made with a plain `git init` (no `.gitignore`) is not dirty forever and polls don't hash multi-MB caches.
 - `pendingFiles`: `txManager.getPendingLabels()` — labels of writes not yet committed.
 - `lastCommit.timestamp`: isomorphic-git uses Unix seconds (`commit.author.timestamp * 1000` for `Date`).
 - Non-git repo: returns `{ branch: null, dirty: false, pendingFiles: [], hasPending: false, lastCommit: null }` — not an error.

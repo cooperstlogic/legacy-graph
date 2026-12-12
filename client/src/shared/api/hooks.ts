@@ -494,9 +494,16 @@ export const useGitStatus = () => {
     });
 };
 
+/**
+ * A page of history. Keyed by the HEAD that `useGitStatus` reports, so a commit made
+ * elsewhere (the automatic commit after an edit, another user) refetches the log as soon
+ * as the polled status sees it.
+ */
 export const useGitLog = ({ limit, offset }: { limit: number; offset: number }) => {
+    const { data: status } = useGitStatus();
+    const head = status?.lastCommit?.fullHash ?? null;
     return useQuery({
-        queryKey: ['gitLog', { limit, offset }],
+        queryKey: ['gitLog', head, { limit, offset }],
         queryFn: () => gitApi.log(limit, offset),
         placeholderData: (previous) => previous,
     });
