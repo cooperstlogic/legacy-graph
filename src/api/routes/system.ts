@@ -6,7 +6,7 @@ import * as path from 'path';
 import * as v8 from 'v8';
 import type { AppInstance } from '../types';
 import {
-    commitDetail, deleteSnapshot, gitStatus, headOid, isValidTagName, listCommits, listSnapshots, parsePage,
+    commitDetail, deleteSnapshot, gitStatus, headOid, isValidBranchName, isValidTagName, listCommits, listSnapshots, parsePage,
     resolveBlobAtCommit, resolveCommit,
 } from '../../core/GitHistory';
 import { loadYaml } from '../../core/yaml';
@@ -270,6 +270,30 @@ export async function systemRoutes(server: FastifyInstance) {
             rebuildTriggered: false,
             _version: restored.version,
         };
+    });
+
+    // Start a branch at HEAD and move HEAD onto it: the way out of detached HEAD after a
+    // full restore (§7.2). The working tree does not change.
+    server.post<{ Body: { name?: unknown } | undefined }>('/api/system/branch', { config: { role: 'admin' } }, async (request, reply) => {
+        const name = request.body?.name;
+        if (typeof name !== 'string' || name === '') {
+            return reply.status(400).send({ error: 'Body must be { name }', code: 'VALIDATION_ERROR' });
+        }
+        if (!isValidBranchName(name)) {
+            return reply.status(400).send({
+                error: 'Branch name must be a valid git branch name (no spaces, "..", or ~^:?*[\\, not HEAD or starting with -)',
+                code: 'INVALID_NAME',
+            });
+        }
+        // Pending writes are committed first, so they end up on the new branch
+        const result = await txManager.withRepoLock(async () => {
+            if ((await git.listBranches({ fs: nodeFs, dir: dataDir })).includes(name)) return null;
+            await git.branch({ fs: nodeFs, dir: dataDir, ref: name, checkout: true });
+            return { branch: name, hash: await headOid(dataDir) };
+        }, { changesWorkingTree: false });
+        if (!result) return reply.status(409).send({ error: 'A branch of that name exists', code: 'BRANCH_EXISTS' });
+        request.log.info(result, 'Created a branch at HEAD');
+        return result;
     });
 
     server.post('/api/system/rebuild', { config: { role: 'admin' } }, async (_request, reply) => {

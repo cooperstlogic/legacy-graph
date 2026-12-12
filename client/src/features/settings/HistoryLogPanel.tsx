@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, History, Loader2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, History, Loader2, RotateCcw } from 'lucide-react';
+import { usePermissions } from '@/shared/api/auth';
+import { RestoreDialog } from '@/shared/components/RestoreDialog';
 import { useGitCommitDetail, useGitLog } from '@/shared/api/hooks';
 import type { GitCommitSummary, GitFileChange } from '@/shared/api/git';
 import { relativeTime } from '@/shared/lib/gitFormat';
@@ -92,7 +94,7 @@ function CommitRow({ commit, open, onToggle }: { commit: GitCommitSummary; open:
                 </span>
                 {open ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
             </button>
-            {open && <CommitFiles hash={commit.fullHash} message={commit.message} />}
+            {open && <CommitFiles commit={commit} />}
         </li>
     );
 }
@@ -103,8 +105,11 @@ const STATUS_MARK: Record<GitFileChange['status'], { mark: string; className: st
     deleted: { mark: '-', className: 'text-red-600 dark:text-red-400', label: 'Deleted' },
 };
 
-function CommitFiles({ hash, message }: { hash: string; message: string }) {
-    const { data, isLoading, isError } = useGitCommitDetail(hash, true);
+function CommitFiles({ commit }: { commit: GitCommitSummary }) {
+    const { data, isLoading, isError } = useGitCommitDetail(commit.fullHash, true);
+    const { isAdmin } = usePermissions();
+    const [restoring, setRestoring] = useState(false);
+    const message = commit.message;
 
     return (
         <div className="px-3 pb-3 pl-6 text-xs">
@@ -137,6 +142,18 @@ function CommitFiles({ hash, message }: { hash: string; message: string }) {
                     )}
                     {data.truncated && (
                         <p className="mt-1 text-muted-foreground">…and {data.totalFiles - data.files.length} more files</p>
+                    )}
+                    {isAdmin && (
+                        <Button variant="outline" size="sm" className="mt-2 h-7 text-xs" onClick={() => setRestoring(true)}>
+                            <RotateCcw className="h-3 w-3 mr-1" /> Restore to this commit
+                        </Button>
+                    )}
+                    {restoring && (
+                        <RestoreDialog
+                            scope="full"
+                            target={{ ref: commit.fullHash, label: commit.hash, timestamp: commit.timestamp }}
+                            onClose={() => setRestoring(false)}
+                        />
                     )}
                 </>
             )}

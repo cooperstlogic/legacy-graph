@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { Camera, Loader2, Plus, Trash2 } from 'lucide-react';
+import { Camera, Loader2, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { RestoreDialog } from '@/shared/components/RestoreDialog';
 import { useCreateSnapshot, useDeleteSnapshot, useSnapshots } from '@/shared/api/hooks';
 import { usePermissions } from '@/shared/api/auth';
 import type { GitSnapshot } from '@/shared/api/git';
@@ -39,7 +40,7 @@ export function SnapshotsPanel() {
             ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
                     {snapshots.map(snapshot => (
-                        <SnapshotCard key={snapshot.name} snapshot={snapshot} canDelete={isAdmin} />
+                        <SnapshotCard key={snapshot.name} snapshot={snapshot} isAdmin={isAdmin} />
                     ))}
                 </div>
             )}
@@ -49,8 +50,9 @@ export function SnapshotsPanel() {
     );
 }
 
-function SnapshotCard({ snapshot, canDelete }: { snapshot: GitSnapshot; canDelete: boolean }) {
+function SnapshotCard({ snapshot, isAdmin }: { snapshot: GitSnapshot; isAdmin: boolean }) {
     const deleteSnapshot = useDeleteSnapshot();
+    const [restoring, setRestoring] = useState(false);
     const titleId = `snapshot-${snapshot.name}`;
     // The default message says nothing the name doesn't
     const description = snapshot.message && snapshot.message !== `Snapshot: ${snapshot.name}` ? snapshot.message : null;
@@ -72,7 +74,7 @@ function SnapshotCard({ snapshot, canDelete }: { snapshot: GitSnapshot; canDelet
         <article aria-labelledby={titleId} className="space-y-1.5 rounded-lg border border-border bg-card p-3">
             <div className="flex items-start justify-between gap-2">
                 <h3 id={titleId} className="min-w-0 truncate text-sm font-semibold" title={snapshot.name}>{snapshot.name}</h3>
-                {canDelete && (
+                {isAdmin && (
                     <Button
                         variant="ghost"
                         size="icon"
@@ -96,6 +98,24 @@ function SnapshotCard({ snapshot, canDelete }: { snapshot: GitSnapshot; canDelet
                     {snapshot.targetCommit.message}
                 </span>
             </div>
+            {isAdmin && (
+                <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs"
+                    aria-label={`Restore snapshot ${snapshot.name}`}
+                    onClick={() => setRestoring(true)}
+                >
+                    <RotateCcw className="h-3 w-3 mr-1" /> Restore
+                </Button>
+            )}
+            {restoring && (
+                <RestoreDialog
+                    scope="full"
+                    target={{ ref: snapshot.name, label: snapshot.name, timestamp: snapshot.targetCommit.timestamp }}
+                    onClose={() => setRestoring(false)}
+                />
+            )}
         </article>
     );
 }

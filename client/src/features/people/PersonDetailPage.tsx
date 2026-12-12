@@ -25,6 +25,7 @@ import {
 import { Badge } from '@/shared/ui/badge';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
+import { PersonHistoryTab } from '@/features/people/components/PersonHistoryTab';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import {
@@ -35,6 +36,7 @@ import {
 import {
     Sunrise, Sunset, FileText, Plus, Image, BookOpen, Code,
     Pencil, X, Check, UserPlus, Star, ZoomIn, Upload, Trash2, Crop, Link2,
+    History,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MilkdownEditor, type MilkdownEditorHandle } from '@/shared/components/MilkdownEditor';
@@ -649,6 +651,9 @@ export function PersonDetailPage({ id }: { id: string }) {
                             <TabsTrigger value="gedcom" className="gap-1.5 text-xs">
                                 <Code className="h-3.5 w-3.5" /> GEDCOM
                             </TabsTrigger>
+                            <TabsTrigger value="history" className="gap-1.5 text-xs">
+                                <History className="h-3.5 w-3.5" /> History
+                            </TabsTrigger>
                         </TabsList>
 
                         {/* Assets tab with drag-drop + file dialog + gallery */}
@@ -820,6 +825,10 @@ export function PersonDetailPage({ id }: { id: string }) {
                             ) : (
                                 <div className="p-8 text-center text-muted-foreground text-sm">No GEDCOM data available</div>
                             )}
+                        </TabsContent>
+
+                        <TabsContent value="history" className="flex-1 overflow-auto p-4 mt-0">
+                            <PersonHistoryTab person={person} />
                         </TabsContent>
                     </Tabs>
                 </ResizablePanel>

@@ -66,6 +66,15 @@ test.describe('Roles on a self-hosted instance', () => {
         // Deleting a snapshot is admin-only
         await expect(page.getByRole('article', { name: snapshot })).toBeVisible();
         await expect(page.getByRole('button', { name: `Delete snapshot ${snapshot}` })).toHaveCount(0);
+        // Restoring is admin-only
+        await expect(page.getByRole('button', { name: `Restore snapshot ${snapshot}` })).toHaveCount(0);
+        await page.getByRole('region', { name: 'History Log' }).getByRole('button', { name: /^[0-9a-f]{7} / }).first().click();
+        await expect(page.getByRole('list', { name: /^Files changed in / })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Restore to this commit' })).toHaveCount(0);
+        await page.goto(`/people/${PERSON}`);
+        await page.getByRole('tab', { name: 'History' }).click();
+        await expect(page.getByRole('list', { name: 'Person history' }).getByRole('listitem').first()).toBeVisible();
+        await expect(page.getByRole('button', { name: /^Restore this version/ })).toHaveCount(0);
 
         expect((await page.request.post(`${BASE}/api/system/rebuild`)).status()).toBe(403);
     });

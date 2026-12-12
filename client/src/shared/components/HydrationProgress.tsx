@@ -14,6 +14,8 @@ export function HydrationProgress() {
     const [state, setState] = useState<HydrationState>({ status: 'connecting' });
     const retriesRef = useRef(0);
     const maxRetries = 3;
+    // Bumped to reconnect when the graph is rebuilt after the first hydration (a full restore)
+    const [generation, setGeneration] = useState(0);
 
     // Also poll system status as a fallback — if it reports 'ready', dismiss the overlay
     const { data: systemStatus } = useSystemStatus();
@@ -21,6 +23,10 @@ export function HydrationProgress() {
     useEffect(() => {
         if (systemStatus?.hydrationState === 'ready' && state.status !== 'ready') {
             setState({ status: 'ready' });
+        } else if (systemStatus?.hydrationState === 'loading' && (state.status === 'ready' || state.status === 'dismissed')) {
+            retriesRef.current = 0;
+            setState({ status: 'connecting' });
+            setGeneration(g => g + 1);
         }
     }, [systemStatus, state.status]);
 
@@ -77,7 +83,7 @@ export function HydrationProgress() {
         return () => {
             evtSource.close();
         };
-    }, []);
+    }, [generation]);
 
     // Don't render if hydration is complete, dismissed, or still just connecting
     if (state.status === 'ready' || state.status === 'dismissed') return null;

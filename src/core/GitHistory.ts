@@ -194,6 +194,11 @@ export function isValidTagName(name: string): boolean {
     return name.split('/').every(part => part !== '' && !part.startsWith('.') && !part.endsWith('.lock'));
 }
 
+/** Whether `name` is a valid branch name: a valid ref name under `refs/heads`, not `HEAD`, not starting with `-`. */
+export function isValidBranchName(name: string): boolean {
+    return isValidTagName(name) && name !== 'HEAD' && !name.startsWith('-');
+}
+
 /** The blob oid of `filePath` at a commit, or null if the file does not exist there. */
 export async function resolveBlobAtCommit(
     dir: string, commitOid: string, filePath: string, cache?: ObjectCache,
