@@ -15,6 +15,7 @@ import { JobManager } from './core/JobManager';
 import { registerAuthGuard, routeKind } from './api/middleware/auth';
 import { AuthStore } from './core/AuthStore';
 import { commitAuthGitignore } from './core/authGitignore';
+import { prepareDataDir } from './core/dataDir';
 import { registerRoleGuard } from './api/middleware/roles';
 import { runWithWriteContext } from './core/writeContext';
 import { isGuest, guestPrivacyView } from './core/privacy';
@@ -56,6 +57,8 @@ export interface ServerConfig {
     clientDist?: string;
     /** Quiet period before queued writes are committed to git (default 5000 ms). */
     commitDebounceMs?: number;
+    /** Start a git repository in the data folder when it has none (default true, §7.4). */
+    initRepo?: boolean;
 }
 
 /** Content-Security-Policy for user files served under /assets/ (see setHeaders). */
@@ -173,6 +176,10 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         );
     }
     const indexHtml = config.clientDist ? await readIndexHtml(config.clientDist) : undefined;
+    // A new install's data folder may be empty: create people/, stories/, assets/, _meta/
+    // and a git repository before the watcher, /assets/ or a commit needs them (§7.4).
+    await prepareDataDir(config.dataDir, { initRepo: config.initRepo });
+
     // Who is writing, for git commit authors: opened before the auth guard, which fills
     // in the username (SPECIFICATION.md §7.1 Commit Author). It also records the repository
     // epoch, so a request that started before a full restore cannot write after it (§7.2).

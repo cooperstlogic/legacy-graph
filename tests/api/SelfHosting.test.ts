@@ -336,4 +336,46 @@ describe('Self-hosted server', () => {
             expect(res.headers['content-security-policy']).toBeUndefined();
         });
     });
+
+    // A new install points DATA_DIR (or the Docker bind mount) at an empty folder (§7.4).
+    describe('an empty data folder', () => {
+        async function startEmpty() {
+            const dataDir = await tempDir('empty-data-');
+            lastDataDir = dataDir;
+            server = await createServer({ logger: false, dataDir });
+            return server as AppInstance;
+        }
+
+        it('commits the first edit to a new git repository on main', async () => {
+            const s = await startEmpty();
+
+            const res = await s.inject({
+                method: 'POST', url: '/api/people',
+                payload: { names: [{ first: 'Ada', last: 'First' }], sex: 'F' },
+            });
+            expect(res.statusCode).toBe(201);
+            await s.appServices.txManager.flush();
+
+            const fsSync = await import('fs');
+            const git = (await import('isomorphic-git')).default;
+            expect(await git.currentBranch({ fs: fsSync, dir: lastDataDir })).toBe('main');
+            const log = await git.log({ fs: fsSync, dir: lastDataDir });
+            expect(log).toHaveLength(1);
+            expect(log[0].commit.message).toContain('Ada First');
+        });
+
+        it('picks up a person file added by hand', async () => {
+            const s = await startEmpty();
+
+            await fs.writeFile(path.join(lastDataDir, 'people', 'N_hand-made.yaml'), yaml.dump({
+                version: '5.1', id: 'N_hand-made',
+                created: '2026-01-01T00:00:00Z', last_modified: '2026-01-01T00:00:00Z',
+                names: [{ first: 'Hand', last: 'Made' }], sex: 'U',
+                relationships: { parents: [] }, events: [], assets: [],
+            }));
+
+            await expect.poll(async () => (await s.inject({ method: 'GET', url: '/api/people/N_hand-made' })).statusCode,
+                { timeout: 5000 }).toBe(200);
+        });
+    });
 });
