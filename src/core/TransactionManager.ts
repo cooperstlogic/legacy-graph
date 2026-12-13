@@ -86,16 +86,32 @@ function resolveHint(hint: OperationHint | undefined): OperationHint | undefined
     return hint ?? currentWriteContext()?.hint;
 }
 
-/** Comma-separated detail parts, each once, in first-seen order. */
-function mergeDetails(details: Array<string | undefined>): string | undefined {
-    const parts = new Set<string>();
+/** Kinds whose detail is a comma-separated list of field names (others name a file, whose
+ *  name may itself hold a comma). */
+const FIELD_LIST_DETAIL: ReadonlySet<OperationHint['kind']> = new Set(['update_person', 'update_asset']);
+
+/**
+ * The details of several writes of one operation, each once, in first-seen order, joined
+ * with ", ". Field lists are split on commas and merged field by field; any other detail (a
+ * file name such as `Smith, John.pdf`) is kept whole, and one already in a merged detail is
+ * not added again.
+ */
+function mergeDetails(kind: OperationHint['kind'], details: Array<string | undefined>): string | undefined {
+    const parts: string[] = [];
+    const splitFields = FIELD_LIST_DETAIL.has(kind);
     for (const detail of details) {
-        for (const part of (detail ?? '').split(',')) {
-            const trimmed = part.trim();
-            if (trimmed) parts.add(trimmed);
+        const pieces = splitFields ? (detail ?? '').split(',') : [detail ?? ''];
+        for (const piece of pieces) {
+            const trimmed = piece.trim();
+            if (!trimmed) continue;
+            const joined = parts.join(', ');
+            const present = parts.includes(trimmed) || (!splitFields && (
+                joined === trimmed || joined.startsWith(`${trimmed}, `) || joined.endsWith(`, ${trimmed}`)
+                || joined.includes(`, ${trimmed}, `)));
+            if (!present) parts.push(trimmed);
         }
     }
-    return parts.size > 0 ? [...parts].join(', ') : undefined;
+    return parts.length > 0 ? parts.join(', ') : undefined;
 }
 
 /** The semantic commit message for one operation (SPECIFICATION.md §7.1 Commit Message). */
@@ -118,6 +134,18 @@ export function describeOperation(hint: OperationHint): string {
         case 'create_story': message = `Add story: ${subject}`; break;
         case 'update_story': message = `Update story: ${subject}`; break;
         case 'delete_story': message = `Delete story: ${subject}`; break;
+        case 'link_asset': message = `Link file to: ${subject}${detail ? ` — ${detail}` : ''}`; break;
+        case 'unlink_asset': message = `Unlink file from: ${subject}${detail ? ` — ${detail}` : ''}`; break;
+        case 'upload_assets': {
+            const n = count ?? 1;
+            message = n === 1 ? `Upload file: ${subject}` : `Upload ${n} files: ${subject}, …`;
+            break;
+        }
+        case 'update_asset': message = `Update file details: ${subject}${detail ? ` — ${detail}` : ''}`; break;
+        case 'delete_asset': message = `Delete file: ${subject}`; break;
+        case 'unlink_asset_everywhere': message = `Unlink file everywhere: ${subject}`; break;
+        case 'upload_story_media': message = `Add file to story: ${subject}`; break;
+        case 'remove_story_media': message = `Remove file from story: ${subject}${detail ? ` — ${detail}` : ''}`; break;
         default: message = subject;
     }
     return message.length > MAX_MESSAGE ? `${message.slice(0, MAX_MESSAGE - 1).trimEnd()}…` : message;
@@ -289,6 +317,22 @@ export class TransactionManager {
     }
 
     /**
+     * Commit `content` as `relativePath`, as the server, with `message` — whatever the file
+     * on disk holds, which is left as it is. Anything pending is committed first, and no
+     * write or commit runs in between. For a commit that must not pick up uncommitted
+     * edits to the same file (e.g. adding one line to HEAD's .gitignore).
+     */
+    async commitContent(relativePath: string, content: string, message: string): Promise<void> {
+        resolveWithinRoot(this.rootDir, relativePath);
+        await this.withRepoLock(async () => {
+            const oid = await git.writeBlob({ fs: nodeFs, dir: this.rootDir, blob: new Uint8Array(Buffer.from(content, 'utf8')) });
+            await git.updateIndex({ fs: nodeFs, dir: this.rootDir, filepath: relativePath, oid, add: true });
+            const identity = await this.serverIdentity();
+            await git.commit({ fs: nodeFs, dir: this.rootDir, message, author: identity, committer: identity });
+        }, { changesWorkingTree: false });
+    }
+
+    /**
      * Human-readable labels of the queued writes, one per path (its latest label), in the
      * order the paths were first queued. A path whose latest write is a removal reads
      * `"<label> (deleted)"`.
@@ -306,12 +350,20 @@ export class TransactionManager {
      * N person files become one "Import N people from …" commit). Outside a request, the
      * writes queued outside any request. Writes queued afterwards, and other requests'
      * writes (even the same user's), keep their own hints.
+     *
+     * `hint` may be a function of the paths those writes are for (each once, in queue
+     * order), for a hint that must describe only what is still queued — some of the
+     * request's writes may have been committed already (a bulk upload outlasting the
+     * debounce). It returns null to leave the hints as they are.
      */
-    setBatchHint(hint: OperationHint): void {
+    setBatchHint(hint: OperationHint | ((queuedPaths: string[]) => OperationHint | null)): void {
         const context = currentWriteContext();
-        for (const write of this.pendingWrites) {
-            if (write.context === context) write.hint = hint;
-        }
+        const mine = this.pendingWrites.filter(write => write.context === context);
+        const resolved = typeof hint === 'function'
+            ? hint([...new Set(mine.map(write => write.relativePath))])
+            : hint;
+        if (!resolved) return;
+        for (const write of mine) write.hint = resolved;
     }
 
     /** The git identity commits by `username` get (the server's for null). */
@@ -394,7 +446,7 @@ export class TransactionManager {
                 if (previous?.hint && write.hint && previous.author === write.author) {
                     if (sameOperation(previous.hint, write.hint)) {
                         // Repeated updates to one subject: the commit names every detail they changed
-                        merged = { ...write, hint: { ...write.hint, detail: mergeDetails([previous.hint.detail, write.hint.detail]) } };
+                        merged = { ...write, hint: { ...write.hint, detail: mergeDetails(write.hint.kind, [previous.hint.detail, write.hint.detail]) } };
                     } else if (!write.removal && CREATED_BY[write.hint.kind] === previous.hint.kind) {
                         // Created, then edited before the commit: still an addition
                         merged = { ...write, hint: previous.hint };
@@ -519,7 +571,7 @@ export class TransactionManager {
         // One operation (every write carries the same kind, subject and target): its semantic message
         const first = batch[0]?.hint;
         if (first && batch.every(w => w.hint && sameOperation(w.hint, first))) {
-            return describeOperation({ ...first, detail: mergeDetails(batch.map(w => w.hint!.detail)) });
+            return describeOperation({ ...first, detail: mergeDetails(first.kind, batch.map(w => w.hint!.detail)) });
         }
 
         const fileWord = batch.length === 1 ? 'file' : 'files';

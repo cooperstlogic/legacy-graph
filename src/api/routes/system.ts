@@ -6,6 +6,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as v8 from 'v8';
 import type { AppInstance } from '../types';
+import { commitAuthGitignore } from '../../core/authGitignore';
 import {
     commitDetail, deleteSnapshot, gitStatus, branchNameClashes, headOid, isValidBranchName, isValidTagName, listCommits, listSnapshots, parsePage,
     resolveBlobAtCommit, resolveCommit,
@@ -231,6 +232,14 @@ export async function systemRoutes(server: FastifyInstance) {
                     request.log.error({ err }, 'Rebuild after a full restore failed');
                 });
             });
+            // A commit from before the .gitignore line was committed brings back a .gitignore
+            // without it: put it back now, not at the next restart (§7.3). After the lock, not
+            // inside it: committing takes the commit lock.
+            try {
+                await commitAuthGitignore(dataDir, txManager);
+            } catch (err) {
+                request.log.error({ err }, 'Could not commit .gitignore for _meta/auth.yaml after a restore');
+            }
             request.log.info({ ref: commitOid }, 'Restored the repository');
             return { scope: 'full', ref: commitOid, rebuildTriggered: true };
         }
@@ -458,8 +467,11 @@ export async function systemRoutes(server: FastifyInstance) {
                 await git.log({ fs: nodeFs, dir: dataDir, depth: 1 });
             } catch {
                 try {
+                    // Keep what .gitignore holds (such as the _meta/auth.yaml line); create it if missing
                     const gitignorePath = path.join(dataDir, '.gitignore');
-                    await fs.writeFile(gitignorePath, '# LegacyGraph\n');
+                    await fs.writeFile(gitignorePath, '# LegacyGraph\n', { flag: 'wx' }).catch((err: NodeJS.ErrnoException) => {
+                        if (err.code !== 'EEXIST') throw err;
+                    });
                     await git.add({ fs: nodeFs, dir: dataDir, filepath: '.gitignore' });
                     await git.commit({
                         fs: nodeFs,

@@ -166,6 +166,117 @@ describe('Git history API', () => {
                 'Delete person: Johann Bach',
             ]);
         });
+
+        it('names asset-library operations', async () => {
+            const id = await createPerson('Anna', 'Library');
+            await commitNow();
+            const upload = await request.post('/api/assets/upload').set('Cookie', cookie.editor)
+                .attach('files', Buffer.from('fake-jpg-1'), { filename: 'harbour.jpg', contentType: 'image/jpeg' })
+                .attach('files', Buffer.from('fake-jpg-2'), { filename: 'quay.jpg', contentType: 'image/jpeg' })
+                .expect(200);
+            expect(upload.body.uploaded).toHaveLength(2);
+            await commitNow();
+            await request.post('/api/assets/upload').set('Cookie', cookie.editor)
+                .attach('files', Buffer.from('fake-pdf'), { filename: 'letter.pdf', contentType: 'application/pdf' })
+                .expect(200);
+            await commitNow();
+            await request.put('/api/assets/harbour.jpg/meta').set('Cookie', cookie.editor)
+                .send({ description: 'The old harbour', date: '1890' }).expect(200);
+            await commitNow();
+            await request.post(`/api/people/${id}/assets/link`).set('Cookie', cookie.editor)
+                .send({ filename: 'letter.pdf' }).expect(200);
+            await commitNow();
+            await request.delete(`/api/people/${id}/assets/link/letter.pdf`).set('Cookie', cookie.editor).expect(204);
+            await commitNow();
+            const person = await request.get(`/api/people/${id}`).set('Cookie', cookie.editor).expect(200);
+            await request.put(`/api/people/${id}`).set('Cookie', cookie.editor)
+                .send({ events: [{ id: 'res-1', type: 'residence', date: '1890' }], _version: person.body._version }).expect(200);
+            await commitNow();
+            await request.put(`/api/people/${id}/events/res-1/media`).set('Cookie', cookie.editor)
+                .attach('file', Buffer.from('fake-jpg-3'), { filename: 'house.jpg', contentType: 'image/jpeg' }).expect(200);
+            await commitNow();
+            await request.delete('/api/assets/quay.jpg').set('Cookie', cookie.admin).expect(204);
+            await commitNow(undefined, 'admin');
+            await request.delete('/api/assets/house.jpg?force=true').set('Cookie', cookie.admin).expect(204);
+            await commitNow(undefined, 'admin');
+
+            const messages = (await log('?limit=9')).commits.map((c: { message: string }) => c.message).reverse();
+            expect(messages).toEqual([
+                'Upload 2 files: harbour.jpg, …',
+                'Upload file: letter.pdf',
+                'Update file details: harbour.jpg — description, date',
+                'Link file to: Anna Library — letter.pdf',
+                'Unlink file from: Anna Library — letter.pdf',
+                'Update person: Anna Library — events',
+                'Upload photo for: Anna Library',
+                'Delete file: quay.jpg',
+                'Delete file: house.jpg',
+            ]);
+        });
+    });
+
+    describe('asset-library commits that span a failure or a mid-request commit', () => {
+        const txManager = () => (server as AppInstance).appServices.txManager;
+
+        it('names only the files still queued when a bulk upload outlasts a commit', async () => {
+            await commitNow();
+            const tx = txManager();
+            const original = tx.trackFile.bind(tx);
+            // A slow first file: its commit lands before the upload ends
+            const spy = vi.spyOn(tx, 'trackFile').mockImplementation(async (...args: Parameters<typeof tx.trackFile>) => {
+                await original(...args);
+                if (args[0] === path.join('assets', 'slow-first.jpg')) await tx.flush();
+            });
+            try {
+                await request.post('/api/assets/upload').set('Cookie', cookie.editor)
+                    .attach('files', Buffer.from('fake-jpg-a'), { filename: 'slow-first.jpg', contentType: 'image/jpeg' })
+                    .attach('files', Buffer.from('fake-jpg-b'), { filename: 'then-second.jpg', contentType: 'image/jpeg' })
+                    .expect(200);
+            } finally {
+                spy.mockRestore();
+            }
+            await commitNow();
+            const messages = (await log('?limit=2')).commits.map((c: { message: string }) => c.message).reverse();
+            expect(messages).toEqual(['Upload file: slow-first.jpg', 'Upload file: then-second.jpg']);
+        });
+
+        // Root ignores the read-only directory used to make the deletion fail
+        it.skipIf(process.getuid?.() === 0)('does not call references removed by a failed forced delete a deletion', async () => {
+            const id = await createPerson('Stuck', 'File');
+            await request.post('/api/assets/upload').set('Cookie', cookie.editor)
+                .attach('files', Buffer.from('fake-jpg-s'), { filename: 'stuck.jpg', contentType: 'image/jpeg' })
+                .expect(200);
+            await request.post(`/api/people/${id}/assets/link`).set('Cookie', cookie.editor)
+                .send({ filename: 'stuck.jpg' }).expect(200);
+            await commitNow();
+            const assetsDir = path.join(dataDir, 'assets');
+            fs.chmodSync(assetsDir, 0o555);   // the file cannot be removed
+            try {
+                await request.delete('/api/assets/stuck.jpg?force=true').set('Cookie', cookie.admin).expect(500);
+            } finally {
+                fs.chmodSync(assetsDir, 0o755);
+            }
+            expect(fs.existsSync(path.join(assetsDir, 'stuck.jpg'))).toBe(true);
+            await commitNow(undefined, 'admin');
+            const [last] = (await log('?limit=1')).commits;
+            expect(last.message).toBe('Unlink file everywhere: stuck.jpg');
+        });
+
+        it('names story media uploads and removals', async () => {
+            const created = await request.post('/api/stories').set('Cookie', cookie.editor)
+                .send({ title: 'The Crossing', content: 'Rough seas.' }).expect(201);
+            const storyId = created.body.id as string;
+            await commitNow();
+            const added = await request.put(`/api/stories/${storyId}/media`).set('Cookie', cookie.editor)
+                .attach('file', Buffer.from('fake-jpg-m'), { filename: 'map.jpg', contentType: 'image/jpeg' }).expect(200);
+            await commitNow();
+            const filename = (added.body.metadata.assets as string[]).at(-1)!;
+            await request.delete(`/api/stories/${storyId}/media/${filename}`).set('Cookie', cookie.editor).expect(200);
+            await commitNow();
+
+            const messages = (await log('?limit=2')).commits.map((c: { message: string }) => c.message).reverse();
+            expect(messages).toEqual(['Add file to story: The Crossing', `Remove file from story: The Crossing — ${filename}`]);
+        });
     });
 
     describe('GET /api/system/git-log', () => {
