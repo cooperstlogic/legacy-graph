@@ -69,9 +69,12 @@ Manual smoke test (post-UX-polish): backend on `:3000`, frontend on `:5173`, Dev
 
 ### Phase 5.6 — Private Mode & Guest Mode
 
-1. `private?: boolean` on `PersonSchema` (default false). Lock icon toggle in Identity Panel.
-2. API middleware: filter `private: true` from list/search when unauthenticated. Return 404 (not 403) for direct access.
-3. Frontend: private persons hidden in guest mode. Witness events show "Private Individual".
+Done (branch `feat/phase-5.6-private-people`), specified in `SPECIFICATION.md §6.14`.
+1. ~~`private?: boolean` on `PersonSchema` (default false). Lock icon toggle in Identity Panel.~~ Done: optional (absent = false); `Mark private` / `Private: hidden from guests` toggle for editors; commit detail `— private`.
+2. ~~API middleware: filter `private: true` from list/search when unauthenticated. Return 404 (not 403) for direct access.~~ Done. Guest access is opt-in: `guest_access: true` in `auth.yaml`, or the admin's Settings → Users checkbox (`PUT /api/auth/guest-access`). With it on, a request without a session cookie reaches only routes marked `config.guest` (people, person, search, graph, stats, map events, stories, story, asset list, `/assets/`) as a read-only guest; an invalid cookie is still 401. `src/core/privacy.ts` hides private people and stories everywhere a guest can look (lists, search before paging, graph and its edges, stats, map, timelines), returns 404 for them, replaces references with `N_private`, drops `_gedcom`, and hides files linked to private people or stories. `auth:add-user` no longer drops unknown `auth.yaml` keys. Tests: `tests/api/GuestMode.test.ts`, `tests/api/changedPersonFields.test.ts`, `tests/core/authUsers.test.ts`.
+3. ~~Frontend: private persons hidden in guest mode. Witness events show "Private Individual".~~ Done: guests get the read-only app with a Sign in button (login page offers Continue as guest); `N_private` renders as a non-link "Private Individual" chip and mention; no GEDCOM/History tabs; Settings asks guests to sign in. There is no witness field in the event schema: the placeholder covers parents, children, siblings, spouses and `partner_id`/`household_id`. Tests: `client/src/shared/api/auth.test.ts`, `tests/e2e/guest-mode.test.ts`.
+4. ~~Review fixes (PR #183).~~ Done: mentions saved escaped by the editor (`@N\_…`, `\[\[…\]\]`) are redacted like plain ones (`src/core/mentions.ts`), and the excerpt name lookup never names a private person to a guest; mention ids are stripped before search indexing; `CACHE_SPEC_VERSION` 5.1 (old caches lost `private`); a guest's `?lineage` map walk stops at private people (`getLineage` `exclude`); public `/api/system/status` and the hydration stream leave out node/edge counts without a session; `/assets/` is `Cache-Control: private`; `privacyView` cached per graph version (`guestPrivacyView`); `GET /api/auth/session` reports `sessionExpired`, and the client then shows the login page whose Continue as guest signs out first; relationship chips keyed by index. Tests: `tests/api/GuestMode.test.ts`, `tests/core/mentions.test.ts`, `tests/core/GraphCache.test.ts`, `tests/core/GraphLogic.test.ts`, `client/src/shared/api/auth.test.ts`, `RelationshipSection.test.ts`, `tests/e2e/guest-mode.test.ts`.
+Not covered: names typed as free text in stories, notes or file descriptions are not rewritten (documented in §6.14).
 
 ### Phase 5.7 — Command Palette Commands
 
@@ -114,7 +117,7 @@ LegacyGraph should work as a shared instance where several people can edit, not 
 3. ~~**Session cookie `secure` only in production.**~~ Done: `src/api/routes/auth.ts` sets `secure: isProduction`. A shared instance served over HTTPS without `NODE_ENV=production` gets non-secure cookies. Tie this to the actual protocol, or document it.
 
 **Authorization:**
-4. ~~**No roles.**~~ Done (5.9.4, see Completed Phases): every signed-in user could do everything, including GEDCOM import in replace mode, `POST /api/system/rebuild`, and permanent asset deletion. Phase 5.6 (guest mode, private persons) is still open.
+4. ~~**No roles.**~~ Done (5.9.4, see Completed Phases): every signed-in user could do everything, including GEDCOM import in replace mode, `POST /api/system/rebuild`, and permanent asset deletion. Phase 5.6 (guest mode, private persons) is done too.
 
 **Concurrent editing:**
 5. ~~**Silent overwrites.**~~ Done (5.9.5, see Completed Phases): `PUT /api/people/:id` and `PUT /api/stories/:id` merged the patch into the current state with no version check, so the last save won. They now take `If-Match` (file-content versions) and return `409 CONFLICT`, and the client shows who changed what and offers overwrite or keep theirs. `modified_by` is in-memory only (lost on restart); item 7 would give a durable answer from git.
@@ -131,12 +134,12 @@ LegacyGraph should work as a shared instance where several people can edit, not 
 All Phase 5.9 items are done. Still open for shared instances (verified while finishing 5.9):
 - ~~**Editors can delete asset files through stories.**~~ Resolved (already enforced since the roles review fixes in 5.9.4, this bullet was stale): `DELETE /api/stories/:id/media/:filename?permanent=true` is admin-only (editors can still detach media), and `DELETE /api/stories/:id` deletes the story for editors but unlinks its unused asset files only for admins. Covered by `tests/api/Roles.test.ts`.
 - ~~**Author shown in the git log UI**~~: done in the Settings History Log and the person History tab. The API returns `author` and `email` on every commit (`git-log`, `git-log/:hash`, `people/:id/history`).
-- **Phase 5.6** (private persons, guest mode).
+- ~~**Phase 5.6** (private persons, guest mode).~~ Done, see Phase 5.6.
 
 ### Phase 6 — Distribution & Deployment
 
 1. ~~Docker multi-stage build (frontend + backend).~~ Done, see Completed Phases (6.1).
 2. Electron desktop wrapper.
 3. ~~CI/CD GitHub Action (Vitest + Playwright on PRs).~~ Exists: `.github/workflows/ci.yml` runs on pull requests.
-4. "Living Surname" anonymization (requires Phase 5.6).
+4. "Living Surname" anonymization (Phase 5.6, which it needed, is done).
 5. GEDCOM Export UI (Command Palette trigger).

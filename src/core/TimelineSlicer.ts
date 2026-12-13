@@ -50,9 +50,14 @@ export interface PaginatedTimeline {
  * When called without pagination options, returns a flat TimelineItem[] (backward compatible).
  * When called with pagination options, returns a PaginatedTimeline object.
  */
-export function sliceTimeline(graph: Graph, personId: string): TimelineItem[];
-export function sliceTimeline(graph: Graph, personId: string, options: TimelinePaginationOptions): PaginatedTimeline;
-export function sliceTimeline(graph: Graph, personId: string, options?: TimelinePaginationOptions): TimelineItem[] | PaginatedTimeline {
+/** Story node ids (`<id>.md`) a timeline leaves out (private stories, for a guest). */
+export type HiddenStories = ReadonlySet<string>;
+
+export function sliceTimeline(graph: Graph, personId: string, options?: undefined, hiddenStories?: HiddenStories): TimelineItem[];
+export function sliceTimeline(graph: Graph, personId: string, options: TimelinePaginationOptions, hiddenStories?: HiddenStories): PaginatedTimeline;
+export function sliceTimeline(
+    graph: Graph, personId: string, options?: TimelinePaginationOptions, hiddenStories?: HiddenStories,
+): TimelineItem[] | PaginatedTimeline {
     const emptyResult = options
         ? { items: [], totalCount: 0, offset: options.offset ?? 0, limit: options.limit ?? 0 }
         : [];
@@ -85,7 +90,7 @@ export function sliceTimeline(graph: Graph, personId: string, options?: Timeline
     // 2. Collect Story Mentions (stories that mention this person via graph edges)
     const storyNeighbors = graph.inNeighbors(personId).filter(neighbor => {
         const nAttr = graph.getNodeAttributes(neighbor);
-        if (nAttr.type !== 'story') return false;
+        if (nAttr.type !== 'story' || hiddenStories?.has(neighbor)) return false;
         return graph.findOutEdge(neighbor, personId, (_key, attr) => attr.type === 'mentions');
     });
 

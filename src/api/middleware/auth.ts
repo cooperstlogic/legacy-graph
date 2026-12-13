@@ -7,6 +7,7 @@ import * as path from 'path';
 import { createHmac } from 'crypto';
 import { loadYaml } from '../../core/yaml';
 import { currentWriteContext } from '../../core/writeContext';
+import { markGuest } from '../../core/privacy';
 import type { AuthStore } from '../../core/AuthStore';
 import { AuthConfig, AuthConfigSchema, userRole, type AuthUser, type Role } from '../../schemas/AuthSchema';
 
@@ -34,6 +35,14 @@ export function routeKind(request: FastifyRequest): 'api' | 'assets' | 'app' {
     if (pattern === '/api' || pattern.startsWith('/api/')) return 'api';
     if (pattern.startsWith('/assets/')) return 'assets';
     return 'app';
+}
+
+/** Routes a guest may reach (§6.14): a GET route marked `config.guest`, or a file under /assets/. */
+export function isGuestRoute(request: FastifyRequest): boolean {
+    if (request.method !== 'GET' && request.method !== 'HEAD') return false;
+    const kind = routeKind(request);
+    if (kind === 'assets') return true;
+    return kind === 'api' && request.routeOptions?.config?.guest === true;
 }
 
 export function isPublicRoute(request: FastifyRequest): boolean {
@@ -144,6 +153,12 @@ export function registerAuthGuard(
         const authConfig = authStore.config;
 
         const token = request.cookies?.token;
+
+        // Guest access (§6.14): no session at all, on a read-only guest route
+        if (!token && authConfig.guest_access === true && isGuestRoute(request)) {
+            markGuest(request);
+            return;
+        }
 
         if (!token) {
             return reply.status(401).send({

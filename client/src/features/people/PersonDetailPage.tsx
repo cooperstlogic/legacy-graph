@@ -23,6 +23,7 @@ import {
     DialogFooter as ConfirmDialogFooter,
 } from '@/shared/ui/dialog';
 import { Badge } from '@/shared/ui/badge';
+import { cn } from '@/shared/lib/cn';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import { PersonHistoryTab } from '@/features/people/components/PersonHistoryTab';
@@ -36,14 +37,15 @@ import {
 import {
     Sunrise, Sunset, FileText, Plus, Image, BookOpen, Code,
     Pencil, X, Check, UserPlus, Star, ZoomIn, Upload, Trash2, Crop, Link2,
-    History,
+    History, Lock, LockOpen,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MilkdownEditor, type MilkdownEditorHandle } from '@/shared/components/MilkdownEditor';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { isForbidden, toastFailure } from '@/shared/lib/errorToast';
-import { usePermissions } from '@/shared/api/auth';
+import { useIsGuest, usePermissions } from '@/shared/api/auth';
+import { ApiError } from '@/shared/api/errors';
 import { PersonTimeline } from './components/PersonTimeline';
 import { RelationshipSection } from './components/RelationshipSection';
 
@@ -54,10 +56,11 @@ type CropArea = { x: number; y: number; width: number; height: number };
 
 export function PersonDetailPage({ id }: { id: string }) {
     const navigate = useNavigate();
-    const { data: person, isLoading, isError } = usePerson(id);
+    const { data: person, isLoading, isError, error } = usePerson(id);
     const updatePerson = useUpdatePerson();
     const { savePerson, me } = useSavePerson();
     const { canEdit, isAdmin } = usePermissions();
+    const isGuest = useIsGuest();
     const queryClient = useQueryClient();
     const { data: allAssetsData } = useAssets();
     const assetMetaMap = useMemo(() => {
@@ -137,7 +140,7 @@ export function PersonDetailPage({ id }: { id: string }) {
     if (isError || !person) {
         return (
             <div className="p-8 text-center text-muted-foreground">
-                Failed to load person data.
+                {error instanceof ApiError && error.status === 404 ? 'Person not found.' : 'Failed to load person data.'}
             </div>
         );
     }
@@ -195,6 +198,16 @@ export function PersonDetailPage({ id }: { id: string }) {
     const saveSex = (newSex: string) => {
         setEditingSex(false);
         savePerson(id, { sex: newSex }, { success: 'Sex updated.', failure: 'Failed to update sex.', subject: displayName });
+    };
+
+    // --- Private flag (§6.14) ---
+    const togglePrivate = () => {
+        const next = !person?.private;
+        savePerson(id, { private: next }, {
+            success: next ? 'Marked private: hidden from guests.' : 'No longer private.',
+            failure: 'Failed to change privacy.',
+            subject: displayName,
+        });
     };
 
     // --- Tag editing ---
@@ -492,6 +505,23 @@ export function PersonDetailPage({ id }: { id: string }) {
                                         <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
                                     </button>
                                 )}
+                                {(canEdit || person.private) && (
+                                    <button
+                                        type="button"
+                                        disabled={!canEdit}
+                                        onClick={togglePrivate}
+                                        aria-pressed={!!person.private}
+                                        aria-label={person.private ? 'Private: hidden from guests' : 'Mark private'}
+                                        title={person.private ? 'Private: hidden from guests. Click to make public.' : 'Mark private (hide from guests)'}
+                                        className={cn(
+                                            'ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors',
+                                            person.private ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400' : 'text-muted-foreground hover:bg-muted',
+                                        )}
+                                    >
+                                        {person.private ? <Lock className="h-3 w-3" /> : <LockOpen className="h-3 w-3" />}
+                                        {person.private && 'Private'}
+                                    </button>
+                                )}
                             </div>
                             {birthDate ? (
                                 <button
@@ -648,12 +678,15 @@ export function PersonDetailPage({ id }: { id: string }) {
                             <TabsTrigger value="notebook" className="gap-1.5 text-xs">
                                 <BookOpen className="h-3.5 w-3.5" /> Notebook
                             </TabsTrigger>
+                            {/* Guests get neither GEDCOM data nor history (§6.14) */}
+                            {!isGuest && <>
                             <TabsTrigger value="gedcom" className="gap-1.5 text-xs">
                                 <Code className="h-3.5 w-3.5" /> GEDCOM
                             </TabsTrigger>
                             <TabsTrigger value="history" className="gap-1.5 text-xs">
                                 <History className="h-3.5 w-3.5" /> History
                             </TabsTrigger>
+                            </>}
                         </TabsList>
 
                         {/* Assets tab with drag-drop + file dialog + gallery */}

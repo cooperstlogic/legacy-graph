@@ -206,12 +206,15 @@ export function invalidateComputed(graph: Graph, nodeId: string): void {
 
 /** Compute the full lineage of a person: self + direct ancestors + direct descendants,
  *  plus spouses of everyone in that set (on by default). Siblings, cousins, and other
- *  collaterals are intentionally excluded. Safe against cycles (malformed data). */
+ *  collaterals are intentionally excluded. Safe against cycles (malformed data).
+ *  People in `exclude` (private people, for a guest) are neither included nor walked
+ *  through, so nobody reachable only through them is included either. */
 export function getLineage(
     graph: Graph,
     personId: string,
-    opts: { includeSpouses?: boolean } = {},
+    opts: { includeSpouses?: boolean; exclude?: ReadonlySet<string> } = {},
 ): Set<string> {
+    const excluded = (id: string) => opts.exclude?.has(id) === true;
     const result = new Set<string>();
     if (!graph.hasNode(personId)) return result;
     const attr = graph.getNodeAttributes(personId);
@@ -225,7 +228,7 @@ export function getLineage(
     while (ancQueue.length > 0) {
         const id = ancQueue.shift()!;
         graph.forEachOutNeighbor(id, (parent) => {
-            if (graph.findOutEdge(id, parent, (_k, a) => a.type === 'child_of') && !result.has(parent)) {
+            if (!excluded(parent) && graph.findOutEdge(id, parent, (_k, a) => a.type === 'child_of') && !result.has(parent)) {
                 if (graph.getNodeAttributes(parent).type === 'person') {
                     result.add(parent);
                     ancQueue.push(parent);
@@ -239,7 +242,7 @@ export function getLineage(
     while (descQueue.length > 0) {
         const id = descQueue.shift()!;
         graph.forEachInNeighbor(id, (child) => {
-            if (graph.findOutEdge(child, id, (_k, a) => a.type === 'child_of') && !result.has(child)) {
+            if (!excluded(child) && graph.findOutEdge(child, id, (_k, a) => a.type === 'child_of') && !result.has(child)) {
                 if (graph.getNodeAttributes(child).type === 'person') {
                     result.add(child);
                     descQueue.push(child);
@@ -251,7 +254,7 @@ export function getLineage(
     if (includeSpouses) {
         for (const id of Array.from(result)) {
             for (const spouse of getAllSpouses(graph, id)) {
-                if (graph.hasNode(spouse.id) && graph.getNodeAttributes(spouse.id).type === 'person') {
+                if (!excluded(spouse.id) && graph.hasNode(spouse.id) && graph.getNodeAttributes(spouse.id).type === 'person') {
                     result.add(spouse.id);
                 }
             }

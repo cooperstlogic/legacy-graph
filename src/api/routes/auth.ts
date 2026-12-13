@@ -60,11 +60,37 @@ export async function authRoutes(server: FastifyInstance) {
     // Public: lets the client decide whether to show the login page.
     server.get('/api/auth/session', async (request) => {
         // Auth off: no logins, and everyone can do everything.
-        if (!authStore) return { authEnabled: false, username: null, role: 'admin' };
+        if (!authStore) return { authEnabled: false, username: null, role: 'admin', guestAccess: false, sessionExpired: false };
         await authStore.refresh();
         const token = request.cookies?.token;
         const user = token ? verifyToken(authStore.config, token) : null;
-        return { authEnabled: true, username: user?.username ?? null, role: user ? userRole(user) : null };
+        return {
+            authEnabled: true,
+            username: user?.username ?? null,
+            role: user ? userRole(user) : null,
+            guestAccess: authStore.config.guest_access === true,
+            // A cookie that no longer works (expired, password changed, user removed). Every
+            // guarded request with it gets 401, so the client must ask to sign in (or clear it
+            // by signing out, to continue as a guest) rather than show the guest view (§6.14).
+            sessionExpired: !!token && !user,
+        };
+    });
+
+    // Admins turn guest access on or off (SPECIFICATION.md §6.14). Applies at once.
+    server.put<{ Body: { enabled?: unknown } }>('/api/auth/guest-access', { config: { role: 'admin' } }, async (request, reply) => {
+        if (!authStore) {
+            return reply.status(409).send({ error: 'Login is not set up on this server', code: 'AUTH_NOT_CONFIGURED' });
+        }
+        const enabled = request.body?.enabled;
+        if (typeof enabled !== 'boolean') {
+            return reply.status(400).send({ error: 'enabled must be true or false', code: 'VALIDATION_ERROR' });
+        }
+        try {
+            await authStore.update(async config => ({ config: { ...config, guest_access: enabled }, result: undefined }));
+        } catch (err) {
+            return sendUserError(reply, err);
+        }
+        return { guestAccess: enabled };
     });
 
     // Any signed-in user changes their own password. Ends their other sessions and renews

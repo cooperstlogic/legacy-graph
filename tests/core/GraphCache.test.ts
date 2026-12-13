@@ -56,6 +56,23 @@ describe('GraphCache — Tiered Binary Cache', () => {
         expect(Object.keys(cache!.entries).length).toBe(2);
     });
 
+    it('ignores a cache written before `private` was kept (spec 5.0), so private people stay private', async () => {
+        writePersonYaml('N_P', 'Pia', 'Private');
+        fs.appendFileSync(path.join(PEOPLE_DIR, 'N_P.yaml'), 'private: true\n');
+        await new GraphEngine(DATA_DIR).hydrate();
+
+        // What an older server wrote: spec 5.0, and slim data without the flag
+        const cache = JSON.parse(fs.readFileSync(CACHE_PATH, 'utf8'));
+        cache.spec_version = '5.0';
+        for (const entry of Object.values(cache.entries) as Array<{ data: Record<string, unknown> }>) delete entry.data.private;
+        fs.writeFileSync(CACHE_PATH, JSON.stringify(cache));
+
+        const engine = new GraphEngine(DATA_DIR);
+        const result = await engine.hydrate();
+        expect(result.fromCache).toBe(0);
+        expect(engine.getGraph().getNodeAttribute('N_P', 'data').private).toBe(true);
+    });
+
     it('should use cache on second hydration (cache hit skips YAML parsing)', async () => {
         writePersonYaml('N_A', 'Alice', 'Test');
         writePersonYaml('N_B', 'Bob', 'Test');

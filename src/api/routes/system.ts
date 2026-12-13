@@ -1,4 +1,5 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, type FastifyRequest } from 'fastify';
+import { verifyToken } from '../middleware/auth';
 import git from 'isomorphic-git';
 import * as nodeFs from 'fs';
 import * as fs from 'fs/promises';
@@ -11,6 +12,7 @@ import {
     resolveBlobAtCommit, resolveCommit,
 } from '../../core/GitHistory';
 import { loadYaml } from '../../core/yaml';
+import { isGuest, guestPrivacyView, visibleFiles } from '../../core/privacy';
 import { safeChildPath } from '../../core/safePath';
 import { PersonSchema, toSlimPerson } from '../../schemas/PersonSchema';
 import {
@@ -27,7 +29,24 @@ export async function systemRoutes(server: FastifyInstance) {
     const services = (server as AppInstance).appServices;
     const { graphEngine, txManager, dataDir, editCoordinator } = services;
 
+    /** The tree's size (graph node and edge counts) is shown only with a valid session, or
+     *  with auth off: these routes are public, and guests must not learn how much is hidden
+     *  from them (§6.14). */
+    const maySeeTreeSize = async (request: FastifyRequest): Promise<boolean> => {
+        const { authStore } = services;
+        if (!authStore) return true;
+        await authStore.refresh();
+        const token = request.cookies?.token;
+        return !!token && verifyToken(authStore.config, token) !== null;
+    };
+    const treeSize = (stats: { nodeCount: number; edgeCount: number } & Record<string, unknown>, show: boolean) => {
+        if (show) return stats;
+        const { nodeCount: _nodeCount, edgeCount: _edgeCount, ...rest } = stats;
+        return rest;
+    };
+
     server.get('/api/system/hydration/stream', async (request, reply) => {
+        const showTreeSize = await maySeeTreeSize(request);
         reply.raw.writeHead(200, {
             'Content-Type': 'text/event-stream',
             'Cache-Control': 'no-cache',
@@ -36,11 +55,11 @@ export async function systemRoutes(server: FastifyInstance) {
 
         if (graphEngine.hydrationState === 'ready') {
             const graph = graphEngine.getGraph();
-            const data = JSON.stringify({
+            const data = JSON.stringify(treeSize({
                 nodeCount: graph.order,
                 edgeCount: graph.size,
                 elapsedMs: 0
-            });
+            }, showTreeSize));
             reply.raw.write(`event: complete\ndata: ${data}\n\n`);
             reply.raw.end();
             return;
@@ -52,7 +71,7 @@ export async function systemRoutes(server: FastifyInstance) {
         };
 
         const onComplete = (stats: { nodeCount: number; edgeCount: number; elapsedMs: number }) => {
-            const data = JSON.stringify(stats);
+            const data = JSON.stringify(treeSize(stats, showTreeSize));
             reply.raw.write(`event: complete\ndata: ${data}\n\n`);
             reply.raw.end();
             cleanup();
@@ -78,8 +97,10 @@ export async function systemRoutes(server: FastifyInstance) {
         request.raw.on('close', cleanup);
     });
 
-    server.get('/api/stats', async () => {
+    server.get('/api/stats', { config: { guest: true } }, async (request) => {
         const graph = graphEngine.getGraph();
+        // A guest's counts leave out private people and couples with a private partner (§6.14)
+        const hidden = isGuest(request) ? guestPrivacyView(graphEngine).people : null;
 
         let totalPeople = 0;
         let lastModified = '1970-01-01T00:00:00.000Z';
@@ -87,6 +108,7 @@ export async function systemRoutes(server: FastifyInstance) {
 
         graph.forEachNode((nodeId, attributes) => {
             if (attributes.type === 'person') {
+                if (hidden?.has(nodeId)) return;
                 totalPeople++;
                 const person = attributes.data;
                 if (person.last_modified && person.last_modified > lastModified) {
@@ -95,7 +117,7 @@ export async function systemRoutes(server: FastifyInstance) {
 
                 const events = person.events || [];
                 events.forEach((e: { type: string; partner_id?: string }) => {
-                    if (e.type === 'marriage' && e.partner_id) {
+                    if (e.type === 'marriage' && e.partner_id && !hidden?.has(e.partner_id)) {
                         const pair = [nodeId, e.partner_id].sort().join(':');
                         familyPairs.add(pair);
                     }
@@ -114,11 +136,11 @@ export async function systemRoutes(server: FastifyInstance) {
         };
     });
 
-    server.get('/api/system/status', async () => {
+    server.get('/api/system/status', async (request) => {
         const graph = graphEngine.getGraph();
         const { heapUsed, heapTotal } = process.memoryUsage();
         const heapLimit = v8.getHeapStatistics().heap_size_limit;
-        return {
+        return treeSize({
             nodeCount: graph.order,
             edgeCount: graph.size,
             hydrationState: graphEngine.hydrationState,
@@ -129,7 +151,7 @@ export async function systemRoutes(server: FastifyInstance) {
             heapWarning: heapUsed / heapLimit > HEAP_WARNING_RATIO,
             hydrationDurationMs: graphEngine.lastHydrationDurationMs,
             cacheHitRatio: graphEngine.lastCacheHitRatio,
-        };
+        }, await maySeeTreeSize(request));
     });
 
     // ── Git history & recovery (§7.2) ────────────────────────────────────────
@@ -331,8 +353,10 @@ export async function systemRoutes(server: FastifyInstance) {
         }
     });
 
-    server.get('/api/graph', async () => {
+    server.get('/api/graph', { config: { guest: true } }, async (request) => {
         const graph = graphEngine.getGraph();
+        // A guest's graph has no private person, nor any edge to one (§6.14)
+        const view = isGuest(request) ? guestPrivacyView(graphEngine) : null;
         const nodes: Array<{ id: string; label: string; sex: string; birthYear: number | null; deathYear: number | null; birthPlace: string | null; deathPlace: string | null; primaryAsset: string | null }> = [];
         const edgeSet = new Set<string>();
         const edges: Array<{ source: string; target: string; type: 'parent_child' | 'spouse'; status?: string }> = [];
@@ -353,6 +377,7 @@ export async function systemRoutes(server: FastifyInstance) {
 
         graph.forEachNode((nodeId, attributes) => {
             if (attributes.type !== 'person') return;
+            if (view?.people.has(nodeId)) return;
             const p = attributes.data;
             const name = p.names?.[0];
             const label = name ? `${name.first ?? ''} ${name.last ?? ''}`.trim() : nodeId;
@@ -374,13 +399,13 @@ export async function systemRoutes(server: FastifyInstance) {
                 deathYear,
                 birthPlace,
                 deathPlace,
-                primaryAsset: p.assets?.[0] ?? null
+                primaryAsset: (view ? visibleFiles(p.assets, view) : p.assets ?? [])[0] ?? null
             });
 
             // Parent-child edges: child → parent (only emit if both nodes exist in graph)
             const parents: Array<{ id: string }> = p.relationships?.parents ?? [];
             for (const parent of parents) {
-                if (!graph.hasNode(parent.id)) continue;
+                if (!graph.hasNode(parent.id) || view?.people.has(parent.id)) continue;
                 const key = `pc:${nodeId}:${parent.id}`;
                 if (!edgeSet.has(key)) {
                     edgeSet.add(key);
@@ -391,6 +416,7 @@ export async function systemRoutes(server: FastifyInstance) {
             // Spouse edges from marriage events (deduplicated)
             const marriageEvents = (p.events ?? []).filter((e: { type: string; partner_id?: string }) => e.type === 'marriage' && e.partner_id);
             for (const ev of marriageEvents) {
+                if (view?.people.has(ev.partner_id)) continue;
                 const [a, b] = [nodeId, ev.partner_id].sort();
                 const key = `sp:${a}:${b}`;
                 if (!edgeSet.has(key)) {

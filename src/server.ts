@@ -17,6 +17,7 @@ import { AuthStore } from './core/AuthStore';
 import { commitAuthGitignore } from './core/authGitignore';
 import { registerRoleGuard } from './api/middleware/roles';
 import { runWithWriteContext } from './core/writeContext';
+import { isGuest, guestPrivacyView } from './core/privacy';
 import { systemRoutes } from './api/routes/system';
 import { authRoutes } from './api/routes/auth';
 import { usersRoutes } from './api/routes/users';
@@ -182,6 +183,14 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     if (authStore) {
         registerAuthGuard(server, authStore);
         registerRoleGuard(server, authStore);
+        // A guest may not fetch a file linked to a private person or story (§6.14)
+        server.addHook('onRequest', async (request, reply) => {
+            if (!isGuest(request) || routeKind(request) !== 'assets') return;
+            const file = (request.params as { '*'?: string })['*'] ?? '';
+            if (guestPrivacyView(graphEngine).files.has(file)) {
+                return reply.status(404).send({ error: 'Not found', code: 'NOT_FOUND' });
+            }
+        });
         console.log('[Server] Authentication enabled');
     } else {
         console.log('[Server] No auth config found — authentication disabled');
@@ -279,7 +288,9 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         // @fastify/static v10 passes a FastifyReply here (v9 passed the raw
         // ServerResponse), so use reply.header() rather than res.setHeader().
         setHeaders: (reply, filePath) => {
-            reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+            // `private`: a shared cache (proxy, CDN) must not hand a family file to someone else,
+            // such as a guest asking for a file hidden from guests (§6.14)
+            reply.header('Cache-Control', 'private, max-age=31536000, immutable');
             // Any editor can upload files, and they are served from the app's origin:
             // opened directly, an SVG (or an HTML file dropped into the data folder)
             // would run script with the viewer's session. Sandbox them into an opaque

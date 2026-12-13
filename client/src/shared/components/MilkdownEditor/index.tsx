@@ -22,6 +22,7 @@ import type { MentionListHandle } from "./MentionList";
 import type { SlimPersonSummary } from "@/shared/api/people";
 import { PersonHoverCard } from "@/shared/components/PersonHoverCard";
 import { safeImageSrc } from "@/shared/lib/safeUrl";
+import { PRIVATE_PERSON_ID, PRIVATE_PERSON_NAME, isPrivatePlaceholder } from "@/shared/lib/privacy";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -397,7 +398,8 @@ export function MilkdownEditor({
   // Name cache for mention decorations.
   // nameCacheRef is read by the ProseMirror decoration plugin (stable ref, no re-render).
   // nameCacheVersion increments when new names arrive, triggering a DOM-patch effect.
-  const nameCacheRef = useRef<Map<string, string>>(new Map());
+  // The private placeholder (§6.14) is never fetched: it is always "Private Individual"
+  const nameCacheRef = useRef<Map<string, string>>(new Map([[PRIVATE_PERSON_ID, PRIVATE_PERSON_NAME]]));
   const [nameCacheVersion, setNameCacheVersion] = useState(0);
 
   // Ref used by the ProseMirror mention plugin to forward Arrow/Enter/Escape
@@ -682,7 +684,7 @@ export function MilkdownEditor({
     ) as HTMLElement | null;
     if (!chip) return;
     const id = chip.getAttribute("data-mention-id");
-    if (!id) return;
+    if (!id || isPrivatePlaceholder(id)) return;
     if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
     setMentionHover({ personId: id, rect: chip.getBoundingClientRect() });
   }, []);
@@ -711,7 +713,8 @@ export function MilkdownEditor({
           const id = chip.getAttribute("data-mention-id");
           if (id) {
             e.preventDefault();
-            onMentionClick(id);
+            // A private person shown to a guest has no page to open
+            if (!isPrivatePlaceholder(id)) onMentionClick(id);
             return;
           }
         }

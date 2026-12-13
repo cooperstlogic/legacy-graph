@@ -49,6 +49,14 @@ describe('setUserPassword', () => {
         expect(after!.users.map(u => u.username)).toEqual(['alice', 'bob']);
     });
 
+    it('keeps guest access when adding a user', async () => {
+        await setUserPassword(dataDir, 'alice', 'correct horse battery');
+        const config = await loadAuthConfig(dataDir);
+        await fs.writeFile(authPath(), (await import('js-yaml')).dump({ ...config, guest_access: true }));
+        await setUserPassword(dataDir, 'bob', 'another long password');
+        expect((await loadAuthConfig(dataDir))!.guest_access).toBe(true);
+    });
+
     it('makes the first user an admin and later users editors by default', async () => {
         await setUserPassword(dataDir, 'alice', 'correct horse battery');
         await setUserPassword(dataDir, 'bob', 'another long password');

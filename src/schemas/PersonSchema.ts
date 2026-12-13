@@ -22,6 +22,8 @@ export const PersonSchema = z.object({
     })).min(1),
     sex: z.enum(["M", "F", "I", "U"]), // Male, Female, Intersex, Unknown
     tags: z.array(z.string()).default([]),
+    // Hidden from guests (SPECIFICATION.md §6.14). Absent means false.
+    private: z.boolean().optional(),
 
     // STRICT DIRECTED GRAPH: Only store Upstream (Parents)
     relationships: z.object({

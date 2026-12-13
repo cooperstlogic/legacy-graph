@@ -1,4 +1,6 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { isPrivatePlaceholder } from '@/shared/lib/privacy';
+import { ApiError } from './errors';
 import { peopleApi } from './people';
 import type { CreatePersonInput, PersonDetail, SlimPersonSummary } from './people';
 import {
@@ -104,7 +106,10 @@ export const usePerson = (id: string, timelineParams?: { limit?: number; offset?
     return useQuery({
         queryKey: ['person', id, timelineParams],
         queryFn: () => peopleApi.getPerson(id, timelineParams),
-        enabled: !!id
+        // The private placeholder (§6.14) names nobody: there is nothing to fetch
+        enabled: !!id && !isPrivatePlaceholder(id),
+        // Not found (deleted, or private to a guest) won't change on a retry
+        retry: (failures, error) => !(error instanceof ApiError && error.status === 404) && failures < 3,
     });
 };
 
@@ -485,8 +490,9 @@ export const useUnlinkAsset = () => {
 export const GIT_STATUS_QUERY_KEY = ['gitStatus'] as const;
 
 /** Shared by Settings and the sidebar's dirty indicator: polls faster while there is work to commit. */
-export const useGitStatus = () => {
+export const useGitStatus = ({ enabled = true }: { enabled?: boolean } = {}) => {
     return useQuery({
+        enabled,
         queryKey: GIT_STATUS_QUERY_KEY,
         queryFn: gitApi.status,
         staleTime: 0,

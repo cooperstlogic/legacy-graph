@@ -18,6 +18,8 @@ import { hasRole } from '../middleware/roles';
 import { referencedAssets } from '../../core/assetRefs';
 import { removeAssetEntries } from '../../core/assetMetaUtils';
 import { currentWriteContext, setOperationHint } from '../../core/writeContext';
+import { replaceMentions } from '../../core/mentions';
+import { PRIVATE_PERSON_ID, PRIVATE_PERSON_NAME, isGuest, guestPrivacyView, redactMentions, visibleFiles, visiblePeople, type PrivacyView } from '../../core/privacy';
 
 /** Strip `.md` from a filename to get the API-facing story id. */
 function filenameToId(filename: string): string {
@@ -53,16 +55,8 @@ function toFeedItem(
     // Sanitize Milkdown serialization artifacts before processing
     // (Milkdown escapes _ as \_ and encodes spaces as &#x20; in raw markdown)
     const sanitized = content.replace(/&#x20;/g, ' ').replace(/\\_/g, '_');
-    // Replace @N_xxx / [[N_xxx]] with resolved person names (or strip if resolver unavailable)
-    const withNames = sanitized
-        .replace(/@N_[a-zA-Z0-9_-]+/g, (match) => {
-            const personId = match.slice(1);
-            return resolvePersonName ? resolvePersonName(personId) : '';
-        })
-        .replace(/\[\[N_[a-zA-Z0-9_-]+\]\]/g, (match) => {
-            const personId = match.slice(2, -2);
-            return resolvePersonName ? resolvePersonName(personId) : '';
-        });
+    // Replace @N_xxx / [[N_xxx]] (escaped or not) with resolved person names (or strip if resolver unavailable)
+    const withNames = replaceMentions(sanitized, personId => (resolvePersonName ? resolvePersonName(personId) : ''));
     // Strip markdown formatting to produce plain text
     const bodyText = withNames
         .replace(/<[^>]+>/g, '')                       // HTML tags (e.g. <br />, <p>)
@@ -133,10 +127,20 @@ function storyTitle(frontmatter: Record<string, unknown>, id: string): string {
     return typeof frontmatter.title === 'string' && frontmatter.title.trim() ? frontmatter.title : id;
 }
 
-/** Build a person-name resolver from the in-memory graph. */
-function makePersonNameResolver(graphEngine: AppInstance['appServices']['graphEngine']): (id: string) => string {
+/** Story frontmatter as a guest sees it: no private people, no files hidden from guests. */
+function guestStoryMetadata<M extends { people: string[]; assets: string[] }>(metadata: M, view: PrivacyView): M {
+    return { ...metadata, people: visiblePeople(metadata.people, view), assets: visibleFiles(metadata.assets, view) };
+}
+
+/** Build a person-name resolver from the in-memory graph. For a guest (`view` given), a
+ *  private person is the placeholder name, never their own (§6.14). */
+function makePersonNameResolver(
+    graphEngine: AppInstance['appServices']['graphEngine'],
+    view: PrivacyView | null,
+): (id: string) => string {
     const graph = graphEngine.getGraph();
     return (personId: string) => {
+        if (personId === PRIVATE_PERSON_ID || view?.people.has(personId)) return PRIVATE_PERSON_NAME;
         const nodeAttrs = graph.hasNode(personId) ? graph.getNodeAttributes(personId) : null;
         const slim = nodeAttrs?.data as SlimPerson | undefined;
         if (!slim?.names?.[0]) return personId;
@@ -171,7 +175,7 @@ export async function storiesRoutes(server: FastifyInstance) {
 
     server.get<{
         Querystring: { limit?: string; offset?: string; sort?: string; personIds?: string; q?: string }
-    }>('/api/stories', async (request, reply) => {
+    }>('/api/stories', { config: { guest: true } }, async (request, reply) => {
         const { limit: limitStr, offset: offsetStr, sort, personIds, q } = request.query;
 
         const limit = limitStr !== undefined ? parseInt(limitStr, 10) : 50;
@@ -192,14 +196,19 @@ export async function storiesRoutes(server: FastifyInstance) {
             files = [];
         }
 
-        const resolvePersonName = makePersonNameResolver(graphEngine);
+        // A guest sees no private story, and public ones without private people (§6.14)
+        const view = isGuest(request) ? guestPrivacyView(graphEngine) : null;
+        const resolvePersonName = makePersonNameResolver(graphEngine, view);
         let feedItems: StoryFeedItem[] = [];
         for (const file of files) {
             try {
                 const raw = await fs.readFile(path.join(storiesDir, file), 'utf8');
-                const { data, content } = matter(raw);
-                const metadata = StorySchema.parse(data);
-                const mentions = extractMentions(content);
+                const { data, content: rawContent } = matter(raw);
+                const parsed = StorySchema.parse(data);
+                if (view && parsed.private) continue;
+                const metadata = view ? guestStoryMetadata(parsed, view) : parsed;
+                const content = view ? redactMentions(rawContent, view) : rawContent;
+                const mentions = view ? visiblePeople(extractMentions(content), view) : extractMentions(content);
                 feedItems.push(toFeedItem(filenameToId(file), metadata, content, mentions, resolvePersonName));
             } catch {
                 // Skip malformed story files
@@ -254,6 +263,8 @@ export async function storiesRoutes(server: FastifyInstance) {
             // Also resolve people whose names match the query (to find stories by tagged person).
             // Use searchPeopleIds to avoid the overhead of searching stories + places indexes.
             const matchingPersonIds = await graphEngine.searchService.searchPeopleIds(searchQ, 1000);
+            // A guest's search must not find a story through a private person's name
+            if (view) for (const id of view.people) matchingPersonIds.delete(id);
 
             feedItems = feedItems.filter(s =>
                 allWordsIn(s.title) ||
@@ -269,7 +280,7 @@ export async function storiesRoutes(server: FastifyInstance) {
 
     // ── GET /api/stories/:id ──────────────────────────────────────────────
 
-    server.get<{ Params: { id: string } }>('/api/stories/:id', async (request, reply) => {
+    server.get<{ Params: { id: string } }>('/api/stories/:id', { config: { guest: true } }, async (request, reply) => {
         const { id } = request.params;
         // null unless `${id}.md` is a single segment inside stories/ (params are URL-decoded)
         const filePath = safeChildPath(storiesDir, `${id}.md`);
@@ -279,6 +290,18 @@ export async function storiesRoutes(server: FastifyInstance) {
             const file = await readVersioned(dataDir, filePath);
             if (!file) return reply.status(404).send(STORY_NOT_FOUND);
             const story = parseStory(id, file.content, file.version);
+            if (isGuest(request)) {
+                // A private story is not found; a public one loses its private people (§6.14)
+                if (story.metadata.private) return reply.status(404).send(STORY_NOT_FOUND);
+                const view = guestPrivacyView(graphEngine);
+                const content = redactMentions(story.content, view);
+                return {
+                    ...story,
+                    metadata: guestStoryMetadata(story.metadata, view),
+                    content,
+                    mentions: visiblePeople(extractMentions(content), view),
+                };
+            }
             setVersionHeaders(reply, file.version);
             return story;
         } catch {

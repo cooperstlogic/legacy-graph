@@ -82,6 +82,8 @@ export interface PersonDetail {
     names: PersonName[];
     sex?: string;
     tags: string[];
+    /** Hidden from guests (SPECIFICATION.md §6.14). Absent means false. */
+    private?: boolean;
     assets: string[];
     events: Array<Record<string, unknown>>;
     relationships: {

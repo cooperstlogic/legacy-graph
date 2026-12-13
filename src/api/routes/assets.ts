@@ -11,6 +11,7 @@ import { loadAssetIndex, saveAssetIndex, removeAssetEntries, upsertAssetEntry, e
 import { storiesUsingAsset, removeInlineAsset } from '../../core/assetRefs';
 import type { Place } from '../../schemas/PlaceSchema';
 import { safeChildPath } from '../../core/safePath';
+import { isGuest, guestPrivacyView } from '../../core/privacy';
 import { contentVersion } from '../../core/EditCoordinator';
 import { setOperationHint } from '../../core/writeContext';
 import { PERSON_FILE_UNREADABLE, loadFullPerson, personDisplayName, personKey, requestUsername, setVersionHeaders, storyKey, writePersonFile } from '../versioning';
@@ -56,16 +57,19 @@ export async function assetsRoutes(server: FastifyInstance) {
 
     server.get<{
         Querystring: { q?: string; type?: string; sort?: string; order?: string; personIds?: string }
-    }>('/api/assets', async (request) => {
+    }>('/api/assets', { config: { guest: true } }, async (request) => {
         const { q, type = 'all', sort = 'name', order = 'asc', personIds } = request.query;
         const searchQ = q?.trim().toLowerCase();
         const filterPersonIds = personIds ? personIds.split(',').filter(Boolean) : [];
 
         await fs.mkdir(assetsDir, { recursive: true });
 
+        // A guest sees no file linked to a private person or story, and no private person (§6.14)
+        const view = isGuest(request) ? guestPrivacyView(graphEngine) : null;
+
         let filenames: string[];
         try {
-            filenames = (await fs.readdir(assetsDir)).filter(f => !f.startsWith('.'));
+            filenames = (await fs.readdir(assetsDir)).filter(f => !f.startsWith('.') && !view?.files.has(f));
         } catch {
             filenames = [];
         }
@@ -80,6 +84,7 @@ export async function assetsRoutes(server: FastifyInstance) {
             if (attrs.type !== 'person') return;
             const person = attrs.data as SlimPerson;
             const personId = person.id;
+            if (view?.people.has(personId)) return;
 
             // Build display name
             const n = person.names?.[0];
@@ -116,6 +121,7 @@ export async function assetsRoutes(server: FastifyInstance) {
                     const raw = await fs.readFile(path.join(storiesDir, file), 'utf8');
                     const { data } = matter(raw);
                     const storyId = file.slice(0, -3);
+                    if (view && data.private === true) continue;
                     const title = data.title ? String(data.title) : storyId;
                     if (!Array.isArray(data.assets)) continue;
                     for (const a of data.assets) {

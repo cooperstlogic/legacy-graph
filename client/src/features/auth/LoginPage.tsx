@@ -6,7 +6,7 @@ import { useLogin } from '@/shared/api/auth';
 
 /** Full-screen sign-in, shown by AuthGate in place of the app when login is required.
  *  The URL is left alone, so the requested page opens after signing in. */
-export function LoginPage() {
+export function LoginPage({ onContinueAsGuest }: { onContinueAsGuest?: () => void } = {}) {
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const login = useLogin();
@@ -60,6 +60,12 @@ export function LoginPage() {
                 <Button type="submit" className="w-full" disabled={login.isPending}>
                     {login.isPending ? 'Signing in…' : 'Sign in'}
                 </Button>
+
+                {onContinueAsGuest && (
+                    <Button type="button" variant="ghost" className="w-full" onClick={onContinueAsGuest}>
+                        Continue as guest
+                    </Button>
+                )}
             </form>
         </main>
     );

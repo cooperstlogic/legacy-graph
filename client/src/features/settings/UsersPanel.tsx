@@ -7,7 +7,7 @@ import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import {
-    useAddUser, useRemoveUser, useSession, useUpdateUser, useUsers, usePermissions,
+    useAddUser, useRemoveUser, useSession, useUpdateUser, useUsers, usePermissions, useSetGuestAccess,
     type ManagedUser, type Role,
 } from '@/shared/api/auth';
 
@@ -40,6 +40,7 @@ export function UsersPanel() {
     const { data: users, isLoading } = useUsers(enabled);
     const updateUser = useUpdateUser();
     const removeUser = useRemoveUser();
+    const setGuestAccess = useSetGuestAccess();
     const [adding, setAdding] = useState(false);
     const [resetting, setResetting] = useState<ManagedUser | null>(null);
     const [removing, setRemoving] = useState<ManagedUser | null>(null);
@@ -65,6 +66,28 @@ export function UsersPanel() {
                 Viewers can only read. Editors can create and edit. Admins can also replace-import, rebuild,
                 delete people and asset files, and manage users.
             </p>
+            <label className="flex items-start gap-2 text-sm">
+                <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 accent-primary"
+                    checked={session?.guestAccess === true}
+                    disabled={setGuestAccess.isPending}
+                    onChange={(e) => {
+                        const enabled = e.target.checked;
+                        setGuestAccess.mutate(enabled, {
+                            onSuccess: () => toast.success(enabled ? 'Guests can now browse without signing in.' : 'Guest access is off.'),
+                            onError: (err) => { if (!isForbidden(err)) toast.error(errorText(err)); },
+                        });
+                    }}
+                />
+                <span>
+                    <span className="font-medium">Guest access</span>
+                    <span className="block text-xs text-muted-foreground">
+                        Anyone who can reach this server can browse the tree read-only without signing in.
+                        People and stories marked private, and their files, stay hidden.
+                    </span>
+                </span>
+            </label>
             {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : (
                 <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Users">
                     {(users ?? []).map((user) => {
