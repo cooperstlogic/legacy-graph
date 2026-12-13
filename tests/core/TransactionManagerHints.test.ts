@@ -45,6 +45,12 @@ describe('TransactionManager semantic commits', () => {
             [{ kind: 'update_story', subject: 'The Voyage' }, 'Update story: The Voyage'],
             [{ kind: 'delete_story', subject: 'The Voyage' }, 'Delete story: The Voyage'],
             [{ kind: 'generic', subject: 'Tidy places' }, 'Tidy places'],
+            [{ kind: 'link_asset', subject: 'Anna Bach', detail: 'letter.pdf' }, 'Link file to: Anna Bach — letter.pdf'],
+            [{ kind: 'unlink_asset', subject: 'Anna Bach', detail: 'letter.pdf' }, 'Unlink file from: Anna Bach — letter.pdf'],
+            [{ kind: 'upload_assets', subject: 'harbour.jpg', count: 1 }, 'Upload file: harbour.jpg'],
+            [{ kind: 'upload_assets', subject: 'harbour.jpg', count: 3 }, 'Upload 3 files: harbour.jpg, …'],
+            [{ kind: 'update_asset', subject: 'harbour.jpg', detail: 'description, date' }, 'Update file details: harbour.jpg — description, date'],
+            [{ kind: 'delete_asset', subject: 'harbour.jpg' }, 'Delete file: harbour.jpg'],
         ];
         for (const [i, [hint, expected]] of cases.entries()) {
             await write(`f${i}.txt`, hint);

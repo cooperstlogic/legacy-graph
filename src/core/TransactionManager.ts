@@ -118,6 +118,15 @@ export function describeOperation(hint: OperationHint): string {
         case 'create_story': message = `Add story: ${subject}`; break;
         case 'update_story': message = `Update story: ${subject}`; break;
         case 'delete_story': message = `Delete story: ${subject}`; break;
+        case 'link_asset': message = `Link file to: ${subject}${detail ? ` — ${detail}` : ''}`; break;
+        case 'unlink_asset': message = `Unlink file from: ${subject}${detail ? ` — ${detail}` : ''}`; break;
+        case 'upload_assets': {
+            const n = count ?? 1;
+            message = n === 1 ? `Upload file: ${subject}` : `Upload ${n} files: ${subject}, …`;
+            break;
+        }
+        case 'update_asset': message = `Update file details: ${subject}${detail ? ` — ${detail}` : ''}`; break;
+        case 'delete_asset': message = `Delete file: ${subject}`; break;
         default: message = subject;
     }
     return message.length > MAX_MESSAGE ? `${message.slice(0, MAX_MESSAGE - 1).trimEnd()}…` : message;

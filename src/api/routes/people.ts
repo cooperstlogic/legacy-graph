@@ -625,6 +625,8 @@ export async function peopleRoutes(server: FastifyInstance) {
             return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
         }
 
+        setOperationHint({ kind: 'unlink_asset', subject: graphName(id), target: id, detail: filename });
+
         const result = await editCoordinator.runExclusive(personKey(id), async () => {
             const loaded = await loadFullPerson(graphEngine, dataDir, id);
             if (!loaded) return null;

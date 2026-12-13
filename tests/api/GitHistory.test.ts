@@ -166,6 +166,53 @@ describe('Git history API', () => {
                 'Delete person: Johann Bach',
             ]);
         });
+
+        it('names asset-library operations', async () => {
+            const id = await createPerson('Anna', 'Library');
+            await commitNow();
+            const upload = await request.post('/api/assets/upload').set('Cookie', cookie.editor)
+                .attach('files', Buffer.from('fake-jpg-1'), { filename: 'harbour.jpg', contentType: 'image/jpeg' })
+                .attach('files', Buffer.from('fake-jpg-2'), { filename: 'quay.jpg', contentType: 'image/jpeg' })
+                .expect(200);
+            expect(upload.body.uploaded).toHaveLength(2);
+            await commitNow();
+            await request.post('/api/assets/upload').set('Cookie', cookie.editor)
+                .attach('files', Buffer.from('fake-pdf'), { filename: 'letter.pdf', contentType: 'application/pdf' })
+                .expect(200);
+            await commitNow();
+            await request.put('/api/assets/harbour.jpg/meta').set('Cookie', cookie.editor)
+                .send({ description: 'The old harbour', date: '1890' }).expect(200);
+            await commitNow();
+            await request.post(`/api/people/${id}/assets/link`).set('Cookie', cookie.editor)
+                .send({ filename: 'letter.pdf' }).expect(200);
+            await commitNow();
+            await request.delete(`/api/people/${id}/assets/link/letter.pdf`).set('Cookie', cookie.editor).expect(204);
+            await commitNow();
+            const person = await request.get(`/api/people/${id}`).set('Cookie', cookie.editor).expect(200);
+            await request.put(`/api/people/${id}`).set('Cookie', cookie.editor)
+                .send({ events: [{ id: 'res-1', type: 'residence', date: '1890' }], _version: person.body._version }).expect(200);
+            await commitNow();
+            await request.put(`/api/people/${id}/events/res-1/media`).set('Cookie', cookie.editor)
+                .attach('file', Buffer.from('fake-jpg-3'), { filename: 'house.jpg', contentType: 'image/jpeg' }).expect(200);
+            await commitNow();
+            await request.delete('/api/assets/quay.jpg').set('Cookie', cookie.admin).expect(204);
+            await commitNow(undefined, 'admin');
+            await request.delete('/api/assets/house.jpg?force=true').set('Cookie', cookie.admin).expect(204);
+            await commitNow(undefined, 'admin');
+
+            const messages = (await log('?limit=9')).commits.map((c: { message: string }) => c.message).reverse();
+            expect(messages).toEqual([
+                'Upload 2 files: harbour.jpg, …',
+                'Upload file: letter.pdf',
+                'Update file details: harbour.jpg — description, date',
+                'Link file to: Anna Library — letter.pdf',
+                'Unlink file from: Anna Library — letter.pdf',
+                'Update person: Anna Library — events',
+                'Upload photo for: Anna Library',
+                'Delete file: quay.jpg',
+                'Delete file: house.jpg',
+            ]);
+        });
     });
 
     describe('GET /api/system/git-log', () => {

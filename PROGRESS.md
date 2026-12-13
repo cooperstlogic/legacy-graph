@@ -93,7 +93,7 @@ Manual smoke test (post-UX-polish): backend on `:3000`, frontend on `:5173`, Dev
 
 Still open on the backend (not in the original list, found while building it):
 - ~~**Leaving detached HEAD after a full restore.**~~ Done: `POST /api/system/branch { name }` (admin) starts a branch at HEAD and switches to it, committing pending writes first; Settings → Git Status offers it on a detached HEAD. Covered by `tests/api/GitBranch.test.ts`.
-- **Semantic messages for asset-library routes** (`/api/assets/*` link, unlink, metadata, bulk upload, event media): they fall back to `"Update N files: …"`, or `update_person` with `— assets` when they only rewrite a person.
+- ~~**Semantic messages for asset-library routes**~~ Done: link, unlink, metadata, bulk upload, asset deletion and event media set `OperationHint`s (new kinds `link_asset`, `unlink_asset`, `upload_assets`, `update_asset`, `delete_asset`; event media uses `upload_media`) instead of falling back to `"Update N files: …"` or `update_person — assets`. Covered by `tests/core/TransactionManagerHints.test.ts` and `tests/api/GitHistory.test.ts`. See `SPECIFICATION.md §7.1`.
 
 **Frontend:** items 10, 11 and 14 done (PR #178); 12 and 13 on branch `feat/phase-5.8-restore-ui`.
 10. ~~`useGitStatus()` (adaptive polling), `useGitLog()`, `useGitCommitDetail()`, `useSnapshots()`, mutation hooks.~~ Done (`client/src/shared/api/git.ts`, `hooks.ts`; formatting helpers in `shared/lib/gitFormat.ts`). `usePersonHistory()` comes with item 13.

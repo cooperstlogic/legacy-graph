@@ -9,7 +9,8 @@ import { AsyncLocalStorage } from 'async_hooks';
 
 export type OperationKind = 'create_person' | 'update_person' | 'delete_person'
     | 'upload_media' | 'delete_media' | 'import_gedcom'
-    | 'create_story' | 'update_story' | 'delete_story' | 'generic';
+    | 'create_story' | 'update_story' | 'delete_story'
+    | 'link_asset' | 'unlink_asset' | 'upload_assets' | 'update_asset' | 'delete_asset' | 'generic';
 
 export interface OperationHint {
     kind: OperationKind;
@@ -22,7 +23,7 @@ export interface OperationHint {
     target?: string;
     /** What changed (comma-separated field names for `update_person`). */
     detail?: string;
-    /** How many items (people imported for `import_gedcom`). */
+    /** How many items (people imported for `import_gedcom`, files for `upload_assets`). */
     count?: number;
 }
 
