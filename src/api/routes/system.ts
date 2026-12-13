@@ -10,6 +10,7 @@ import {
     resolveBlobAtCommit, resolveCommit,
 } from '../../core/GitHistory';
 import { loadYaml } from '../../core/yaml';
+import { isGuest, privacyView, visibleFiles } from '../../core/privacy';
 import { safeChildPath } from '../../core/safePath';
 import { PersonSchema, toSlimPerson } from '../../schemas/PersonSchema';
 import {
@@ -77,8 +78,10 @@ export async function systemRoutes(server: FastifyInstance) {
         request.raw.on('close', cleanup);
     });
 
-    server.get('/api/stats', async () => {
+    server.get('/api/stats', { config: { guest: true } }, async (request) => {
         const graph = graphEngine.getGraph();
+        // A guest's counts leave out private people and couples with a private partner (§6.14)
+        const hidden = isGuest(request) ? privacyView(graph).people : null;
 
         let totalPeople = 0;
         let lastModified = '1970-01-01T00:00:00.000Z';
@@ -86,6 +89,7 @@ export async function systemRoutes(server: FastifyInstance) {
 
         graph.forEachNode((nodeId, attributes) => {
             if (attributes.type === 'person') {
+                if (hidden?.has(nodeId)) return;
                 totalPeople++;
                 const person = attributes.data;
                 if (person.last_modified && person.last_modified > lastModified) {
@@ -94,7 +98,7 @@ export async function systemRoutes(server: FastifyInstance) {
 
                 const events = person.events || [];
                 events.forEach((e: { type: string; partner_id?: string }) => {
-                    if (e.type === 'marriage' && e.partner_id) {
+                    if (e.type === 'marriage' && e.partner_id && !hidden?.has(e.partner_id)) {
                         const pair = [nodeId, e.partner_id].sort().join(':');
                         familyPairs.add(pair);
                     }
@@ -322,8 +326,10 @@ export async function systemRoutes(server: FastifyInstance) {
         }
     });
 
-    server.get('/api/graph', async () => {
+    server.get('/api/graph', { config: { guest: true } }, async (request) => {
         const graph = graphEngine.getGraph();
+        // A guest's graph has no private person, nor any edge to one (§6.14)
+        const view = isGuest(request) ? privacyView(graph) : null;
         const nodes: Array<{ id: string; label: string; sex: string; birthYear: number | null; deathYear: number | null; birthPlace: string | null; deathPlace: string | null; primaryAsset: string | null }> = [];
         const edgeSet = new Set<string>();
         const edges: Array<{ source: string; target: string; type: 'parent_child' | 'spouse'; status?: string }> = [];
@@ -344,6 +350,7 @@ export async function systemRoutes(server: FastifyInstance) {
 
         graph.forEachNode((nodeId, attributes) => {
             if (attributes.type !== 'person') return;
+            if (view?.people.has(nodeId)) return;
             const p = attributes.data;
             const name = p.names?.[0];
             const label = name ? `${name.first ?? ''} ${name.last ?? ''}`.trim() : nodeId;
@@ -365,13 +372,13 @@ export async function systemRoutes(server: FastifyInstance) {
                 deathYear,
                 birthPlace,
                 deathPlace,
-                primaryAsset: p.assets?.[0] ?? null
+                primaryAsset: (view ? visibleFiles(p.assets, view) : p.assets ?? [])[0] ?? null
             });
 
             // Parent-child edges: child → parent (only emit if both nodes exist in graph)
             const parents: Array<{ id: string }> = p.relationships?.parents ?? [];
             for (const parent of parents) {
-                if (!graph.hasNode(parent.id)) continue;
+                if (!graph.hasNode(parent.id) || view?.people.has(parent.id)) continue;
                 const key = `pc:${nodeId}:${parent.id}`;
                 if (!edgeSet.has(key)) {
                     edgeSet.add(key);
@@ -382,6 +389,7 @@ export async function systemRoutes(server: FastifyInstance) {
             // Spouse edges from marriage events (deduplicated)
             const marriageEvents = (p.events ?? []).filter((e: { type: string; partner_id?: string }) => e.type === 'marriage' && e.partner_id);
             for (const ev of marriageEvents) {
+                if (view?.people.has(ev.partner_id)) continue;
                 const [a, b] = [nodeId, ev.partner_id].sort();
                 const key = `sp:${a}:${b}`;
                 if (!edgeSet.has(key)) {

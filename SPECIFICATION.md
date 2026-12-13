@@ -126,7 +126,7 @@ All data ingestion must pass strict Zod schemas. This ensures data integrity bef
 | `names`         | Array         | List of name objects.                                |
 | `sex`           | Enum          | `M`, `F`, `I` (Intersex), `U` (Unknown).             |
 | `tags`          | Array<String> | User-defined tags (e.g., "Civil War", "Immigrant").  |
-| `private`       | Boolean       | If `true`, profile is hidden/anonymized in Guest Mode (see Section 6.14). |
+| `private`       | Boolean       | Optional, `false` when absent. If `true`, the person is hidden from guests (see Section 6.14). |
 | `relationships` | Object        | Stores **ONLY** upstream parents.                    |
 | `events`        | Array         | Chronological life events (See 3.2).                 |
 | `assets`        | Array<String> | Filenames of associated media. First item is Avatar. |
@@ -446,9 +446,9 @@ Pre-computes the "Integrated Feed" for the UI Person Detail page.
 - `POST /auth/logout`: End session.
   - _Effect_: Clears HttpOnly Cookie.
 - `GET /auth/session`: Public. Tells the client whether to show the login page.
-  - _Response_: `{ authEnabled: boolean, username: string | null }`. `authEnabled` is false when there is no `/_meta/auth.yaml`; `username` is null without a valid session cookie. Answered during hydration (exempt from the 503 gate).
+  - _Response_: `{ authEnabled: boolean, username: string | null, role, guestAccess: boolean }`. `authEnabled` is false when there is no `/_meta/auth.yaml`; `username` is null without a valid session cookie; `guestAccess` is whether signed-out visitors may browse as guests (§6.14). Answered during hydration (exempt from the 503 gate).
 - **Session cookie**: `token`, HttpOnly, `SameSite=Strict`, `Path=/`. `Secure` when the request arrived over HTTPS (`request.protocol`, which honours `X-Forwarded-Proto` only from a `TRUST_PROXY` address) or `NODE_ENV=production`.
-- **Auth Guard**: All `/api/*` endpoints except `POST /auth/login`, `GET /auth/session`, `GET /system/status`, and `GET /system/hydration/stream` require a valid JWT, and so does static delivery under `/assets/` (family photos and documents). The client app shell (see 7.4) is public: it holds no family data and must load to show the login page. The guard, the rate limiter and the 503 gate classify a request by the route the router matched (`request.routeOptions.url`), never by the raw URL: the router percent-decodes paths, so `/%61pi/people` is the `/api/people` route and must be guarded as one.
+- **Auth Guard**: All `/api/*` endpoints except `POST /auth/login`, `GET /auth/session`, `GET /system/status`, and `GET /system/hydration/stream` require a valid JWT, and so does static delivery under `/assets/` (family photos and documents), except that with guest access on (§6.14) a request without a session cookie reaches the guest routes as a read-only guest. The client app shell (see 7.4) is public: it holds no family data and must load to show the login page. The guard, the rate limiter and the 503 gate classify a request by the route the router matched (`request.routeOptions.url`), never by the raw URL: the router percent-decodes paths, so `/%61pi/people` is the `/api/people` route and must be guarded as one.
 - **Exposure**: The server listens on `HOST`, default `localhost`. On any non-loopback host (anything but `localhost`, `127.0.0.0/8`, `::1`) it refuses to start without `/_meta/auth.yaml`, unless `ALLOW_UNAUTHENTICATED=true` (another gate, such as Cloudflare Access, restricts who can reach it).
 - **CORS**: Same-origin only by default; no `Access-Control-Allow-Origin` is sent. `CORS_ORIGINS` (comma-separated) allowlists origins, with credentials.
 - **Rate Limiting**: LegacyGraph must work as a shared, multi-user instance, so every API endpoint is rate-limited: 600 requests per minute by default (`RATE_LIMIT_MAX`; the e2e backend raises it, since the whole suite shares one client IP), keyed by authenticated username, or by client IP when unauthenticated. Exceeding it returns `429 { error, code: "RATE_LIMITED" }`. Static delivery under `/assets/` is exempt. Behind a reverse proxy, `TRUST_PROXY` must be set to the proxy's comma-separated addresses/CIDRs (Fastify `trustProxy`), so the client IP is the real client rather than the proxy, and `X-Forwarded-For` from anyone else is ignored. `true` is accepted but logs a warning at boot: it trusts the header from every client, so a client can rotate a spoofed IP to get a fresh bucket per request. A hop count is rejected at boot, because Fastify fails closed on numeric `trustProxy`, which would silently key everyone by the proxy's IP.
@@ -643,7 +643,7 @@ A dense, 3-column layout. The most critical view in the application.
 - **Name**: Primary name displayed prominently. **Click-to-edit** — inline text field, saves via `PUT /people/:id` with optimistic update. Other names shown below in muted text.
 - **Vital Dates**: Birth–Death date range. Click-to-edit.
 - **Sex**: Badge indicator (M/F/I/U).
-- **Private Toggle**: Small lock icon badge. When enabled, marks person as private (hidden in Guest Mode — see Section 6.14).
+- **Private Toggle**: Small lock icon button (editors; read-only badge for viewers when set). Saves `PUT /people/:id { private }`; when enabled the person is hidden from guests (see Section 6.14).
 - **Relationship Sections** (from `_computed`): Collapsible groups for **Parents**, **Spouses**, **Children**, **Siblings**. Each person rendered as a `PersonChip`:
   - **Hover**: `HoverCard` shows mini bio preview — avatar, name, birth–death dates, relationship type.
   - **Click**: Navigate to `/people/:id` for that person.
@@ -1115,16 +1115,21 @@ The Settings sidebar entry is enhanced (the sidebar is icon-only):
 
 ---
 
-### **6.14 Private Mode & Guest Mode** *(not yet implemented — Phase 5.6)*
+### **6.14 Private Mode & Guest Mode** (Phase 5.6)
 
-- **Private toggle**: Each person has a `private: boolean` field (default `false`). Set via the lock icon badge in the Identity Panel.
-- **Authenticated view** (normal): All people visible regardless of `private` flag.
-- **Guest Mode**: When no valid JWT is present (unauthenticated request) and auth is configured:
-  - Persons with `private: true` are **excluded** from `GET /api/people` list responses.
-  - `GET /api/people/:id` for a private person returns `404` (not `403`) to avoid revealing existence.
-  - Search results exclude private persons.
-  - Force Graph, Fan Chart, and Pedigree Chart nodes for private persons are hidden or replaced with "Private" placeholder nodes.
-- **"Living Surname" anonymization** (Phase 6+): For living persons (no death event) marked private, display only last name with a "Living" prefix (e.g., "Living Smith") in public/guest contexts.
+- **Private flag**: a person has an optional `private: boolean` (absent means `false`; the file only gets the key once it has been set). Editors set it with the lock toggle in the Identity Panel (§6.5.2), which saves `PUT /api/people/:id { private }`. A story's frontmatter `private` (§3.3) works the same way for stories.
+- **Who sees what**: signed-in users (any role) and everyone when auth is off see all people and stories, private or not, and the client marks private ones with a lock icon. Only **guests** are affected.
+- **Guest access** is off by default. An admin turns it on with `guest_access: true` in `/_meta/auth.yaml`, or in Settings → Users (`PUT /api/auth/guest-access { enabled: boolean }`, admin only, written through `AuthStore.update` and applied at once, no restart; `409 AUTH_NOT_CONFIGURED` with auth off). With it on, a request **without a session cookie** to a guest route is let in as a guest (read-only). A request with an invalid or expired cookie still gets `401 INVALID_TOKEN`, so a signed-in user whose session ended is sent to sign in, not dropped silently into the guest view. With it off, nothing changes: guest requests get `401 UNAUTHORIZED` as before.
+- **Guest routes** (an allowlist: route `config.guest: true`; every other route gets `401 UNAUTHORIZED` for a guest, so the client offers to sign in): `GET /api/people`, `GET /api/people/:id`, `GET /api/search`, `GET /api/graph`, `GET /api/stats`, `GET /api/map/events`, `GET /api/stories`, `GET /api/stories/:id`, `GET /api/assets`, and static files under `/assets/`. Guests never reach history (`/api/system/git-log*`, `/api/people/:id/history`: diffs would reveal private people), git status, snapshots, users, geocoding, places or any write.
+- **What guests are shown** (`src/core/privacy.ts`, applied per route; the private set is every person node with `private: true`):
+  - Private people are left out of `GET /api/people` (and `totalCount`), `GET /api/search`, `GET /api/graph` (with every edge that touches them), `GET /api/map/events`, and the counts of `GET /api/stats` (`totalPeople`, and `totalFamilies` counts only couples with no private partner).
+  - `GET /api/people/:id` for a private person returns `404 PERSON_NOT_FOUND`, exactly as for an id that does not exist.
+  - In a public person's response, every reference to a private person is replaced by the placeholder id **`N_private`**: `relationships.parents[].id`, `events[].partner_id` and `events[].household_id`, and `_computed` (`currentSpouse.id`, `allSpouses[].id`, `siblings[]`, `children[]`). `@N_…` and `[[N_…]]` mentions of private people in `scrapbook_md` become `@N_private`. `_gedcom` is left out of guest responses entirely (it can hold anything from the original file). The client shows `N_private` as **"Private Individual"**, without a link or hover card.
+  - Private stories are left out of `GET /api/stories` and story search results, and `GET /api/stories/:id` returns `404 STORY_NOT_FOUND`. In public stories, mentions of private people become `@N_private` in `content`, and `mentions`, `metadata.people` and the list's `people` drop them; excerpts name them "Private Individual". A person's timeline leaves out private stories.
+  - **Files**: a file linked to a private person (their `assets` or any of their events' `assets`) or to a private story (frontmatter `assets`) is hidden from guests: left out of `GET /api/assets` and out of public people's `assets` and `events[].assets`, and `404` under `/assets/`. In `GET /api/assets`, each file's linked people leave out private people.
+  - Free text (names typed into a story or scrapbook, file names, descriptions) is not rewritten: keep private details out of public text.
+- **Client**: `GET /api/auth/session` returns `guestAccess` (whether guest access is on) and the client treats a signed-out visitor as a guest when it is: the app opens read-only (every edit, upload, import and admin control hidden, as for a viewer; Settings shows only a sign-in prompt) with a **Sign in** button in the top bar instead of the login page. A `401` from a guest route still sends the visitor to sign in. The Identity Panel's lock toggle is shown to editors; a lock icon marks private people and stories for signed-in users.
+- **"Living Surname" anonymization** (Phase 6 item 4): for living persons (no death event) marked private, display only last name with a "Living" prefix (e.g., "Living Smith") in public/guest contexts. Not part of Phase 5.6: today guests see nothing of private people.
 
 ---
 
@@ -1193,7 +1198,7 @@ The `TransactionManager` uses `isomorphic-git` (pure JavaScript, in-process) for
   // target: what the operation acts on (a person's or story's id), since two people can share a name
   ```
   - `create_person` → `"Add person: Johann Sebastian Bach (1685)"` (subject: display name + birth year when known)
-  - `update_person` → `"Update person: Anna Bach — events, relationships"` (detail: the top-level fields whose content changed, of `names`, `sex`, `tags`, `relationships`, `events`, `assets`; no `— …` when none did)
+  - `update_person` → `"Update person: Anna Bach — events, relationships"` (detail: the top-level fields whose content changed, of `names`, `sex`, `tags`, `relationships`, `events`, `assets`, then `private` when the flag changed (absent counts as `false`); no `— …` when none did)
   - `delete_person` → `"Delete person: Anna Bach"`
   - `upload_media` → `"Upload photo for: Johann Bach"`
   - `delete_media` → `"Remove photo from: Johann Bach"`

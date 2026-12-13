@@ -19,6 +19,7 @@ import {
 import { setOperationHint, type OperationHint } from '../../core/writeContext';
 import { fileHistory, parsePage } from '../../core/GitHistory';
 import { RepoChangedError, REPO_RESTORED } from '../../core/TransactionManager';
+import { hiddenStoryNodes, isGuest, privacyView, redactPersonBody, visibleFiles } from '../../core/privacy';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.heif', '.tiff', '.tif', '.svg']);
 const ALLOWED_EXTS = new Set([...IMAGE_EXTS, '.pdf', '.txt', '.md']);
@@ -68,7 +69,7 @@ export async function peopleRoutes(server: FastifyInstance) {
 
     server.get<{
         Querystring: { limit?: string; offset?: string; sort?: string; order?: string }
-    }>('/api/people', async (request, reply) => {
+    }>('/api/people', { config: { guest: true } }, async (request, reply) => {
         const { limit: limitStr, offset: offsetStr, sort, order } = request.query;
 
         const limit = limitStr ? parseInt(limitStr, 10) : 50;
@@ -102,10 +103,14 @@ export async function peopleRoutes(server: FastifyInstance) {
         }
 
         const people: PersonListItem[] = [];
+        // A guest sees no private person, and no file linked to one (§6.14)
+        const view = isGuest(request) ? privacyView(graph) : null;
 
-        graph.forEachNode((_nodeId, attributes) => {
+        graph.forEachNode((nodeId, attributes) => {
             if (attributes.type === 'person') {
+                if (view?.people.has(nodeId)) return;
                 const p = attributes.data as SlimPerson;
+                const assets = view ? visibleFiles(p.assets, view) : p.assets;
                 people.push({
                     id: p.id,
                     names: p.names,
@@ -113,8 +118,8 @@ export async function peopleRoutes(server: FastifyInstance) {
                     birthDate: p.events?.find(e => e.type === 'birth')?.date,
                     deathDate: p.events?.find(e => e.type === 'death')?.date,
                     tags: p.tags,
-                    assetCount: p.assets?.length || 0,
-                    primaryAsset: p.assets?.find(isImageFile),
+                    assetCount: assets?.length || 0,
+                    primaryAsset: assets?.find(isImageFile),
                     last_modified: p.last_modified
                 });
             }
@@ -146,12 +151,15 @@ export async function peopleRoutes(server: FastifyInstance) {
     server.get<{
         Params: { id: string },
         Querystring: { timeline_limit?: string; timeline_offset?: string }
-    }>('/api/people/:id', async (request, reply) => {
+    }>('/api/people/:id', { config: { guest: true } }, async (request, reply) => {
         const { id } = request.params;
         const { timeline_limit: limitStr, timeline_offset: offsetStr } = request.query;
         const graph = graphEngine.getGraph();
+        // A guest gets a private person's 404 exactly as for an unknown id (§6.14)
+        const view = isGuest(request) ? privacyView(graph) : null;
+        const hiddenStories = view ? hiddenStoryNodes(view) : undefined;
 
-        if (!graph.hasNode(id)) {
+        if (!graph.hasNode(id) || view?.people.has(id)) {
             return reply.status(404).send({
                 error: 'Person not found',
                 code: 'PERSON_NOT_FOUND'
@@ -176,9 +184,9 @@ export async function peopleRoutes(server: FastifyInstance) {
                 });
             }
 
-            timeline = sliceTimeline(graph, id, { limit, offset });
+            timeline = sliceTimeline(graph, id, { limit, offset }, hiddenStories);
         } else {
-            timeline = sliceTimeline(graph, id);
+            timeline = sliceTimeline(graph, id, undefined, hiddenStories);
         }
 
         const response = await personResponse(id, timeline);
@@ -186,7 +194,7 @@ export async function peopleRoutes(server: FastifyInstance) {
             return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
         }
         if (response.version) setVersionHeaders(reply, response.version);
-        return response.body;
+        return view ? redactPersonBody(response.body, view) : response.body;
     });
 
     server.post<{

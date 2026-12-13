@@ -1,0 +1,236 @@
+// Private people and guest mode (SPECIFICATION.md §6.14, Phase 5.6).
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { FastifyInstance } from 'fastify';
+import supertest from 'supertest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import bcrypt from 'bcryptjs';
+import * as yaml from 'js-yaml';
+import { createServer } from '../../src/server';
+
+const PASSWORD = 'guest-mode-test-password';
+const NOW = '2024-01-01T00:00:00.000Z';
+const ANNA = 'N_anna-public-1900-x-aaaaaaaa';
+const BOB = 'N_bob-private-1901-x-bbbbbbbb';
+const CARL = 'N_carl-public-1870-x-cccccccc';
+const PRIVATE = 'N_private';
+
+function person(id: string, first: string, extra: Record<string, unknown> = {}) {
+    return {
+        version: '5.1', id, created: NOW, last_modified: NOW,
+        names: [{ first, last: 'Guestly', primary: true }], sex: 'U', tags: [],
+        relationships: { parents: [] }, events: [], assets: [], scrapbook_md: '',
+        ...extra,
+    };
+}
+
+describe('Guest mode and private people', () => {
+    let server: FastifyInstance;
+    let request: ReturnType<typeof supertest>;
+    let dataDir: string;
+    const cookie: Record<'admin' | 'editor' | 'viewer', string> = { admin: '', editor: '', viewer: '' };
+    const authPath = () => path.join(dataDir, '_meta', 'auth.yaml');
+
+    const setGuestAccess = async (enabled: boolean) => {
+        await request.put('/api/auth/guest-access').set('Cookie', cookie.admin).send({ enabled }).expect(200);
+    };
+
+    beforeAll(async () => {
+        dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guest-mode-test-'));
+        for (const dir of ['people', 'stories', 'assets', '_meta']) fs.mkdirSync(path.join(dataDir, dir));
+        const people = [
+            person(ANNA, 'Anna', {
+                events: [
+                    { id: 'm1', type: 'marriage', date: '1925', sort_date: '1925-01-01', partner_id: BOB },
+                    { id: 'b-anna', type: 'birth', date: '1900', sort_date: '1900-01-01', location: { name: 'Oslo', lat: 59.9, lng: 10.7 } },
+                ],
+                assets: ['anna.jpg', 'shared.jpg'],
+                scrapbook_md: 'Married @N_bob-private-1901-x-bbbbbbbb and visited [[N_carl-public-1870-x-cccccccc]].',
+                _gedcom: { NOTE: 'Bob Guestly secret' },
+            }),
+            person(BOB, 'Bob', {
+                private: true,
+                relationships: { parents: [{ id: CARL, type: 'biological' }] },
+                events: [
+                    { id: 'm2', type: 'marriage', date: '1925', sort_date: '1925-01-01', partner_id: ANNA },
+                    { id: 'b-bob', type: 'birth', date: '1901', sort_date: '1901-01-01', location: { name: 'Bergen', lat: 60.4, lng: 5.3 }, assets: ['bob-birth.jpg'] },
+                ],
+                assets: ['bob.jpg', 'shared.jpg'],
+            }),
+            person(CARL, 'Carl'),
+        ];
+        for (const p of people) fs.writeFileSync(path.join(dataDir, 'people', `${p.id}.yaml`), yaml.dump(p));
+        for (const file of ['anna.jpg', 'bob.jpg', 'bob-birth.jpg', 'shared.jpg', 'secret.jpg']) {
+            fs.writeFileSync(path.join(dataDir, 'assets', file), `fake ${file}`);
+        }
+        fs.writeFileSync(path.join(dataDir, 'stories', 'family.md'),
+            `---\ntitle: Family\npeople:\n  - ${BOB}\n  - ${ANNA}\n---\nAnna met @${BOB} and [[${BOB}]] in Oslo with @${ANNA}.\n`);
+        fs.writeFileSync(path.join(dataDir, 'stories', 'secret.md'),
+            `---\ntitle: Secret\nprivate: true\nassets:\n  - secret.jpg\n---\nA secret about @${ANNA}.\n`);
+
+        const hash = bcrypt.hashSync(PASSWORD, 4);
+        fs.writeFileSync(authPath(), yaml.dump({
+            jwt_secret: 'guest-mode-test-jwt-secret-at-least-32-characters',
+            users: [
+                { username: 'ada', password_hash: hash, role: 'admin' },
+                { username: 'ed', password_hash: hash, role: 'editor' },
+                { username: 'vi', password_hash: hash, role: 'viewer' },
+            ],
+        }));
+
+        server = await createServer({ logger: false, dataDir });
+        await server.listen({ port: 0 });
+        const address = server.server.address();
+        const port = typeof address === 'object' && address !== null ? address.port : 3000;
+        request = supertest(`http://localhost:${port}`);
+        for (const [role, username] of [['admin', 'ada'], ['editor', 'ed'], ['viewer', 'vi']] as const) {
+            const res = await request.post('/api/auth/login').send({ username, password: PASSWORD }).expect(200);
+            cookie[role] = (res.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+        }
+    });
+
+    afterAll(async () => {
+        await server?.close();
+        fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    describe('with guest access off (the default)', () => {
+        it('keeps requiring a login', async () => {
+            await request.get('/api/people').expect(401);
+            await request.get('/assets/anna.jpg').expect(401);
+            const session = await request.get('/api/auth/session').expect(200);
+            expect(session.body).toMatchObject({ authEnabled: true, username: null, guestAccess: false });
+        });
+    });
+
+    describe('turning guest access on', () => {
+        it('is admin only and saved in auth.yaml', async () => {
+            await request.put('/api/auth/guest-access').set('Cookie', cookie.editor).send({ enabled: true }).expect(403);
+            await request.put('/api/auth/guest-access').send({ enabled: true }).expect(401);
+            await request.put('/api/auth/guest-access').set('Cookie', cookie.admin).send({ enabled: 'yes' }).expect(400);
+            await setGuestAccess(true);
+            expect((yaml.load(fs.readFileSync(authPath(), 'utf-8')) as { guest_access?: boolean }).guest_access).toBe(true);
+            const session = await request.get('/api/auth/session').expect(200);
+            expect(session.body).toMatchObject({ username: null, guestAccess: true });
+        });
+    });
+
+    describe('as a guest', () => {
+        beforeAll(async () => setGuestAccess(true));
+
+        it('lists only public people', async () => {
+            const res = await request.get('/api/people').expect(200);
+            expect(res.body.people.map((p: { id: string }) => p.id).sort()).toEqual([ANNA, CARL].sort());
+            expect(res.body.totalCount).toBe(2);
+        });
+
+        it('answers a private person as not found', async () => {
+            const missing = await request.get('/api/people/N_nobody-x').expect(404);
+            const hidden = await request.get(`/api/people/${BOB}`).expect(404);
+            expect(hidden.body).toEqual(missing.body);
+        });
+
+        it('shows references to private people as the placeholder', async () => {
+            const anna = (await request.get(`/api/people/${ANNA}`).expect(200)).body;
+            expect(anna.events.find((e: { id: string }) => e.id === 'm1').partner_id).toBe(PRIVATE);
+            expect(anna._computed.currentSpouse.id).toBe(PRIVATE);
+            expect(anna._computed.allSpouses.map((s: { id: string }) => s.id)).toEqual([PRIVATE]);
+            expect(anna.scrapbook_md).toBe(`Married @${PRIVATE} and visited [[${CARL}]].`);
+            expect(anna._gedcom).toBeUndefined();
+            expect(JSON.stringify(anna)).not.toContain(BOB);
+            expect(JSON.stringify(anna.timeline)).not.toContain('secret');
+
+            const carl = (await request.get(`/api/people/${CARL}`).expect(200)).body;
+            expect(carl._computed.children).toEqual([PRIVATE]);
+        });
+
+        it('hides files linked to a private person or story', async () => {
+            const anna = (await request.get(`/api/people/${ANNA}`).expect(200)).body;
+            expect(anna.assets).toEqual(['anna.jpg']);
+
+            const assets = (await request.get('/api/assets').expect(200)).body.assets as Array<{ filename: string }>;
+            expect(assets.map(a => a.filename).sort()).toEqual(['anna.jpg']);
+            expect(JSON.stringify(assets)).not.toContain(BOB);
+
+            await request.get('/assets/anna.jpg').expect(200);
+            for (const file of ['bob.jpg', 'bob-birth.jpg', 'shared.jpg', 'secret.jpg']) {
+                await request.get(`/assets/${file}`).expect(404);
+            }
+        });
+
+        it('leaves private people out of search, the graph, the map and the stats', async () => {
+            const search = (await request.get('/api/search?q=Guestly').expect(200)).body;
+            expect(search.people.map((p: { id: string }) => p.id).sort()).toEqual([ANNA, CARL].sort());
+
+            const graph = (await request.get('/api/graph').expect(200)).body;
+            expect(graph.nodes.map((n: { id: string }) => n.id).sort()).toEqual([ANNA, CARL].sort());
+            expect(JSON.stringify(graph.edges)).not.toContain(BOB);
+
+            const map = (await request.get('/api/map/events').expect(200)).body;
+            expect(map.events.map((e: { person_id: string }) => e.person_id)).toEqual([ANNA]);
+            await request.get(`/api/map/events?person=${BOB}`).expect(404);
+            await request.get(`/api/map/events?lineage=${BOB}`).expect(404);
+
+            const stats = (await request.get('/api/stats').expect(200)).body;
+            expect(stats).toMatchObject({ totalPeople: 2, totalFamilies: 0 });
+        });
+
+        it('hides private stories and private mentions in public ones', async () => {
+            const list = (await request.get('/api/stories').expect(200)).body;
+            const items = (list.stories ?? list) as Array<{ id: string; people: string[]; excerpt: string }>;
+            expect(items.map(s => s.id)).toEqual(['family']);
+            expect(items[0].people).toEqual([ANNA]);
+            expect(items[0].excerpt).toContain('Private Individual');
+            expect(items[0].excerpt).not.toContain('Bob');
+
+            const story = (await request.get('/api/stories/family').expect(200)).body;
+            expect(story.content).toBe(`Anna met @${PRIVATE} and [[${PRIVATE}]] in Oslo with @${ANNA}.`);
+            expect(story.mentions).toEqual([ANNA]);
+            expect(story.metadata.people).toEqual([ANNA]);
+
+            await request.get('/api/stories/secret').expect(404);
+
+            const search = (await request.get('/api/search?q=secret').expect(200)).body;
+            expect(search.stories).toEqual([]);
+        });
+
+        it('cannot reach anything but the guest routes', async () => {
+            for (const url of ['/api/system/git-log', '/api/system/git-status', `/api/people/${ANNA}/history`,
+                '/api/users', '/api/system/snapshots', '/api/places/search?q=Oslo']) {
+                await request.get(url).expect(401);
+            }
+            await request.post('/api/people').send({ names: [{ first: 'X', last: 'Y' }], sex: 'U' }).expect(401);
+            await request.put(`/api/people/${ANNA}`).send({ tags: ['x'] }).expect(401);
+        });
+
+        it('is refused with an invalid session cookie instead of falling back to guest', async () => {
+            await request.get('/api/people').set('Cookie', 'token=not-a-jwt').expect(401);
+        });
+    });
+
+    describe('signed in', () => {
+        it('sees private people and their links', async () => {
+            const list = (await request.get('/api/people').set('Cookie', cookie.viewer).expect(200)).body;
+            expect(list.totalCount).toBe(3);
+            const bob = (await request.get(`/api/people/${BOB}`).set('Cookie', cookie.viewer).expect(200)).body;
+            expect(bob.private).toBe(true);
+            const anna = (await request.get(`/api/people/${ANNA}`).set('Cookie', cookie.viewer).expect(200)).body;
+            expect(anna._computed.currentSpouse.id).toBe(BOB);
+            await request.get('/assets/bob.jpg').set('Cookie', cookie.viewer).expect(200);
+        });
+
+        it('lets an editor mark a person private and back', async () => {
+            const carl = await request.get(`/api/people/${CARL}`).set('Cookie', cookie.editor).expect(200);
+            const res = await request.put(`/api/people/${CARL}`).set('Cookie', cookie.editor)
+                .set('If-Match', carl.headers.etag).send({ private: true }).expect(200);
+            expect(res.body.private).toBe(true);
+            expect(yaml.load(fs.readFileSync(path.join(dataDir, 'people', `${CARL}.yaml`), 'utf-8'))).toMatchObject({ private: true });
+            await request.get(`/api/people/${CARL}`).expect(404);
+
+            await request.put(`/api/people/${CARL}`).set('Cookie', cookie.editor)
+                .set('If-Match', res.headers.etag).send({ private: false }).expect(200);
+            await request.get(`/api/people/${CARL}`).expect(200);
+        });
+    });
+});

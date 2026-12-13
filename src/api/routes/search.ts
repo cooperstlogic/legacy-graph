@@ -1,13 +1,14 @@
 import { FastifyInstance } from 'fastify';
 import type { AppInstance } from '../types';
 import type { SlimPerson } from '../../schemas/PersonSchema';
+import { PRIVATE_PERSON_NAME, hiddenStoryNodes, isGuest, privacyView, visibleFiles, visiblePeople } from '../../core/privacy';
 
 export async function searchRoutes(server: FastifyInstance) {
     const { graphEngine, geocodingService } = (server as AppInstance).appServices;
 
     server.get<{
         Querystring: { q?: string; limit?: string; offset?: string }
-    }>('/api/search', async (request, reply) => {
+    }>('/api/search', { config: { guest: true } }, async (request, reply) => {
         const { q, limit: limitStr, offset: offsetStr } = request.query;
 
         if (!q) {
@@ -35,13 +36,19 @@ export async function searchRoutes(server: FastifyInstance) {
         }
 
         try {
-            const results = await graphEngine.searchService.search(q, { limit, offset });
-
             // Enrich person results with slim person data from the graph
             const graph = graphEngine.getGraph();
+            // A guest finds no private person or story, nor files linked to them (§6.14)
+            const view = isGuest(request) ? privacyView(graph) : null;
+            const results = await graphEngine.searchService.search(q, {
+                limit, offset,
+                ...(view && { exclude: { people: view.people, stories: hiddenStoryNodes(view) } }),
+            });
+            const files = (list: string[] | undefined) => (view ? visibleFiles(list, view) : list ?? []);
 
             // Helper to resolve @N_xxx IDs to display names for excerpts
             const resolvePersonName = (personId: string): string => {
+                if (view?.people.has(personId)) return PRIVATE_PERSON_NAME;
                 const nodeAttrs = graph.hasNode(personId) ? graph.getNodeAttributes(personId) : null;
                 const slim = nodeAttrs?.data as SlimPerson | undefined;
                 if (!slim?.names?.[0]) return personId;
@@ -69,8 +76,8 @@ export async function searchRoutes(server: FastifyInstance) {
                     birthDate: slim.events?.find((e: { type: string }) => e.type === 'birth')?.sort_date as string | undefined,
                     deathDate: slim.events?.find((e: { type: string }) => e.type === 'death')?.sort_date as string | undefined,
                     tags: slim.tags ?? [],
-                    assetCount: slim.assets?.length ?? 0,
-                    primaryAsset: slim.assets?.[0] as string | undefined,
+                    assetCount: files(slim.assets).length,
+                    primaryAsset: files(slim.assets)[0] as string | undefined,
                     last_modified: slim.last_modified ?? ''
                 };
             });
@@ -104,12 +111,12 @@ export async function searchRoutes(server: FastifyInstance) {
                     title: (metadata?.title as string) ?? s.name,
                     date: metadata?.date as string | undefined,
                     place: metadata?.place,
-                    people: Array.from(new Set([
+                    people: ((ids: string[]) => (view ? visiblePeople(ids, view) : ids))(Array.from(new Set([
                         ...((metadata?.people as string[] | undefined) ?? []),
                         ...(mentions ?? [])
-                    ])) as string[],
+                    ])) as string[]),
                     excerpt: bodyText.length > 280 ? bodyText.slice(0, 280) : bodyText,
-                    firstAsset: (metadata?.assets as string[] | undefined)?.[0],
+                    firstAsset: files(metadata?.assets as string[] | undefined)[0],
                     private: (metadata?.private as boolean | undefined) ?? false,
                 };
             });

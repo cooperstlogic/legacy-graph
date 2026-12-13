@@ -1,0 +1,150 @@
+// src/core/privacy.ts — what guests may see (SPECIFICATION.md §6.14 Private Mode & Guest Mode)
+//
+// Signed-in users (and everyone when auth is off) see everything. A guest (guest access on,
+// no session cookie) never sees a private person or story: they are left out of lists, a
+// direct request is a 404, and every reference to a private person in what is shown
+// becomes the placeholder id `N_private` ("Private Individual" in the client). Files linked
+// to a private person or story are hidden too.
+import type { FastifyRequest } from 'fastify';
+import type Graph from 'graphology';
+import type { SlimPerson } from '../schemas/PersonSchema';
+import { inlineAssetNames } from './assetRefs';
+
+export const PRIVATE_PERSON_ID = 'N_private';
+export const PRIVATE_PERSON_NAME = 'Private Individual';
+
+const MENTION = /@(N_[a-zA-Z0-9_-]+)|\[\[(N_[a-zA-Z0-9_-]+)\]\]/g;
+
+/** Mark a request as a guest's (the auth guard does, for a guest route without a session). */
+export function markGuest(request: FastifyRequest): void {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- request decoration, like `user`
+    (request as any).guest = true;
+}
+
+/** Whether the request is a guest's: guest access on, no session cookie. */
+export function isGuest(request: FastifyRequest): boolean {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- set by markGuest
+    return (request as any).guest === true;
+}
+
+/** What is private, taken from the graph at the time of the request. */
+export interface PrivacyView {
+    /** Ids of private people. */
+    people: Set<string>;
+    /** Story ids (file names without `.md`) of private stories. */
+    stories: Set<string>;
+    /** Asset file names linked to a private person or private story. */
+    files: Set<string>;
+}
+
+function addAll(target: Set<string>, values: unknown): void {
+    if (!Array.isArray(values)) return;
+    for (const v of values) if (typeof v === 'string') target.add(v);
+}
+
+export function privacyView(graph: Graph): PrivacyView {
+    const view: PrivacyView = { people: new Set(), stories: new Set(), files: new Set() };
+    graph.forEachNode((nodeId, attrs) => {
+        if (attrs.type === 'person') {
+            const person = attrs.data as SlimPerson;
+            if (person.private !== true) return;
+            view.people.add(nodeId);
+            addAll(view.files, person.assets);
+            for (const event of person.events ?? []) addAll(view.files, event.assets);
+        } else if (attrs.type === 'story') {
+            const data = attrs.data as { metadata?: { private?: boolean; assets?: unknown }; content?: string };
+            if (data?.metadata?.private !== true) return;
+            view.stories.add(nodeId.endsWith('.md') ? nodeId.slice(0, -3) : nodeId);
+            addAll(view.files, data.metadata.assets);
+            addAll(view.files, inlineAssetNames(data.content ?? ''));
+        }
+    });
+    return view;
+}
+
+/** A person id, or the placeholder when it names a private person. */
+export function redactId<T extends string | undefined | null>(id: T, view: PrivacyView): T {
+    return (typeof id === 'string' && view.people.has(id) ? PRIVATE_PERSON_ID : id) as T;
+}
+
+/** Markdown with `@N_…` / `[[N_…]]` mentions of private people replaced by the placeholder. */
+export function redactMentions(text: string, view: PrivacyView): string {
+    return text.replace(MENTION, (match, at: string | undefined, bracketed: string | undefined) => {
+        const id = at ?? bracketed!;
+        if (!view.people.has(id)) return match;
+        return at ? `@${PRIVATE_PERSON_ID}` : `[[${PRIVATE_PERSON_ID}]]`;
+    });
+}
+
+/** File names a guest may see. */
+export function visibleFiles(files: readonly string[] | undefined, view: PrivacyView): string[] {
+    return (files ?? []).filter(f => !view.files.has(f));
+}
+
+/** Person ids a guest may see (private ones and the placeholder dropped). */
+export function visiblePeople(ids: readonly string[] | undefined, view: PrivacyView): string[] {
+    return (ids ?? []).filter(id => id !== PRIVATE_PERSON_ID && !view.people.has(id));
+}
+
+type EventLike = { partner_id?: string; household_id?: string; assets?: string[] } & Record<string, unknown>;
+
+/** An event as a guest sees it. */
+export function redactEvent<E extends EventLike>(event: E, view: PrivacyView): E {
+    const out: EventLike = { ...event };
+    if (typeof out.partner_id === 'string') out.partner_id = redactId(out.partner_id, view);
+    if (typeof out.household_id === 'string') out.household_id = redactId(out.household_id, view);
+    if (Array.isArray(out.assets)) out.assets = visibleFiles(out.assets, view);
+    return out as E;
+}
+
+interface Computed {
+    currentSpouse: { id: string; status: string } | null;
+    siblings: string[];
+    children: string[];
+    allSpouses: Array<{ id: string; status: string; sortDate: string | null }>;
+}
+
+/** A `GET /api/people/:id` body as a guest sees it (the person itself is public). */
+export function redactPersonBody<B extends Record<string, unknown>>(body: B, view: PrivacyView): B {
+    const out: Record<string, unknown> = { ...body };
+    delete out._gedcom;
+    const relationships = out.relationships as { parents?: Array<{ id: string; type: string }> } | undefined;
+    if (relationships?.parents) {
+        out.relationships = { ...relationships, parents: relationships.parents.map(p => ({ ...p, id: redactId(p.id, view) })) };
+    }
+    if (Array.isArray(out.events)) out.events = (out.events as EventLike[]).map(e => redactEvent(e, view));
+    if (Array.isArray(out.assets)) out.assets = visibleFiles(out.assets as string[], view);
+    if (typeof out.scrapbook_md === 'string') out.scrapbook_md = redactMentions(out.scrapbook_md, view);
+    const computed = out._computed as Computed | undefined;
+    if (computed) {
+        out._computed = {
+            currentSpouse: computed.currentSpouse ? { ...computed.currentSpouse, id: redactId(computed.currentSpouse.id, view) } : null,
+            siblings: computed.siblings.map(id => redactId(id, view)),
+            children: computed.children.map(id => redactId(id, view)),
+            allSpouses: computed.allSpouses.map(s => ({ ...s, id: redactId(s.id, view) })),
+        };
+    }
+    out.timeline = redactTimeline(out.timeline, view);
+    return out as B;
+}
+
+type TimelineEntry = { type: string; id?: string; data?: EventLike };
+
+/** Story node ids (`<id>.md`) of private stories, for `sliceTimeline`. */
+export function hiddenStoryNodes(view: PrivacyView): Set<string> {
+    return new Set([...view.stories].map(id => `${id}.md`));
+}
+
+/** Timeline events as a guest sees them (private stories are left out by `sliceTimeline`). */
+function redactTimelineItems(items: TimelineEntry[], view: PrivacyView): TimelineEntry[] {
+    return items.map(item => (item.type !== 'story' && item.data ? { ...item, data: redactEvent(item.data, view) } : item));
+}
+
+function redactTimeline(timeline: unknown, view: PrivacyView): unknown {
+    if (Array.isArray(timeline)) return redactTimelineItems(timeline as TimelineEntry[], view);
+    if (timeline && typeof timeline === 'object' && Array.isArray((timeline as { items?: unknown }).items)) {
+        const paged = timeline as { items: TimelineEntry[] };
+        return { ...paged, items: redactTimelineItems(paged.items, view) };
+    }
+    return timeline;
+}

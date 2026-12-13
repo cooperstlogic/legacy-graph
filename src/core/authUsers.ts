@@ -51,6 +51,7 @@ export async function setUserPassword(
     }
 
     const config: AuthConfig = {
+        ...existing,
         jwt_secret: existing?.jwt_secret ?? randomBytes(48).toString('base64url'),
         session_expiry: existing?.session_expiry ?? '24h',
         users,

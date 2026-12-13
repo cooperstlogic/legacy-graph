@@ -23,6 +23,8 @@ export const AuthConfigSchema = z.object({
     jwt_secret: z.string().min(32),  // Secret for signing JWTs
     session_expiry: z.string().default('24h'), // JWT expiry duration
     users: z.array(AuthUserSchema).min(1),
+    // Let signed-out visitors browse read-only as guests, private people hidden (§6.14).
+    guest_access: z.boolean().optional(),
 });
 
 export type AuthUser = z.infer<typeof AuthUserSchema>;

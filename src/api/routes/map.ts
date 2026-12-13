@@ -3,6 +3,7 @@ import type { AppInstance } from '../types';
 import type { SlimPerson } from '../../schemas/PersonSchema';
 import type { LegacyEvent } from '../../schemas/EventSchema';
 import { getLineage } from '../../core/GraphLogic';
+import { isGuest, privacyView, visibleFiles } from '../../core/privacy';
 
 interface MapEvent {
     id: string;
@@ -65,7 +66,7 @@ export async function mapRoutes(server: FastifyInstance) {
 
     server.get<{
         Querystring: { person?: string; lineage?: string };
-    }>('/api/map/events', async (request, reply) => {
+    }>('/api/map/events', { config: { guest: true } }, async (request, reply) => {
         const { person, lineage } = request.query;
 
         if (person && lineage) {
@@ -76,16 +77,18 @@ export async function mapRoutes(server: FastifyInstance) {
         }
 
         const graph = graphEngine.getGraph();
+        // A guest sees no private person's events, and a private focal person is unknown (§6.14)
+        const view = isGuest(request) ? privacyView(graph) : null;
 
-        if (person && !graph.hasNode(person)) {
+        if (person && (!graph.hasNode(person) || view?.people.has(person))) {
             return reply.status(404).send({ error: 'Unknown person id', code: 'NOT_FOUND' });
         }
-        if (lineage && !graph.hasNode(lineage)) {
+        if (lineage && (!graph.hasNode(lineage) || view?.people.has(lineage))) {
             return reply.status(404).send({ error: 'Unknown person id', code: 'NOT_FOUND' });
         }
 
         // Cache key matches §6.11's `${scope}:${focalPersonId ?? '_'}` shape.
-        const cacheKey = lineage ? `lineage:${lineage}` : person ? `person:${person}` : 'all:_';
+        const cacheKey = `${view ? 'guest:' : ''}${lineage ? `lineage:${lineage}` : person ? `person:${person}` : 'all:_'}`;
         const cached = cache.get(cacheKey);
         if (cached) return cached;
 
@@ -106,6 +109,7 @@ export async function mapRoutes(server: FastifyInstance) {
         graph.forEachNode((nodeId, attrs) => {
             if (attrs.type !== 'person') return;
             if (allowed && !allowed.has(nodeId)) return;
+            if (view?.people.has(nodeId)) return;
 
             const data = attrs.data as SlimPerson;
             const primary = data.names?.[0];
@@ -126,7 +130,7 @@ export async function mapRoutes(server: FastifyInstance) {
                     lng: loc.lng,
                     sort_date: evt.sort_date ?? null,
                     sort_end_date: evt.sort_end_date ?? null,
-                    has_assets: (evt.assets?.length ?? 0) > 0,
+                    has_assets: (view ? visibleFiles(evt.assets, view) : evt.assets ?? []).length > 0,
                     place_name: loc.name,
                 });
 

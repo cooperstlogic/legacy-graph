@@ -16,6 +16,7 @@ import { registerAuthGuard, routeKind } from './api/middleware/auth';
 import { AuthStore } from './core/AuthStore';
 import { registerRoleGuard } from './api/middleware/roles';
 import { runWithWriteContext } from './core/writeContext';
+import { isGuest, privacyView } from './core/privacy';
 import { systemRoutes } from './api/routes/system';
 import { authRoutes } from './api/routes/auth';
 import { usersRoutes } from './api/routes/users';
@@ -181,6 +182,14 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
     if (authStore) {
         registerAuthGuard(server, authStore);
         registerRoleGuard(server, authStore);
+        // A guest may not fetch a file linked to a private person or story (§6.14)
+        server.addHook('onRequest', async (request, reply) => {
+            if (!isGuest(request) || routeKind(request) !== 'assets') return;
+            const file = (request.params as { '*'?: string })['*'] ?? '';
+            if (privacyView(graphEngine.getGraph()).files.has(file)) {
+                return reply.status(404).send({ error: 'Not found', code: 'NOT_FOUND' });
+            }
+        });
         console.log('[Server] Authentication enabled');
     } else {
         console.log('[Server] No auth config found — authentication disabled');

@@ -259,27 +259,27 @@ describe('Self-hosted server', () => {
             const s = await start();
             const res = await s.inject({ method: 'GET', url: '/api/auth/session' });
             expect(res.statusCode).toBe(200);
-            expect(res.json()).toEqual({ authEnabled: false, username: null, role: 'admin' });
+            expect(res.json()).toEqual({ authEnabled: false, username: null, role: 'admin', guestAccess: false });
         });
 
         it('reports signed out without a cookie', async () => {
             const s = await start({ auth: true });
             const res = await s.inject({ method: 'GET', url: '/api/auth/session' });
             expect(res.statusCode).toBe(200);
-            expect(res.json()).toEqual({ authEnabled: true, username: null, role: null });
+            expect(res.json()).toEqual({ authEnabled: true, username: null, role: null, guestAccess: false });
         });
 
         it('reports signed out with an invalid cookie', async () => {
             const s = await start({ auth: true });
             const res = await s.inject({ method: 'GET', url: '/api/auth/session', cookies: { token: 'garbage' } });
             expect(res.statusCode).toBe(200);
-            expect(res.json()).toEqual({ authEnabled: true, username: null, role: null });
+            expect(res.json()).toEqual({ authEnabled: true, username: null, role: null, guestAccess: false });
         });
 
         it('reports the signed-in user', async () => {
             const s = await start({ auth: true });
             const res = await s.inject({ method: 'GET', url: '/api/auth/session', cookies: aliceCookie() });
-            expect(res.json()).toEqual({ authEnabled: true, username: 'alice', role: 'admin' });
+            expect(res.json()).toEqual({ authEnabled: true, username: 'alice', role: 'admin', guestAccess: false });
         });
 
         it('answers while the graph is still loading', async () => {

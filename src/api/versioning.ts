@@ -29,6 +29,8 @@ export function changedPersonFields(before: SlimPerson | null, after: Person): s
     const changed: string[] = TRACKED_FIELDS.filter(field =>
         JSON.stringify((before as Record<string, unknown>)[field] ?? null)
         !== JSON.stringify((after as Record<string, unknown>)[field] ?? null));
+    // Absent means not private, so only a real change of the flag counts
+    if ((before.private === true) !== (after.private === true)) changed.push('private');
     return changed;
 }
 

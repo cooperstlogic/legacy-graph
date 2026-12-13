@@ -19,6 +19,8 @@ export interface PlaceResult {
 }
 
 export interface PaginationOptions {
+    /** Left out before paging (a guest's view, §6.14): person ids, and story ids as indexed (`<id>.md`). */
+    exclude?: { people?: ReadonlySet<string>; stories?: ReadonlySet<string> };
     limit?: number;  // Default: 50, max: 200
     offset?: number; // Default: 0
 }
@@ -311,7 +313,10 @@ export class SearchService {
             }
         }
 
-        const allPeople = Array.from((peopleMap ?? new Map()).values());
+        const excludedPeople = options?.exclude?.people;
+        const excludedStories = options?.exclude?.stories;
+        const allPeople = Array.from((peopleMap ?? new Map<string, SearchResult>()).values())
+            .filter(p => !excludedPeople?.has(p.id));
 
         // 2. Search Stories — same word-by-word intersection
         let storyMap: Map<string, SearchResult> | null = null;
@@ -341,7 +346,8 @@ export class SearchService {
             }
         }
 
-        const allStories = Array.from((storyMap ?? new Map()).values());
+        const allStories = Array.from((storyMap ?? new Map<string, SearchResult>()).values())
+            .filter(s => !excludedStories?.has(s.id));
 
         // 3. Search Places (case-insensitive substring match)
         // Scaling note: O(n) where n = unique locations. Bounded by location count, not people.
@@ -350,10 +356,10 @@ export class SearchService {
         const lowerQuery = query.toLowerCase();
         for (const [location, personIds] of this.placeMap) {
             if (location.toLowerCase().includes(lowerQuery)) {
-                allPlaces.push({
-                    location,
-                    count: personIds.size
-                });
+                const count = excludedPeople
+                    ? [...personIds].filter(id => !excludedPeople.has(id)).length
+                    : personIds.size;
+                if (count > 0) allPlaces.push({ location, count });
             }
         }
 
