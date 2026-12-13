@@ -16,3 +16,13 @@ test-results/
 .playwright-cli
 .tmp/
 tests/e2e/perf-traces/
+
+# Personal family data must never be committed (this repo is public). Root-anchored so
+# synthetic fixtures under tests/ are unaffected.
+/family-data/
+/people/
+/stories/
+/assets/
+/_meta/
+auth.yaml
+geonames.db

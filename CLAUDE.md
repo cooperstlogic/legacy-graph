@@ -53,6 +53,7 @@ lsof -ti :3000 | xargs kill
 5. **Pre-PR checks** — all must pass with zero errors: `npm test`, `npm run test:e2e`, `npm run lint`, `cd client && npm run lint`.
 6. **No flakey tests** - if you find that a test is flakey, even if it is unrelated to current changes, do not tolerate this. Find the root cause of all flakey tests.
 7. **After a merge** — once a PR is merged, switch to `main` and pull (`git checkout main && git pull`), then delete branches that are no longer needed: the merged branch locally and on the remote, and any other local branch whose work is already in `main` (`git branch --merged main`). Never delete `main` or a branch with unmerged work.
+8. **No personal data in this public repo** — this repository is public; the family data it serves is private. Never commit, push, or paste into a PR, issue, commit message or doc: real people, places, photos, stories, GEDCOM exports, `_meta/auth.yaml`, `.env` contents or tokens, `geonames.db`, hostnames of a real deployment, or screenshots showing real names. The data folder (`DATA_DIR`, e.g. `~/family-data`) must live outside this checkout. Tests, fixtures, docs and bug reports use **synthetic data only** (`npm run generate:synthetic-data`, or invented names). Deployment-specific notes go in the untracked `CLAUDE.local.md`. Before every commit, check `git diff --cached --name-only` for data paths (`people/`, `stories/`, `assets/`, `_meta/`, `*.ged`).
 
 ---
 
