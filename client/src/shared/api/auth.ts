@@ -9,6 +9,17 @@ export interface Session {
     username: string | null;
     /** Null when signed out; 'admin' when auth is off. */
     role: Role | null;
+    /** Signed-out visitors may browse read-only as guests (SPECIFICATION.md §6.14). */
+    guestAccess?: boolean;
+}
+
+/** A signed-out visitor browsing as a guest: read-only, private people hidden by the server. */
+export function isGuestSession(session: Session | undefined): boolean {
+    return !!session?.authEnabled && !session.username && session.guestAccess === true;
+}
+
+export function useIsGuest(): boolean {
+    return isGuestSession(useSession().data);
 }
 
 export interface Permissions {
@@ -21,6 +32,7 @@ export interface Permissions {
 /** What the UI offers. The server enforces roles regardless, so an unknown session
  *  (the check failed) shows everything and any refusal comes back as a 403 toast. */
 export function permissionsFor(session: Session | undefined): Permissions {
+    if (isGuestSession(session)) return { canEdit: false, isAdmin: false };
     const role = session?.role ?? 'admin';
     return { canEdit: role !== 'viewer', isAdmin: role === 'admin' };
 }
@@ -82,6 +94,8 @@ export function useLogout() {
             // Not queryClient.clear(): that would detach the gate from the session query.
             queryClient.setQueryData<Session>(SESSION_QUERY_KEY, { authEnabled: true, username: null, role: null });
             queryClient.removeQueries({ predicate: q => q.queryKey[0] !== SESSION_QUERY_KEY[0] });
+            // With guest access on, the app comes back as a guest's (on a fresh cache)
+            void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
         },
     });
 }
@@ -173,5 +187,14 @@ export const useRemoveUser = () => useUsersMutation((username: string) =>
 export function useChangePassword() {
     return useMutation({
         mutationFn: (v: { currentPassword: string; newPassword: string }) => sendJson('/api/auth/password', 'POST', v),
+    });
+}
+
+/** Admins turn guest access on or off (SPECIFICATION.md §6.14). */
+export function useSetGuestAccess() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (enabled: boolean) => sendJson<{ guestAccess: boolean }>('/api/auth/guest-access', 'PUT', { enabled }),
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY }),
     });
 }

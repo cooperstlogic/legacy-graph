@@ -6,6 +6,8 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/shared/ui/hover
 import { cn } from '@/shared/lib/cn';
 import { loadAvatarCrop } from '@/shared/lib/avatarCrop';
 import { PersonHoverCard } from '@/shared/components/PersonHoverCard';
+import { Lock } from 'lucide-react';
+import { PRIVATE_PERSON_NAME, isPrivatePlaceholder } from '@/shared/lib/privacy';
 
 interface PersonChipProps {
     id: string;
@@ -23,6 +25,21 @@ export function PersonChip({ id, name, photoFilename, className }: PersonChipPro
     const [open, setOpen] = useState(false);
     // Always fetch so the chip can display names without requiring the caller to pass them
     const { data: person } = usePerson(id);
+
+    // A private person shown to a guest (§6.14): no name, link or hover card
+    if (isPrivatePlaceholder(id)) {
+        return (
+            <span
+                data-testid="private-person"
+                className={cn('flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground', className)}
+            >
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-muted">
+                    <Lock className="h-3 w-3" aria-hidden="true" />
+                </span>
+                <span className="truncate italic">{PRIVATE_PERSON_NAME}</span>
+            </span>
+        );
+    }
 
     const displayName = name ?? (person ? deriveName(person) : null);
     const firstAsset = photoFilename ?? person?.assets?.[0];

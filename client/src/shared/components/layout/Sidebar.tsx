@@ -1,9 +1,10 @@
 import { Link } from '@tanstack/react-router';
-import { Network, Users, BookOpen, Image, Settings, Search, Globe, LogOut } from 'lucide-react';
+import { Network, Users, BookOpen, Image, Settings, Search, Globe, LogOut, LogIn } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/shared/ui/tooltip';
 import { useUIStore } from '@/shared/store/uiStore';
 import { cn } from '@/shared/lib/cn';
-import { useSession, useLogout } from '@/shared/api/auth';
+import { isGuestSession, useSession, useLogout } from '@/shared/api/auth';
+import { useLoginRequest } from '@/shared/store/loginRequest';
 import { useGitStatus } from '@/shared/api/hooks';
 import { branchLabel } from '@/shared/lib/gitFormat';
 
@@ -19,8 +20,10 @@ export function Sidebar() {
     const { sidebarOpen, toggleSidebar, setSearchOpen } = useUIStore();
     const { data: session } = useSession();
     const logout = useLogout();
-    // Shares Settings' git status query: no extra requests
-    const { data: git } = useGitStatus();
+    const isGuest = isGuestSession(session);
+    const requestLogin = useLoginRequest(s => s.request);
+    // Shares Settings' git status query: no extra requests. Guests can't see it.
+    const { data: git } = useGitStatus({ enabled: !isGuest });
     const hasUncommitted = !!git && (git.dirty || git.hasPending);
 
     function handleNavClick() {
@@ -69,7 +72,7 @@ export function Sidebar() {
                         </TooltipTrigger>
                         <TooltipContent side="right">Search <kbd className="ml-1 font-mono text-[10px]">/</kbd></TooltipContent>
                     </Tooltip>
-                    <Tooltip>
+                    {!isGuest && <Tooltip>
                         <TooltipTrigger asChild>
                             <Link
                                 to="/settings"
@@ -94,7 +97,21 @@ export function Sidebar() {
                             )}
                             {hasUncommitted && <span className="ml-1.5 text-amber-500">• uncommitted changes</span>}
                         </TooltipContent>
-                    </Tooltip>
+                    </Tooltip>}
+                    {isGuest && (
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <button
+                                    onClick={requestLogin}
+                                    className="flex items-center justify-center rounded-md px-3 py-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:bg-muted/80"
+                                    aria-label="Sign in"
+                                >
+                                    <LogIn className="h-5 w-5 shrink-0" />
+                                </button>
+                            </TooltipTrigger>
+                            <TooltipContent side="right">Sign in (browsing as a guest)</TooltipContent>
+                        </Tooltip>
+                    )}
                     {session?.username && (
                         <Tooltip>
                             <TooltipTrigger asChild>
