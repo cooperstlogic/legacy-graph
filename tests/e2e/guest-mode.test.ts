@@ -89,6 +89,15 @@ test.describe('Guest mode', () => {
         expect((await context.cookies(AUTH_BASE)).find(c => c.name === 'token')).toBeUndefined();
     });
 
+    test('the Command Palette of a guest offers only Switch Theme, View Map and View Assets', async ({ browser, page }) => {
+        await setGuestAccess(browser, true);
+        await page.goto('/people');
+        await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+        await page.keyboard.press('/');
+        const actions = page.getByRole('group', { name: 'Actions' });
+        await expect(actions.getByRole('option')).toHaveText(['Switch Theme', 'View Map', 'View Assets']);
+    });
+
     test('signed-in users still see the private person, marked private', async ({ browser, page }) => {
         await setGuestAccess(browser, true);
         await setChildPrivate(browser, true);

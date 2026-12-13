@@ -8,7 +8,7 @@ export const Route = createLazyFileRoute('/import')({
 function ImportRedirect() {
     const navigate = useNavigate();
     useEffect(() => {
-        navigate({ to: '/settings', replace: true });
+        navigate({ to: '/settings', hash: 'data', replace: true });
     }, [navigate]);
     return null;
 }

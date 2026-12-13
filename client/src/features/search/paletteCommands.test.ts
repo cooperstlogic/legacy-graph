@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PALETTE_COMMANDS, paletteCommands, matchesQuery, type PaletteCommandId } from './paletteCommands';
+import { PALETTE_COMMANDS, paletteCommands, matchesQuery, actionsReady, type PaletteCommandId } from './paletteCommands';
 import { permissionsFor, type Permissions } from '@/shared/api/auth';
 
 const admin = permissionsFor({ authEnabled: true, username: 'a', role: 'admin' });
@@ -88,5 +88,25 @@ describe('query filtering', () => {
         expect(matchesQuery(map, 'map')).toBe(true);
         expect(matchesQuery(map, ' VIEW  ma ')).toBe(true);
         expect(matchesQuery(map, 'assets')).toBe(false);
+    });
+});
+
+describe('actionsReady: when the Actions group may show', () => {
+    it('shows at once for an empty query', () => {
+        expect(actionsReady({ query: '', debouncedQuery: '', searching: false })).toBe(true);
+        expect(actionsReady({ query: '', debouncedQuery: 'add', searching: true })).toBe(true);
+    });
+
+    it('waits while the typed query has not reached the search yet (Enter must not run a command)', () => {
+        expect(actionsReady({ query: 'add', debouncedQuery: '', searching: false })).toBe(false);
+        expect(actionsReady({ query: 'add', debouncedQuery: 'ad', searching: false })).toBe(false);
+    });
+
+    it('waits while the search for the typed query is loading', () => {
+        expect(actionsReady({ query: 'add', debouncedQuery: 'add', searching: true })).toBe(false);
+    });
+
+    it('shows with the results once they have arrived', () => {
+        expect(actionsReady({ query: 'add', debouncedQuery: 'add', searching: false })).toBe(true);
     });
 });

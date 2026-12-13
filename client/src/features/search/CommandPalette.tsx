@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useLocation, useNavigate } from '@tanstack/react-router';
 import { useUIStore } from '@/shared/store/uiStore';
 import { useSearch } from '@/shared/api/hooks';
 import type { PlaceResult } from '@/shared/api/hooks';
@@ -22,10 +22,11 @@ import {
 import { useFocalStore } from '@/shared/store/focalStore';
 import { usePermissions } from '@/shared/api/auth';
 import { useGedcomExport } from '@/shared/lib/useGedcomExport';
-import { useForceRebuild } from '@/shared/lib/useForceRebuild';
+import { useRebuilding } from '@/shared/lib/useForceRebuild';
+import { ForceRebuildDialog } from '@/shared/components/ForceRebuildDialog';
 import { CreatePersonDialog } from '@/features/people/components/CreatePersonDialog';
 import { NewSnapshotDialog } from '@/features/settings/SnapshotsPanel';
-import { paletteCommands, type PaletteCommandId } from './paletteCommands';
+import { actionsReady, paletteCommands, type PaletteCommandId } from './paletteCommands';
 
 const COMMAND_ICONS: Record<PaletteCommandId, LucideIcon> = {
     'create-person': UserPlus,
@@ -56,12 +57,22 @@ export function CommandPalette() {
     const focalPersonId = useFocalStore((s) => s.focalPersonId);
     const permissions = usePermissions();
     const { exportGedcom } = useGedcomExport();
-    const { confirmRebuild } = useForceRebuild();
+    const rebuilding = useRebuilding();
+    const location = useLocation();
     const [createPersonOpen, setCreatePersonOpen] = useState(false);
     const [snapshotOpen, setSnapshotOpen] = useState(false);
+    const [rebuildOpen, setRebuildOpen] = useState(false);
     // A dialog a command opens waits until the palette has finished closing: opened during
     // the palette's exit, the two Radix dialogs contend (an Escape right away was lost).
     const afterClose = useRef<(() => void) | null>(null);
+
+    // Reopening the palette drops a dialog still queued from the last close: when the palette
+    // reopens during its exit, onCloseAutoFocus does not run for that close, and the queued
+    // dialog would otherwise open after some later one. The store, not a render, is watched:
+    // a close and reopen in one task are batched into a render that never shows it closed.
+    useEffect(() => useUIStore.subscribe((state, prev) => {
+        if (state.searchOpen && !prev.searchOpen) afterClose.current = null;
+    }), []);
 
     const { data, isLoading } = useSearch(debouncedQuery, { limit: 20 });
 
@@ -105,21 +116,34 @@ export function CommandPalette() {
         setQuery('');
         switch (id) {
             case 'create-person': afterClose.current = () => setCreatePersonOpen(true); break;
-            case 'import-gedcom': navigate({ to: '/settings', hash: 'data' }); break;
+            case 'import-gedcom':
+                if (location.pathname === '/settings' && location.hash === 'data') {
+                    // Same URL: the router does not navigate, so scroll back to Data ourselves
+                    afterClose.current = () => document.getElementById('data')?.scrollIntoView({ block: 'start' });
+                } else {
+                    navigate({ to: '/settings', hash: 'data' });
+                }
+                break;
             case 'export-gedcom': void exportGedcom(); break;
             case 'switch-theme': toggleTheme(); break;
             case 'create-snapshot': afterClose.current = () => setSnapshotOpen(true); break;
-            case 'force-rebuild': confirmRebuild(); break;
+            case 'force-rebuild':
+                // Ignored while a rebuild is running
+                if (!rebuilding) afterClose.current = () => setRebuildOpen(true);
+                break;
             case 'view-map': navigate({ to: '/map' }); break;
             case 'focal-on-map':
                 if (focalPersonId) navigate({ to: '/map', search: { scope: 'lineage', person: focalPersonId } });
                 break;
             case 'view-assets': navigate({ to: '/assets' }); break;
         }
-    }, [setSearchOpen, navigate, exportGedcom, toggleTheme, confirmRebuild, focalPersonId]);
+    }, [setSearchOpen, navigate, exportGedcom, toggleTheme, rebuilding, focalPersonId, location.pathname, location.hash]);
 
-    // Filtered by role and by what is typed now (not the debounced query): SPECIFICATION.md §6.4
-    const commands = paletteCommands(permissions, { hasFocalPerson: !!focalPersonId }, query);
+    // Filtered by role and by the query; for a typed query only once the search has caught up
+    // with it, so they appear with the results and an early Enter runs nothing (SPECIFICATION.md §6.4)
+    const commands = actionsReady({ query, debouncedQuery, searching: isLoading })
+        ? paletteCommands(permissions, { hasFocalPerson: !!focalPersonId }, query)
+        : [];
     const actions = commands.length > 0 && (
         <CommandGroup heading="Actions">
             {commands.map((command) => {
@@ -170,12 +194,8 @@ export function CommandPalette() {
                     onValueChange={setQuery}
                 />
                 <CommandList>
-                    {!query && (
-                        <>
-                            {actions}
-                            <CommandEmpty>Start typing to search…</CommandEmpty>
-                        </>
-                    )}
+                    {!query && actions}
+                    {/* cmdk shows Empty only when the list has no item at all, actions included */}
                     {debouncedQuery && !isLoading && people.length === 0 && stories.length === 0 && places.length === 0 && (
                         <CommandEmpty>No results found for "{debouncedQuery}"</CommandEmpty>
                     )}
@@ -281,11 +301,15 @@ export function CommandPalette() {
                     )}
                 </CommandList>
             </CommandDialog>
-            <CreatePersonDialog
-                isOpen={createPersonOpen}
-                onClose={() => setCreatePersonOpen(false)}
-                onCreated={(id) => navigate({ to: '/people/$id', params: { id } })}
-            />
+            {/* Mounted only for the roles that may run the command */}
+            {permissions.canEdit && (
+                <CreatePersonDialog
+                    isOpen={createPersonOpen}
+                    onClose={() => setCreatePersonOpen(false)}
+                    onCreated={(id) => navigate({ to: '/people/$id', params: { id } })}
+                />
+            )}
+            {permissions.isAdmin && <ForceRebuildDialog open={rebuildOpen} onOpenChange={setRebuildOpen} />}
             {/* Mounted only while open, so each opening starts empty */}
             {snapshotOpen && <NewSnapshotDialog onClose={() => setSnapshotOpen(false)} />}
         </>

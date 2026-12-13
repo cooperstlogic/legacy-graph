@@ -71,3 +71,13 @@ export function paletteCommands(
         && (!command.needsFocalPerson || context.hasFocalPerson)
         && matchesQuery(command, query));
 }
+
+/**
+ * Whether the Actions group may show: at once for an empty query, otherwise only once the
+ * search has caught up with what is typed (past the debounce and loaded), so actions and
+ * results appear together and an Enter typed before then runs nothing.
+ */
+export function actionsReady(state: { query: string; debouncedQuery: string; searching: boolean }): boolean {
+    if (!state.query) return true;
+    return state.debouncedQuery === state.query && !state.searching;
+}

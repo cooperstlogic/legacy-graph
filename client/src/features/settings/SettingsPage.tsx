@@ -2,7 +2,8 @@ import { useLocation, useNavigate } from '@tanstack/react-router';
 import { useSystemStatus, type SystemStatus } from '@/shared/api/hooks';
 import { usePermissions } from '@/shared/api/auth';
 import { useGedcomExport } from '@/shared/lib/useGedcomExport';
-import { useForceRebuild } from '@/shared/lib/useForceRebuild';
+import { useRebuilding } from '@/shared/lib/useForceRebuild';
+import { ForceRebuildDialog } from '@/shared/components/ForceRebuildDialog';
 import { throwApiError } from '@/shared/api/errors';
 import { isForbidden } from '@/shared/lib/errorToast';
 import { Button } from '@/shared/ui/button';
@@ -46,7 +47,8 @@ export function SettingsPage() {
     const { canEdit, isAdmin, canExport } = usePermissions();
     const { exporting, exportGedcom } = useGedcomExport();
 
-    const { rebuilding, confirmRebuild } = useForceRebuild();
+    const rebuilding = useRebuilding();
+    const [rebuildConfirmOpen, setRebuildConfirmOpen] = useState(false);
 
     // /settings#data (the Command Palette's Import GEDCOM): show that section
     const hash = useLocation({ select: (location) => location.hash });
@@ -197,10 +199,11 @@ export function SettingsPage() {
                     <RefreshCw className="h-5 w-5" /> Cache Management
                 </h2>
                 <div className="flex gap-3">
-                    <Button variant="outline" disabled={rebuilding} onClick={confirmRebuild}>
+                    <Button variant="outline" disabled={rebuilding} onClick={() => setRebuildConfirmOpen(true)}>
                         {rebuilding ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Rebuilding...</> : <><RefreshCw className="h-4 w-4 mr-2" /> Force Rebuild</>}
                     </Button>
                 </div>
+                <ForceRebuildDialog open={rebuildConfirmOpen} onOpenChange={setRebuildConfirmOpen} />
             </div>}
 
             {/* Data */}

@@ -66,7 +66,45 @@ test.describe('Command Palette commands', () => {
             const actions = await openPalette(page);
             await actions.getByRole('option', { name: 'Import GEDCOM' }).click();
             await expect(page).toHaveURL(/\/settings#data$/);
-            await expect(page.getByRole('heading', { name: 'Import GEDCOM' })).toBeInViewport();
+            const heading = page.getByRole('heading', { name: 'Import GEDCOM' });
+            await expect(heading).toBeInViewport();
+
+            // Scrolled away and run again on the same URL: it scrolls back to Data
+            await page.getByRole('heading', { name: 'Appearance' }).scrollIntoViewIfNeeded();
+            await expect(heading).not.toBeInViewport();
+            await (await openPalette(page)).getByRole('option', { name: 'Import GEDCOM' }).click();
+            await expect(page).toHaveURL(/\/settings#data$/);
+            await expect(heading).toBeInViewport();
+        });
+
+        test('Enter typed before the search settles runs no command', async ({ page }) => {
+            await signInAs(page, AUTH_E2E_EDITOR, '/people');
+            await openPalette(page);
+            await page.keyboard.type('add');
+            await page.keyboard.press('Enter');
+            // Once the search has answered, Create Person is offered, but it did not run
+            const actions = page.getByRole('group', { name: 'Actions' });
+            await expect(actions.getByRole('option', { name: 'Create Person' })).toBeVisible();
+            await expect(page.getByRole('dialog', { name: 'Create Person' })).toHaveCount(0);
+            await expect(page.getByRole('combobox')).toHaveValue('add');
+        });
+
+        test('a dialog queued by a command is dropped when the palette is reopened during its exit', async ({ page }) => {
+            await signInAs(page, AUTH_E2E_EDITOR, '/people');
+            const actions = await openPalette(page);
+            await page.getByRole('combobox').fill('create person');
+            await expect(actions.getByRole('option')).toHaveText(['Create Person']);
+            // Select it and reopen the palette in the same task, while the palette is still closing
+            await page.evaluate(() => {
+                const input = document.querySelector<HTMLInputElement>('[cmdk-input]')!;
+                input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                document.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click();
+            });
+            await expect(page.getByRole('group', { name: 'Actions' })).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(page.getByRole('dialog')).toHaveCount(0);
+            await page.waitForTimeout(500);   // a stale queued dialog would open after the close animation
+            await expect(page.getByRole('dialog')).toHaveCount(0);
         });
 
         test('Create Person and Create Snapshot open their dialogs', async ({ page }) => {
@@ -92,14 +130,31 @@ test.describe('Command Palette commands', () => {
             await signInAs(page, AUTH_E2E_USER, '/people');
             const actions = await expectCommands(page, [...EDITOR_COMMANDS, ...ADMIN_COMMANDS, ...EVERYONE], []);
 
+            const posts: string[] = [];
+            page.on('request', (r) => {
+                if (r.url().endsWith('/api/system/rebuild') && r.method() === 'POST') posts.push(r.url());
+            });
+            const confirm = page.getByRole('alertdialog', { name: 'Rebuild the graph from the data files?' });
+
+            // Cancel does nothing
             await actions.getByRole('option', { name: 'Force Rebuild' }).click();
-            await expect(page.getByText('Rebuild the graph from the data files?')).toBeVisible();
+            await expect(confirm).toBeVisible();
+            await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
+            await confirm.getByRole('button', { name: 'Cancel' }).click();
+            await expect(confirm).toHaveCount(0);
+            await page.waitForTimeout(300);
+            expect(posts).toHaveLength(0);
+
+            // Rebuild sends one POST and reports when the graph has been rebuilt
+            await (await openPalette(page)).getByRole('option', { name: 'Force Rebuild' }).click();
+            await expect(confirm).toBeVisible();
             const [response] = await Promise.all([
                 page.waitForResponse(r => r.url().endsWith('/api/system/rebuild') && r.request().method() === 'POST'),
-                page.getByRole('button', { name: 'Rebuild', exact: true }).click(),
+                confirm.getByRole('button', { name: 'Rebuild', exact: true }).click(),
             ]);
             expect(response.ok()).toBe(true);
-            await expect(page.getByText('Rebuild started')).toBeVisible();
+            await expect(page.getByText('Graph rebuilt')).toBeVisible();
+            expect(posts).toHaveLength(1);
 
             // Leave the instance ready for the next test
             await expect.poll(async () => {
