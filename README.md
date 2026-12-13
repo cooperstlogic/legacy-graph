@@ -304,7 +304,8 @@ password under **Settings → Account**. Each person's edits are committed to gi
 name (set an optional `email` per user in `auth.yaml`, or in the Add user dialog).
 
 This creates `$DATA_DIR/_meta/auth.yaml` with a random session secret and a bcrypt hash, readable
-by you only, and adds it to the data folder's `.gitignore` so secrets never reach git history.
+by you only, and adds it to the data folder's `.gitignore` so secrets never reach git history. The
+server commits that `.gitignore` line the next time it starts, so backups keep it.
 The first user turns login on, which takes effect when you restart the server. After that, a
 running server picks up new users and changes on its next request, and changing someone's password
 or role signs them out everywhere.
@@ -403,11 +404,11 @@ git clone --branch latest git@github.com:you/family-tree-backup.git /path/to/fam
 git -C /path/to/family-data remote rename origin backup
 mkdir -p /path/to/family-data/_meta
 cp ~/Backups/legacy-graph/auth/auth-YYYY-MM-DD.yaml /path/to/family-data/_meta/auth.yaml
-grep -qx '_meta/auth.yaml' /path/to/family-data/.gitignore 2>/dev/null \
-  || echo '_meta/auth.yaml' >> /path/to/family-data/.gitignore
 ```
 
 Point `LG_DATA_DIR` at the new folder and `docker compose up -d`; caches rebuild on first start.
+On startup the server makes sure `.gitignore` ignores `_meta/auth.yaml` and commits it if needed
+(a backup made before this was fixed lacks the line).
 The app then keeps working on the branch `latest`.
 Without a copy of `auth.yaml`, add a login again with `auth:add-user`.
 

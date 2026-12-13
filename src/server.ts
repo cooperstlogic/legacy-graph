@@ -14,6 +14,7 @@ import { GeocodingService } from './core/GeocodingService';
 import { JobManager } from './core/JobManager';
 import { registerAuthGuard, routeKind } from './api/middleware/auth';
 import { AuthStore } from './core/AuthStore';
+import { commitAuthGitignore } from './core/authGitignore';
 import { registerRoleGuard } from './api/middleware/roles';
 import { runWithWriteContext } from './core/writeContext';
 import { systemRoutes } from './api/routes/system';
@@ -206,6 +207,14 @@ export async function createServer(config: ServerConfig): Promise<FastifyInstanc
         },
         authorIdentity: (username) => gitIdentity(username, authStore?.findUser(username)?.email),
     });
+
+    // Commit the .gitignore line that keeps auth.yaml (password hashes) out of git: the CLI
+    // that adds it cannot commit without racing the server (SPECIFICATION.md §7.3).
+    try {
+        await commitAuthGitignore(config.dataDir, txManager);
+    } catch (err) {
+        console.error('[Server] Could not commit .gitignore for _meta/auth.yaml:', err instanceof Error ? err.message : err);
+    }
 
     const geocodingService = new GeocodingService(config.dataDir, {
         dbPath: config.geonamesDb,

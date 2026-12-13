@@ -255,6 +255,15 @@ describe.skipIf(!ZSH)('backup/backup.sh', () => {
         expect(output).toMatch(/WARNING: .*auth\.yaml.*\.gitignore/);
     });
 
+    it('warns when auth.yaml is tracked in git, even though .gitignore lists it', () => {
+        commit('_meta/auth.yaml', 'users: []\n', 'Oops: add logins');
+        commit('.gitignore', '_meta/auth.yaml\n', 'Ignore logins');
+        const { status, output } = runBackup();
+        expect(status, output).toBe(0);
+        expect(output).toMatch(/WARNING: .*auth\.yaml.*tracked.*rm --cached _meta\/auth\.yaml/);
+        expect(output).not.toMatch(/not in the data folder's \.gitignore/);
+    });
+
     it('fails when a branch on the remote has moved on (branches are never forced)', () => {
         expect(runBackup().status).toBe(0);
         const clone = path.join(root, 'clone');
