@@ -14,8 +14,8 @@ import type { AppInstance } from '../../src/api/types';
 
 const PASSWORD = 'git-history-test-password';
 
-async function startServer(dataDir: string) {
-    const server = await createServer({ logger: false, dataDir });
+async function startServer(dataDir: string, options: { initRepo?: boolean } = {}) {
+    const server = await createServer({ logger: false, dataDir, ...options });
     await server.listen({ port: 0 });
     const address = server.server.address();
     const port = typeof address === 'object' && address !== null ? address.port : 3000;
@@ -593,7 +593,8 @@ describe('Git history API without a git repository', () => {
     beforeAll(async () => {
         dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'git-history-nogit-'));
         fs.mkdirSync(path.join(dataDir, 'people'));
-        ({ server, request } = await startServer(dataDir));
+        // A server starts a repository in a folder without one (§7.4) unless told not to
+        ({ server, request } = await startServer(dataDir, { initRepo: false }));
     });
 
     afterAll(async () => {

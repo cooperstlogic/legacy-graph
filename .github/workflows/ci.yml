@@ -75,6 +75,10 @@ jobs:
       - name: Build image
         run: docker build -t legacy-graph:ci .
 
+      # First run from an empty data folder: login, health check, an edit committed to git
+      - name: Smoke-test the container
+        run: scripts/docker-smoke.sh legacy-graph:ci
+
   # ── E2E: Playwright (requires both jobs above to pass first) ──────────────
   e2e:
     name: E2E tests

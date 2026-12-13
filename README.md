@@ -215,14 +215,13 @@ DATA_DIR=./data       # where your family history lives
 PORT=3000
 ```
 
-`DATA_DIR` is required — the server refuses to boot without it. Prepare the directory once:
+`DATA_DIR` is required — the server refuses to boot without it. It can be an empty (or missing)
+folder: on first start the server creates `people/`, `stories/`, `assets/` and `_meta/`, and
+starts a git repository on `main` if the folder has none, since every edit is committed there.
 
-```bash
-mkdir -p data/{people,stories,assets}
-git init data          # writes are committed here; without a repo, commits fail
-```
-
-Point `DATA_DIR` at an existing tree instead to load it as-is.
+Point `DATA_DIR` at an existing tree instead to load it as-is; an existing repository is left alone.
+The repository must be the data folder itself: a data folder inside another repository gets its
+own, which the outer one then sees as an embedded repository and does not back up.
 
 ### Generate a demo dataset
 
@@ -344,8 +343,9 @@ such as a Mac mini with [OrbStack](https://orbstack.dev) or Docker Desktop, or a
 The data folder stays a normal folder on the host, so you can still read, edit, and back it up
 directly; edits you make there show up in the app live.
 
-1. **Configure.** Copy `.env.example` to `.env` and set `LG_DATA_DIR` (your data folder, a git
-   repository), and `LG_UID`/`LG_GID` (`id -u`, `id -g`) so files the app writes stay yours.
+1. **Configure.** Copy `.env.example` to `.env` and set `LG_DATA_DIR` (your data folder: an
+   existing tree, or an empty folder the server sets up and starts a git repository in), and
+   `LG_UID`/`LG_GID` (`id -u`, `id -g`) so files the app writes stay yours.
 2. **Build and add a login.** The container listens beyond `localhost`, so it requires one:
 
    ```bash
