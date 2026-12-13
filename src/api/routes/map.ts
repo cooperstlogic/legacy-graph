@@ -3,7 +3,7 @@ import type { AppInstance } from '../types';
 import type { SlimPerson } from '../../schemas/PersonSchema';
 import type { LegacyEvent } from '../../schemas/EventSchema';
 import { getLineage } from '../../core/GraphLogic';
-import { isGuest, privacyView, visibleFiles } from '../../core/privacy';
+import { isGuest, guestPrivacyView, visibleFiles } from '../../core/privacy';
 
 interface MapEvent {
     id: string;
@@ -78,7 +78,7 @@ export async function mapRoutes(server: FastifyInstance) {
 
         const graph = graphEngine.getGraph();
         // A guest sees no private person's events, and a private focal person is unknown (§6.14)
-        const view = isGuest(request) ? privacyView(graph) : null;
+        const view = isGuest(request) ? guestPrivacyView(graphEngine) : null;
 
         if (person && (!graph.hasNode(person) || view?.people.has(person))) {
             return reply.status(404).send({ error: 'Unknown person id', code: 'NOT_FOUND' });
@@ -98,7 +98,8 @@ export async function mapRoutes(server: FastifyInstance) {
         if (person) {
             allowed = new Set([person]);
         } else if (lineage) {
-            allowed = getLineage(graph, lineage);
+            // A guest's lineage stops at private people (§6.14)
+            allowed = getLineage(graph, lineage, view ? { exclude: view.people } : {});
         }
 
         const events: MapEvent[] = [];

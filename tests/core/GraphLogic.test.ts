@@ -280,6 +280,17 @@ describe('Graph Logic', () => {
             expect(set.has('N_parent')).toBe(true);
         });
 
+        it('neither includes nor walks through excluded people', () => {
+            buildThreeGen();
+            const fromChild = getLineage(graph, 'N_child', { exclude: new Set(['N_parent']) });
+            expect(Array.from(fromChild)).toEqual(['N_child']);
+            const fromGp = getLineage(graph, 'N_gp1', { exclude: new Set(['N_parent']) });
+            expect(Array.from(fromGp)).toEqual(['N_gp1']);
+            const spouseExcluded = getLineage(graph, 'N_parent', { exclude: new Set(['N_spouse']) });
+            expect(spouseExcluded.has('N_spouse')).toBe(false);
+            expect(spouseExcluded.has('N_child')).toBe(true);
+        });
+
         it('returns an empty set for an unknown person', () => {
             const set = getLineage(graph, 'N_unknown');
             expect(set.size).toBe(0);

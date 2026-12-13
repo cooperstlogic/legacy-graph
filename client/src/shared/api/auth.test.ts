@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { withUnauthorizedReporting, permissionsFor, isGuestSession } from './auth';
+import { withUnauthorizedReporting, permissionsFor, isGuestSession, authGateView } from './auth';
 
 function fakeFetch(status: number) {
     return vi.fn(async () => new Response('{}', { status }));
@@ -88,5 +88,30 @@ describe('guest sessions', () => {
 
     it('gives a guest read-only permissions', () => {
         expect(permissionsFor(guest)).toEqual({ canEdit: false, isAdmin: false });
+    });
+});
+
+describe('authGateView', () => {
+    const guest = { authEnabled: true, username: null, role: null, guestAccess: true, sessionExpired: false } as const;
+
+    it('shows the app when auth is off, when signed in, or to a guest', () => {
+        expect(authGateView({ authEnabled: false, username: null, role: 'admin', guestAccess: false }, false)).toBe('app');
+        expect(authGateView({ authEnabled: true, username: 'a', role: 'viewer', guestAccess: true }, false)).toBe('app');
+        expect(authGateView(guest, false)).toBe('app');
+        expect(authGateView(undefined, false)).toBe('app');
+    });
+
+    it('asks to sign in without guest access, or when a guest asked to', () => {
+        expect(authGateView({ ...guest, guestAccess: false }, false)).toBe('login');
+        expect(authGateView(guest, true)).toBe('login-or-guest');
+    });
+
+    it('asks a user whose session ended to sign in, offering guest access only if it is on', () => {
+        expect(authGateView({ ...guest, sessionExpired: true }, false)).toBe('login-or-guest');
+        expect(authGateView({ ...guest, guestAccess: false, sessionExpired: true }, false)).toBe('login');
+    });
+
+    it('does not treat an ended session as a guest', () => {
+        expect(isGuestSession({ ...guest, sessionExpired: true })).toBe(false);
     });
 });

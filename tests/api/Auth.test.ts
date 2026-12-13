@@ -176,10 +176,13 @@ describe('Authentication', () => {
     });
 
     describe('Auth Guard', () => {
-        it('should allow GET /api/system/status without auth', async () => {
+        it('should allow GET /api/system/status without auth, without the tree size', async () => {
             const response = await request.get('/api/system/status');
             expect(response.status).toBe(200);
-            expect(response.body).toHaveProperty('nodeCount');
+            expect(response.body).toHaveProperty('hydrationState');
+            // How many people and links there are is for signed-in users only (§6.14)
+            expect(response.body).not.toHaveProperty('nodeCount');
+            expect(response.body).not.toHaveProperty('edgeCount');
         });
 
         it('should allow POST /api/auth/login without auth', async () => {

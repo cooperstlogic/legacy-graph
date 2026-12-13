@@ -14,6 +14,9 @@ const NOW = '2024-01-01T00:00:00.000Z';
 const ANNA = 'N_anna-public-1900-x-aaaaaaaa';
 const BOB = 'N_bob-private-1901-x-bbbbbbbb';
 const CARL = 'N_carl-public-1870-x-cccccccc';
+const DAVE = 'N_dave-public-1930-x-dddddddd';
+/** Bob's id as the Milkdown editor saves it: `_` escaped as `\_`. */
+const BOB_ESCAPED = BOB.replace('_', '\\_');
 const PRIVATE = 'N_private';
 
 function person(id: string, first: string, extra: Record<string, unknown> = {}) {
@@ -46,7 +49,7 @@ describe('Guest mode and private people', () => {
                     { id: 'b-anna', type: 'birth', date: '1900', sort_date: '1900-01-01', location: { name: 'Oslo', lat: 59.9, lng: 10.7 } },
                 ],
                 assets: ['anna.jpg', 'shared.jpg'],
-                scrapbook_md: 'Married @N_bob-private-1901-x-bbbbbbbb and visited [[N_carl-public-1870-x-cccccccc]].',
+                scrapbook_md: `Married @N_bob-private-1901-x-bbbbbbbb and visited [[N_carl-public-1870-x-cccccccc]]. Also @${BOB_ESCAPED} and [[${BOB_ESCAPED}]].`,
                 _gedcom: { NOTE: 'Bob Guestly secret' },
             }),
             person(BOB, 'Bob', {
@@ -59,6 +62,11 @@ describe('Guest mode and private people', () => {
                 assets: ['bob.jpg', 'shared.jpg'],
             }),
             person(CARL, 'Carl'),
+            // Reachable from Carl only through Bob, who is private
+            person(DAVE, 'Dave', {
+                relationships: { parents: [{ id: BOB, type: 'biological' }] },
+                events: [{ id: 'b-dave', type: 'birth', date: '1930', sort_date: '1930-01-01', location: { name: 'Paris', lat: 48.9, lng: 2.3 } }],
+            }),
         ];
         for (const p of people) fs.writeFileSync(path.join(dataDir, 'people', `${p.id}.yaml`), yaml.dump(p));
         for (const file of ['anna.jpg', 'bob.jpg', 'bob-birth.jpg', 'shared.jpg', 'secret.jpg']) {
@@ -66,6 +74,9 @@ describe('Guest mode and private people', () => {
         }
         fs.writeFileSync(path.join(dataDir, 'stories', 'family.md'),
             `---\ntitle: Family\npeople:\n  - ${BOB}\n  - ${ANNA}\n---\nAnna met @${BOB} and [[${BOB}]] in Oslo with @${ANNA}.\n`);
+        // As the Milkdown editor saves mentions: `\_` for `_`, `&#x20;` for a space
+        fs.writeFileSync(path.join(dataDir, 'stories', 'escaped.md'),
+            `---\ntitle: Escaped\n---\nDina met @${BOB_ESCAPED} and [[${BOB_ESCAPED}]]&#x20;and \\[\\[${BOB_ESCAPED}\\]\\] there.\n`);
         fs.writeFileSync(path.join(dataDir, 'stories', 'secret.md'),
             `---\ntitle: Secret\nprivate: true\nassets:\n  - secret.jpg\n---\nA secret about @${ANNA}.\n`);
 
@@ -121,8 +132,8 @@ describe('Guest mode and private people', () => {
 
         it('lists only public people', async () => {
             const res = await request.get('/api/people').expect(200);
-            expect(res.body.people.map((p: { id: string }) => p.id).sort()).toEqual([ANNA, CARL].sort());
-            expect(res.body.totalCount).toBe(2);
+            expect(res.body.people.map((p: { id: string }) => p.id).sort()).toEqual([ANNA, CARL, DAVE].sort());
+            expect(res.body.totalCount).toBe(3);
         });
 
         it('answers a private person as not found', async () => {
@@ -136,7 +147,7 @@ describe('Guest mode and private people', () => {
             expect(anna.events.find((e: { id: string }) => e.id === 'm1').partner_id).toBe(PRIVATE);
             expect(anna._computed.currentSpouse.id).toBe(PRIVATE);
             expect(anna._computed.allSpouses.map((s: { id: string }) => s.id)).toEqual([PRIVATE]);
-            expect(anna.scrapbook_md).toBe(`Married @${PRIVATE} and visited [[${CARL}]].`);
+            expect(anna.scrapbook_md).toBe(`Married @${PRIVATE} and visited [[${CARL}]]. Also @${PRIVATE} and [[${PRIVATE}]].`);
             expect(anna._gedcom).toBeUndefined();
             expect(JSON.stringify(anna)).not.toContain(BOB);
             expect(JSON.stringify(anna.timeline)).not.toContain('secret');
@@ -161,28 +172,82 @@ describe('Guest mode and private people', () => {
 
         it('leaves private people out of search, the graph, the map and the stats', async () => {
             const search = (await request.get('/api/search?q=Guestly').expect(200)).body;
-            expect(search.people.map((p: { id: string }) => p.id).sort()).toEqual([ANNA, CARL].sort());
+            expect(search.people.map((p: { id: string }) => p.id).sort()).toEqual([ANNA, CARL, DAVE].sort());
 
             const graph = (await request.get('/api/graph').expect(200)).body;
-            expect(graph.nodes.map((n: { id: string }) => n.id).sort()).toEqual([ANNA, CARL].sort());
+            expect(graph.nodes.map((n: { id: string }) => n.id).sort()).toEqual([ANNA, CARL, DAVE].sort());
             expect(JSON.stringify(graph.edges)).not.toContain(BOB);
 
             const map = (await request.get('/api/map/events').expect(200)).body;
-            expect(map.events.map((e: { person_id: string }) => e.person_id)).toEqual([ANNA]);
+            expect(map.events.map((e: { person_id: string }) => e.person_id).sort()).toEqual([ANNA, DAVE].sort());
             await request.get(`/api/map/events?person=${BOB}`).expect(404);
             await request.get(`/api/map/events?lineage=${BOB}`).expect(404);
 
             const stats = (await request.get('/api/stats').expect(200)).body;
-            expect(stats).toMatchObject({ totalPeople: 2, totalFamilies: 0 });
+            expect(stats).toMatchObject({ totalPeople: 3, totalFamilies: 0 });
+        });
+
+        it('does not walk a lineage through a private person', async () => {
+            const guest = (await request.get(`/api/map/events?lineage=${CARL}`).expect(200)).body;
+            expect(guest.events).toEqual([]);
+            const fromDave = (await request.get(`/api/map/events?lineage=${DAVE}`).expect(200)).body;
+            expect(fromDave.events.map((e: { person_id: string }) => e.person_id)).toEqual([DAVE]);
+
+            const signedIn = (await request.get(`/api/map/events?lineage=${CARL}`).set('Cookie', cookie.viewer).expect(200)).body;
+            expect(signedIn.events.map((e: { person_id: string }) => e.person_id).sort()).toEqual([ANNA, BOB, DAVE].sort());
+        });
+
+        it('cannot find public records through a private person\'s id', async () => {
+            for (const q of ['1901', 'bob', 'bbbbbbbb']) {
+                const res = (await request.get(`/api/search?q=${q}`).expect(200)).body;
+                expect(res.people, q).toEqual([]);
+                expect(res.stories, q).toEqual([]);
+            }
+            // Signed in, people are still found by name
+            const signedIn = (await request.get('/api/search?q=bob').set('Cookie', cookie.viewer).expect(200)).body;
+            expect(signedIn.people.map((p: { id: string }) => p.id)).toEqual([BOB]);
+        });
+
+        it('hides the size of the tree from the public status', async () => {
+            const status = (await request.get('/api/system/status').expect(200)).body;
+            expect(status).not.toHaveProperty('nodeCount');
+            expect(status).not.toHaveProperty('edgeCount');
+            expect(status.hydrationState).toBe('ready');
+            const stream = await request.get('/api/system/hydration/stream').expect(200);
+            expect(stream.text).toContain('event: complete');
+            expect(stream.text).not.toContain('nodeCount');
+
+            const signedIn = (await request.get('/api/system/status').set('Cookie', cookie.viewer).expect(200)).body;
+            expect(signedIn.nodeCount).toBeGreaterThan(0);
+            const signedInStream = await request.get('/api/system/hydration/stream').set('Cookie', cookie.viewer).expect(200);
+            expect(signedInStream.text).toContain('nodeCount');
+        });
+
+        it('lets no shared cache keep a family file', async () => {
+            const res = await request.get('/assets/anna.jpg').expect(200);
+            expect(res.headers['cache-control']).toMatch(/\bprivate\b/);
+            expect(res.headers['cache-control']).not.toMatch(/\bpublic\b/);
+        });
+
+        it('sees a file hidden as soon as its person turns private', async () => {
+            await request.get('/assets/anna.jpg').expect(200);
+            const anna = await request.get(`/api/people/${ANNA}`).set('Cookie', cookie.editor).expect(200);
+            const res = await request.put(`/api/people/${ANNA}`).set('Cookie', cookie.editor)
+                .set('If-Match', anna.headers.etag).send({ private: true }).expect(200);
+            await request.get('/assets/anna.jpg').expect(404);
+            await request.put(`/api/people/${ANNA}`).set('Cookie', cookie.editor)
+                .set('If-Match', res.headers.etag).send({ private: false }).expect(200);
+            await request.get('/assets/anna.jpg').expect(200);
         });
 
         it('hides private stories and private mentions in public ones', async () => {
             const list = (await request.get('/api/stories').expect(200)).body;
             const items = (list.stories ?? list) as Array<{ id: string; people: string[]; excerpt: string }>;
-            expect(items.map(s => s.id)).toEqual(['family']);
-            expect(items[0].people).toEqual([ANNA]);
-            expect(items[0].excerpt).toContain('Private Individual');
-            expect(items[0].excerpt).not.toContain('Bob');
+            expect(items.map(s => s.id).sort()).toEqual(['escaped', 'family']);
+            const family = items.find(s => s.id === 'family')!;
+            expect(family.people).toEqual([ANNA]);
+            expect(family.excerpt).toContain('Private Individual');
+            expect(family.excerpt).not.toContain('Bob');
 
             const story = (await request.get('/api/stories/family').expect(200)).body;
             expect(story.content).toBe(`Anna met @${PRIVATE} and [[${PRIVATE}]] in Oslo with @${ANNA}.`);
@@ -193,6 +258,23 @@ describe('Guest mode and private people', () => {
 
             const search = (await request.get('/api/search?q=secret').expect(200)).body;
             expect(search.stories).toEqual([]);
+        });
+
+        it('hides private people mentioned as the editor saves them (escaped)', async () => {
+            const list = (await request.get('/api/stories').expect(200)).body;
+            const escaped = ((list.stories ?? list) as Array<{ id: string; people: string[]; excerpt: string }>)
+                .find(s => s.id === 'escaped')!;
+            expect(escaped.people).toEqual([]);
+            expect(escaped.excerpt).toBe('Dina met Private Individual and Private Individual and Private Individual there.');
+
+            const story = (await request.get('/api/stories/escaped').expect(200)).body;
+            expect(story.content.toLowerCase()).not.toContain('bob');
+            expect(story.content).toContain(`@${PRIVATE}`);
+            expect(story.content).toContain(`[[${PRIVATE}]]`);
+            expect(story.mentions).toEqual([]);
+
+            const anna = (await request.get(`/api/people/${ANNA}`).expect(200)).body;
+            expect(anna.scrapbook_md.toLowerCase()).not.toContain('bob');
         });
 
         it('cannot reach anything but the guest routes', async () => {
@@ -207,12 +289,21 @@ describe('Guest mode and private people', () => {
         it('is refused with an invalid session cookie instead of falling back to guest', async () => {
             await request.get('/api/people').set('Cookie', 'token=not-a-jwt').expect(401);
         });
+
+        it('says when the session cookie is no longer valid, so the client can ask to sign in', async () => {
+            const stale = (await request.get('/api/auth/session').set('Cookie', 'token=not-a-jwt').expect(200)).body;
+            expect(stale).toMatchObject({ username: null, guestAccess: true, sessionExpired: true });
+            const guest = (await request.get('/api/auth/session').expect(200)).body;
+            expect(guest).toMatchObject({ username: null, guestAccess: true, sessionExpired: false });
+            const signedIn = (await request.get('/api/auth/session').set('Cookie', cookie.viewer).expect(200)).body;
+            expect(signedIn).toMatchObject({ username: 'vi', sessionExpired: false });
+        });
     });
 
     describe('signed in', () => {
         it('sees private people and their links', async () => {
             const list = (await request.get('/api/people').set('Cookie', cookie.viewer).expect(200)).body;
-            expect(list.totalCount).toBe(3);
+            expect(list.totalCount).toBe(4);
             const bob = (await request.get(`/api/people/${BOB}`).set('Cookie', cookie.viewer).expect(200)).body;
             expect(bob.private).toBe(true);
             const anna = (await request.get(`/api/people/${ANNA}`).set('Cookie', cookie.viewer).expect(200)).body;

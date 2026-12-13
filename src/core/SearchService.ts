@@ -4,6 +4,7 @@ import * as fs from 'fs/promises';
 import { Person, SlimPerson } from '../schemas/PersonSchema';
 import { Story } from './StoryLoader';
 import { CACHE_SPEC_VERSION } from './GraphCache';
+import { stripMentions } from './mentions';
 import { formatPlaceDisplay } from '../schemas/PlaceSchema';
 
 export interface SearchResult {
@@ -202,7 +203,9 @@ export class SearchService {
             .filter(Boolean)
             .join(" ");
 
-        const bioText = bio ?? ((p as any).scrapbook_md || '');
+        // Mention ids are never searchable: a mentioned person's id (name, birth year) must not
+        // find the record that mentions them, least of all for a guest when that person is private
+        const bioText = stripMentions(bio ?? ((p as any).scrapbook_md || ''));
 
         // Build a composite full-name string so multi-word queries like "Helen Tan"
         // match across first + last name fields (FlexSearch searches each field independently).
@@ -246,7 +249,7 @@ export class SearchService {
             id: story.id,
             title: story.metadata.title,
             place: formatPlaceDisplay(story.metadata.place) || '',
-            content: story.content
+            content: stripMentions(story.content)
         });
         this.trackStory(story.id);
 

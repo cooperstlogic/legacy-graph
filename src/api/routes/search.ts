@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import type { AppInstance } from '../types';
 import type { SlimPerson } from '../../schemas/PersonSchema';
-import { PRIVATE_PERSON_NAME, hiddenStoryNodes, isGuest, privacyView, visibleFiles, visiblePeople } from '../../core/privacy';
+import { PRIVATE_PERSON_NAME, hiddenStoryNodes, isGuest, guestPrivacyView, visibleFiles, visiblePeople } from '../../core/privacy';
 
 export async function searchRoutes(server: FastifyInstance) {
     const { graphEngine, geocodingService } = (server as AppInstance).appServices;
@@ -39,7 +39,7 @@ export async function searchRoutes(server: FastifyInstance) {
             // Enrich person results with slim person data from the graph
             const graph = graphEngine.getGraph();
             // A guest finds no private person or story, nor files linked to them (§6.14)
-            const view = isGuest(request) ? privacyView(graph) : null;
+            const view = isGuest(request) ? guestPrivacyView(graphEngine) : null;
             const results = await graphEngine.searchService.search(q, {
                 limit, offset,
                 ...(view && { exclude: { people: view.people, stories: hiddenStoryNodes(view) } }),

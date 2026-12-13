@@ -9,11 +9,10 @@ import type { FastifyRequest } from 'fastify';
 import type Graph from 'graphology';
 import type { SlimPerson } from '../schemas/PersonSchema';
 import { inlineAssetNames } from './assetRefs';
+import { replaceMentions } from './mentions';
 
 export const PRIVATE_PERSON_ID = 'N_private';
 export const PRIVATE_PERSON_NAME = 'Private Individual';
-
-const MENTION = /@(N_[a-zA-Z0-9_-]+)|\[\[(N_[a-zA-Z0-9_-]+)\]\]/g;
 
 /** Mark a request as a guest's (the auth guard does, for a guest route without a session). */
 export function markGuest(request: FastifyRequest): void {
@@ -62,17 +61,44 @@ export function privacyView(graph: Graph): PrivacyView {
     return view;
 }
 
+/** The graph engine as `guestPrivacyView` needs it. */
+export interface PrivacyViewSource {
+    getGraph(): Graph;
+    on(event: 'graph-updated', listener: () => void): unknown;
+}
+
+const cachedViews = new WeakMap<PrivacyViewSource, PrivacyView>();
+const watchedEngines = new WeakSet<PrivacyViewSource>();
+
+/**
+ * `privacyView` of the engine's graph, computed once and reused until the graph changes
+ * (`graph-updated`), so a guest request (every `/assets/` file included) does not scan the
+ * whole graph.
+ */
+export function guestPrivacyView(engine: PrivacyViewSource): PrivacyView {
+    if (!watchedEngines.has(engine)) {
+        watchedEngines.add(engine);
+        engine.on('graph-updated', () => cachedViews.delete(engine));
+    }
+    let view = cachedViews.get(engine);
+    if (!view) {
+        view = privacyView(engine.getGraph());
+        cachedViews.set(engine, view);
+    }
+    return view;
+}
+
 /** A person id, or the placeholder when it names a private person. */
 export function redactId<T extends string | undefined | null>(id: T, view: PrivacyView): T {
     return (typeof id === 'string' && view.people.has(id) ? PRIVATE_PERSON_ID : id) as T;
 }
 
-/** Markdown with `@N_…` / `[[N_…]]` mentions of private people replaced by the placeholder. */
+/** Markdown with `@N_…` / `[[N_…]]` mentions of private people replaced by the placeholder,
+ *  including mentions as the editor saves them (`@N\_…`, see `mentions.ts`). */
 export function redactMentions(text: string, view: PrivacyView): string {
-    return text.replace(MENTION, (match, at: string | undefined, bracketed: string | undefined) => {
-        const id = at ?? bracketed!;
-        if (!view.people.has(id)) return match;
-        return at ? `@${PRIVATE_PERSON_ID}` : `[[${PRIVATE_PERSON_ID}]]`;
+    return replaceMentions(text, (id, form) => {
+        if (!view.people.has(id)) return null;
+        return form === 'at' ? `@${PRIVATE_PERSON_ID}` : `[[${PRIVATE_PERSON_ID}]]`;
     });
 }
 

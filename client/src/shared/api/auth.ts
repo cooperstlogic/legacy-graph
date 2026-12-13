@@ -11,11 +11,26 @@ export interface Session {
     role: Role | null;
     /** Signed-out visitors may browse read-only as guests (SPECIFICATION.md §6.14). */
     guestAccess?: boolean;
+    /** The session cookie is there but no longer valid (expired, password changed, user
+     *  removed): every request with it is refused, so the user must sign in or sign out. */
+    sessionExpired?: boolean;
 }
 
 /** A signed-out visitor browsing as a guest: read-only, private people hidden by the server. */
 export function isGuestSession(session: Session | undefined): boolean {
-    return !!session?.authEnabled && !session.username && session.guestAccess === true;
+    return !!session?.authEnabled && !session.username && session.guestAccess === true && session.sessionExpired !== true;
+}
+
+/**
+ * What AuthGate shows: the app; the login page; or the login page offering "Continue as
+ * guest" (guest access on, and either the guest asked to sign in or their old session ended).
+ * An unknown session (the check failed) shows the app, whose own error states explain it.
+ */
+export function authGateView(session: Session | undefined, loginRequested: boolean): 'app' | 'login' | 'login-or-guest' {
+    if (!session?.authEnabled || session.username) return 'app';
+    const guestAccess = session.guestAccess === true;
+    if (!guestAccess) return 'login';
+    return loginRequested || session.sessionExpired === true ? 'login-or-guest' : 'app';
 }
 
 export function useIsGuest(): boolean {

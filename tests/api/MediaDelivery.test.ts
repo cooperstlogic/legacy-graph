@@ -57,6 +57,8 @@ describe('Static Asset Delivery (Phase 3.9.3)', () => {
         expect(response.statusCode).toBe(200);
         expect(response.headers['cache-control']).toContain('max-age=31536000');
         expect(response.headers['cache-control']).toContain('immutable');
+        // Family files may be private (§6.14): only the browser may keep them, no shared cache
+        expect(response.headers['cache-control']).toBe('private, max-age=31536000, immutable');
         expect(response.headers['etag']).toBeDefined();
     });
 

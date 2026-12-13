@@ -18,7 +18,8 @@ import { hasRole } from '../middleware/roles';
 import { referencedAssets } from '../../core/assetRefs';
 import { removeAssetEntries } from '../../core/assetMetaUtils';
 import { currentWriteContext, setOperationHint } from '../../core/writeContext';
-import { PRIVATE_PERSON_ID, PRIVATE_PERSON_NAME, isGuest, privacyView, redactMentions, visibleFiles, visiblePeople, type PrivacyView } from '../../core/privacy';
+import { replaceMentions } from '../../core/mentions';
+import { PRIVATE_PERSON_ID, PRIVATE_PERSON_NAME, isGuest, guestPrivacyView, redactMentions, visibleFiles, visiblePeople, type PrivacyView } from '../../core/privacy';
 
 /** Strip `.md` from a filename to get the API-facing story id. */
 function filenameToId(filename: string): string {
@@ -54,16 +55,8 @@ function toFeedItem(
     // Sanitize Milkdown serialization artifacts before processing
     // (Milkdown escapes _ as \_ and encodes spaces as &#x20; in raw markdown)
     const sanitized = content.replace(/&#x20;/g, ' ').replace(/\\_/g, '_');
-    // Replace @N_xxx / [[N_xxx]] with resolved person names (or strip if resolver unavailable)
-    const withNames = sanitized
-        .replace(/@N_[a-zA-Z0-9_-]+/g, (match) => {
-            const personId = match.slice(1);
-            return resolvePersonName ? resolvePersonName(personId) : '';
-        })
-        .replace(/\[\[N_[a-zA-Z0-9_-]+\]\]/g, (match) => {
-            const personId = match.slice(2, -2);
-            return resolvePersonName ? resolvePersonName(personId) : '';
-        });
+    // Replace @N_xxx / [[N_xxx]] (escaped or not) with resolved person names (or strip if resolver unavailable)
+    const withNames = replaceMentions(sanitized, personId => (resolvePersonName ? resolvePersonName(personId) : ''));
     // Strip markdown formatting to produce plain text
     const bodyText = withNames
         .replace(/<[^>]+>/g, '')                       // HTML tags (e.g. <br />, <p>)
@@ -134,11 +127,15 @@ function guestStoryMetadata<M extends { people: string[]; assets: string[] }>(me
     return { ...metadata, people: visiblePeople(metadata.people, view), assets: visibleFiles(metadata.assets, view) };
 }
 
-/** Build a person-name resolver from the in-memory graph. */
-function makePersonNameResolver(graphEngine: AppInstance['appServices']['graphEngine']): (id: string) => string {
+/** Build a person-name resolver from the in-memory graph. For a guest (`view` given), a
+ *  private person is the placeholder name, never their own (§6.14). */
+function makePersonNameResolver(
+    graphEngine: AppInstance['appServices']['graphEngine'],
+    view: PrivacyView | null,
+): (id: string) => string {
     const graph = graphEngine.getGraph();
     return (personId: string) => {
-        if (personId === PRIVATE_PERSON_ID) return PRIVATE_PERSON_NAME;
+        if (personId === PRIVATE_PERSON_ID || view?.people.has(personId)) return PRIVATE_PERSON_NAME;
         const nodeAttrs = graph.hasNode(personId) ? graph.getNodeAttributes(personId) : null;
         const slim = nodeAttrs?.data as SlimPerson | undefined;
         if (!slim?.names?.[0]) return personId;
@@ -195,8 +192,8 @@ export async function storiesRoutes(server: FastifyInstance) {
         }
 
         // A guest sees no private story, and public ones without private people (§6.14)
-        const view = isGuest(request) ? privacyView(graphEngine.getGraph()) : null;
-        const resolvePersonName = makePersonNameResolver(graphEngine);
+        const view = isGuest(request) ? guestPrivacyView(graphEngine) : null;
+        const resolvePersonName = makePersonNameResolver(graphEngine, view);
         let feedItems: StoryFeedItem[] = [];
         for (const file of files) {
             try {
@@ -291,7 +288,7 @@ export async function storiesRoutes(server: FastifyInstance) {
             if (isGuest(request)) {
                 // A private story is not found; a public one loses its private people (§6.14)
                 if (story.metadata.private) return reply.status(404).send(STORY_NOT_FOUND);
-                const view = privacyView(graphEngine.getGraph());
+                const view = guestPrivacyView(graphEngine);
                 const content = redactMentions(story.content, view);
                 return {
                     ...story,

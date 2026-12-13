@@ -74,6 +74,21 @@ test.describe('Guest mode', () => {
         await expect(page.getByText('Sign in to see settings')).toBeVisible();
     });
 
+    test('an ended session asks to sign in, and continuing as a guest clears it', async ({ browser, page, context }) => {
+        await setGuestAccess(browser, true);
+        // A session cookie that no longer works (expired, password changed, user removed)
+        await context.addCookies([{ name: 'token', value: 'an-expired-session', url: AUTH_BASE }]);
+
+        await page.goto('/people');
+        await expect(page.getByRole('heading', { name: 'Sign in to LegacyGraph' })).toBeVisible();
+        await page.getByRole('button', { name: 'Continue as guest' }).click();
+
+        // The stale cookie is gone, so the guest view works instead of failing with 401s
+        await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+        await expect(page.getByText('Graph Parent').first()).toBeVisible();
+        expect((await context.cookies(AUTH_BASE)).find(c => c.name === 'token')).toBeUndefined();
+    });
+
     test('signed-in users still see the private person, marked private', async ({ browser, page }) => {
         await setGuestAccess(browser, true);
         await setChildPrivate(browser, true);

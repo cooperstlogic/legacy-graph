@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { installUnauthorizedReporting, useSession, SESSION_QUERY_KEY } from '@/shared/api/auth';
+import { authGateView, installUnauthorizedReporting, useLogout, useSession, SESSION_QUERY_KEY } from '@/shared/api/auth';
 import { toast } from 'sonner';
 import { LoginPage } from './LoginPage';
 import { useLoginRequest } from '@/shared/store/loginRequest';
@@ -17,6 +17,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const queryClient = useQueryClient();
     const session = useSession();
     const { requested: loginRequested, dismiss } = useLoginRequest();
+    const logout = useLogout();
 
     useEffect(() => {
         if (reportingInstalled) return;
@@ -34,9 +35,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (session.isPending) return null;
     // If the check itself fails (server down), fall through to the app, whose own
     // error states explain it; a real 401 is still caught on the next request.
-    if (session.data?.authEnabled && !session.data.username) {
-        const guestAccess = session.data.guestAccess === true;
-        if (!guestAccess || loginRequested) return <LoginPage onContinueAsGuest={guestAccess ? dismiss : undefined} />;
+    const view = authGateView(session.data, loginRequested);
+    if (view === 'login') return <LoginPage />;
+    if (view === 'login-or-guest') {
+        // An ended session's cookie would make every guest request a 401: sign out first,
+        // which clears it, and the session check then comes back as a guest's.
+        const continueAsGuest = session.data?.sessionExpired
+            ? () => { dismiss(); logout.mutate(); }
+            : dismiss;
+        return <LoginPage onContinueAsGuest={continueAsGuest} />;
     }
     return <>{children}</>;
 }

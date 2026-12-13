@@ -11,7 +11,7 @@ import { loadAssetIndex, saveAssetIndex, removeAssetEntries, upsertAssetEntry, e
 import { storiesUsingAsset, removeInlineAsset } from '../../core/assetRefs';
 import type { Place } from '../../schemas/PlaceSchema';
 import { safeChildPath } from '../../core/safePath';
-import { isGuest, privacyView } from '../../core/privacy';
+import { isGuest, guestPrivacyView } from '../../core/privacy';
 import { contentVersion } from '../../core/EditCoordinator';
 import { PERSON_FILE_UNREADABLE, loadFullPerson, personKey, requestUsername, setVersionHeaders, storyKey, writePersonFile } from '../versioning';
 
@@ -63,7 +63,7 @@ export async function assetsRoutes(server: FastifyInstance) {
         await fs.mkdir(assetsDir, { recursive: true });
 
         // A guest sees no file linked to a private person or story, and no private person (§6.14)
-        const view = isGuest(request) ? privacyView(graphEngine.getGraph()) : null;
+        const view = isGuest(request) ? guestPrivacyView(graphEngine) : null;
 
         let filenames: string[];
         try {

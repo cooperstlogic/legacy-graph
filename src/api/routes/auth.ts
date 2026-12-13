@@ -60,7 +60,7 @@ export async function authRoutes(server: FastifyInstance) {
     // Public: lets the client decide whether to show the login page.
     server.get('/api/auth/session', async (request) => {
         // Auth off: no logins, and everyone can do everything.
-        if (!authStore) return { authEnabled: false, username: null, role: 'admin', guestAccess: false };
+        if (!authStore) return { authEnabled: false, username: null, role: 'admin', guestAccess: false, sessionExpired: false };
         await authStore.refresh();
         const token = request.cookies?.token;
         const user = token ? verifyToken(authStore.config, token) : null;
@@ -69,6 +69,10 @@ export async function authRoutes(server: FastifyInstance) {
             username: user?.username ?? null,
             role: user ? userRole(user) : null,
             guestAccess: authStore.config.guest_access === true,
+            // A cookie that no longer works (expired, password changed, user removed). Every
+            // guarded request with it gets 401, so the client must ask to sign in (or clear it
+            // by signing out, to continue as a guest) rather than show the guest view (§6.14).
+            sessionExpired: !!token && !user,
         };
     });
 

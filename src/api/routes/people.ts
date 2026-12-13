@@ -19,7 +19,7 @@ import {
 import { setOperationHint, type OperationHint } from '../../core/writeContext';
 import { fileHistory, parsePage } from '../../core/GitHistory';
 import { RepoChangedError, REPO_RESTORED } from '../../core/TransactionManager';
-import { hiddenStoryNodes, isGuest, privacyView, redactPersonBody, visibleFiles } from '../../core/privacy';
+import { hiddenStoryNodes, isGuest, guestPrivacyView, redactPersonBody, visibleFiles } from '../../core/privacy';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.heif', '.tiff', '.tif', '.svg']);
 const ALLOWED_EXTS = new Set([...IMAGE_EXTS, '.pdf', '.txt', '.md']);
@@ -104,7 +104,7 @@ export async function peopleRoutes(server: FastifyInstance) {
 
         const people: PersonListItem[] = [];
         // A guest sees no private person, and no file linked to one (§6.14)
-        const view = isGuest(request) ? privacyView(graph) : null;
+        const view = isGuest(request) ? guestPrivacyView(graphEngine) : null;
 
         graph.forEachNode((nodeId, attributes) => {
             if (attributes.type === 'person') {
@@ -156,7 +156,7 @@ export async function peopleRoutes(server: FastifyInstance) {
         const { timeline_limit: limitStr, timeline_offset: offsetStr } = request.query;
         const graph = graphEngine.getGraph();
         // A guest gets a private person's 404 exactly as for an unknown id (§6.14)
-        const view = isGuest(request) ? privacyView(graph) : null;
+        const view = isGuest(request) ? guestPrivacyView(graphEngine) : null;
         const hiddenStories = view ? hiddenStoryNodes(view) : undefined;
 
         if (!graph.hasNode(id) || view?.people.has(id)) {
