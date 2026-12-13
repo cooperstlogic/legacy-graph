@@ -220,6 +220,8 @@ folder: on first start the server creates `people/`, `stories/`, `assets/` and `
 starts a git repository on `main` if the folder has none, since every edit is committed there.
 
 Point `DATA_DIR` at an existing tree instead to load it as-is; an existing repository is left alone.
+The repository must be the data folder itself: a data folder inside another repository gets its
+own, which the outer one then sees as an embedded repository and does not back up.
 
 ### Generate a demo dataset
 

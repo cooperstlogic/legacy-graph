@@ -4,7 +4,9 @@
 # check, signs in, saves a person, and checks the edit is committed to a new repository on
 # main, including after `docker stop` (graceful shutdown flushes pending commits).
 #
-# Usage: scripts/docker-smoke.sh [image]   (default legacy-graph:smoke, built if missing)
+# Usage: scripts/docker-smoke.sh [image]
+#   With an image (as CI passes the one it just built), tests that image. Without one, builds
+#   legacy-graph:smoke from this working tree first, so a local run never tests stale code.
 set -euo pipefail
 
 IMAGE="${1:-legacy-graph:smoke}"
@@ -26,8 +28,8 @@ fail() {
     exit 1
 }
 
-if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-    docker build -t "$IMAGE" "$(dirname "$0")/.."
+if [ $# -eq 0 ]; then
+    docker build -q -t "$IMAGE" "$(dirname "$0")/.." >/dev/null
 fi
 
 USER_ARGS=(--user "$(id -u):$(id -g)" -v "$DATA:/data")

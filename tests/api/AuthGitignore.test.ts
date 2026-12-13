@@ -50,8 +50,8 @@ describe('auth.yaml .gitignore entry at startup', () => {
 
     const writeAuth = () => fs.writeFileSync(path.join(dataDir, '_meta', 'auth.yaml'), yaml.dump(AUTH));
 
-    async function boot() {
-        const server = await createServer({ logger: false, dataDir });
+    async function boot(options: { initRepo?: boolean } = {}) {
+        const server = await createServer({ logger: false, dataDir, ...options });
         await server.close();
     }
 
@@ -173,8 +173,10 @@ describe('auth.yaml .gitignore entry at startup', () => {
         fs.rmSync(path.join(dataDir, '.git'), { recursive: true, force: true });
         writeAuth();
 
-        await boot();
+        // A server starts a repository in a folder without one (§7.4) unless told not to
+        await boot({ initRepo: false });
 
+        expect(fs.existsSync(path.join(dataDir, '.git'))).toBe(false);
         expect(fs.readFileSync(path.join(dataDir, '.gitignore'), 'utf-8')).toBe('_meta/auth.yaml\n');
     });
 });
