@@ -49,14 +49,19 @@ describe.skipIf(!ZSH)('backup/install.sh', () => {
     const linuxLog = () => path.join(home, '.local/state/legacy-graph/backup.log');
     const plist = () => path.join(home, 'Library/LaunchAgents/com.legacygraph.backup.plist');
 
-    /** Links every tool in the system folders except the stubbed ones. */
+    /**
+     * Links every tool in the system folders except the stubbed ones. Names are tracked, not
+     * checked with existsSync: that follows links, so a dangling one (Ubuntu ships some, and
+     * its /bin is /usr/bin, listing each name twice) would be linked a second time (EEXIST).
+     */
     function linkSystemTools() {
+        const linked = new Set(STUBBED);
         for (const dir of ['/bin', '/usr/bin', '/usr/sbin', '/sbin']) {
             if (!existsSync(dir)) continue;
             for (const name of readdirSync(dir)) {
-                const target = path.join(sys, name);
-                if (STUBBED.includes(name) || existsSync(target)) continue;
-                symlinkSync(path.join(dir, name), target);
+                if (linked.has(name)) continue;
+                linked.add(name);
+                symlinkSync(path.join(dir, name), path.join(sys, name));
             }
         }
     }
