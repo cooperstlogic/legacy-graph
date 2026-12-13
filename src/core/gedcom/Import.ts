@@ -269,7 +269,8 @@ export class GedcomReader {
         // Simple event tags: GEDCOM tag -> LegacyGraph event type
         const simpleEventTags: Record<string, string> = {
             'BIRT': 'birth', 'DEAT': 'death', 'CHR': 'baptism', 'BURI': 'burial',
-            'RESI': 'residence', 'EMIG': 'emigration', 'IMMI': 'immigration', 'ADOP': 'adoption'
+            'RESI': 'residence', 'EMIG': 'emigration', 'IMMI': 'immigration', 'ADOP': 'adoption',
+            'CENS': 'census'
         };
 
         const ignoredTags = new Set(['NAME', 'SEX', 'FAMC', 'FAMS', 'SOUR', 'OBJE', 'CHAN', 'SUBM']);
@@ -303,6 +304,20 @@ export class GedcomReader {
                     assets: [],
                     ...(addr ? { site_name: addr } : {})
                 });
+            } else if (child.tag === 'EDUC') {
+                // Education: the value describes it; kept as the institution (required by the schema)
+                const rawDate = this.getChildValue(child, 'DATE') || "";
+                const place = this.getChildValue(child, 'PLAC') || "";
+                const addr = this.getChildValue(child, 'ADDR') || "";
+                p.events.push({
+                    id: crypto.randomUUID(),
+                    type: 'education',
+                    institution: child.value || "",
+                    ...dateFields(rawDate),
+                    location: placeFromString(place),
+                    assets: [],
+                    ...(addr ? { site_name: addr } : {})
+                });
             } else if (child.tag === 'EVEN') {
                 // Generic event: TYPE subtag gives the title
                 const title = this.getChildValue(child, 'TYPE') || child.value || "";
@@ -328,6 +343,9 @@ export class GedcomReader {
                 if (noteText) {
                     p.scrapbook_md += (p.scrapbook_md ? "\n\n" : "") + noteText;
                 }
+            } else if (child.tag === 'RESN' && child.value?.trim().toLowerCase() === 'privacy') {
+                // Restriction notice: "privacy" is LegacyGraph's private flag (§5.3 export)
+                p.private = true;
             } else if (!ignoredTags.has(child.tag)) {
                 // Capture unrecognised attributes in the loss-prevention bucket
                 if (p._gedcom) {

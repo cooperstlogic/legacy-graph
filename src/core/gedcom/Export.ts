@@ -1,295 +1,236 @@
+// GEDCOM 5.5.1 export (SPECIFICATION.md §4.3; what is and is not exported: §5.3 GET /api/export/gedcom)
 import { Person } from '../../schemas/PersonSchema';
+
+type Event = Person['events'][number];
+
+export interface FamilyEvent {
+    date: string;
+    location: string;
+    site_name?: string;
+}
 
 export interface FamilyRecord {
     id: string;
     husband?: string;
     wife?: string;
     children: string[];
-    marriage?: {
-        date: string;
-        location: string;
-        site_name?: string;
-    };
+    marriage?: FamilyEvent;
+    divorce?: FamilyEvent;
+}
+
+/** Longest value put on one line before the rest moves to `CONC` lines (GEDCOM lines ≤ 255). */
+const MAX_VALUE_LENGTH = 200;
+
+/** Events written as `1 <TAG>` on the individual. */
+const EVENT_TAGS: Record<string, string> = {
+    birth: 'BIRT',
+    death: 'DEAT',
+    baptism: 'CHR',
+    burial: 'BURI',
+    census: 'CENS',
+    residence: 'RESI',
+    occupation: 'OCCU',
+    education: 'EDUC',
+    emigration: 'EMIG',
+    immigration: 'IMMI',
+    adoption: 'ADOP',
+};
+
+/** Events written as `1 EVEN` + `2 TYPE <title>`. */
+const EVEN_TYPES: Record<string, string> = {
+    engagement: 'Engagement',
+    military_service: 'Military Service',
+};
+
+/**
+ * Push `<level> <tag> <value>`, continuing line breaks on `CONT` lines and long lines on
+ * `CONC` lines one level down, so no line exceeds GEDCOM's length limit.
+ */
+export function pushValue(lines: string[], level: number, tag: string, value: string): void {
+    const sub = level + 1;
+    value.split(/\r\n|\r|\n/).forEach((text, index) => {
+        const chunks: string[] = [];
+        let start = 0;
+        do {
+            let end = Math.min(start + MAX_VALUE_LENGTH, text.length);
+            // Never split next to a space: readers may trim line values
+            while (end < text.length && end > start + 1 && (text[end - 1] === ' ' || text[end] === ' ')) end--;
+            chunks.push(text.slice(start, end));
+            start = end;
+        } while (start < text.length);
+        chunks.forEach((chunk, c) => {
+            const head = index === 0 && c === 0 ? `${level} ${tag}` : c === 0 ? `${sub} CONT` : `${sub} CONC`;
+            lines.push(chunk ? `${head} ${chunk}` : head);
+        });
+    });
 }
 
 export class GedcomExporter {
-    
+
     /**
      * Exports an array of Person objects to a valid GEDCOM 5.5.1 string.
      */
     public exportPeople(people: Person[]): string {
-        const lines: string[] = [];
-        
-        // Header
-        lines.push("0 HEAD");
-        lines.push("1 SOUR LegacyGraph");
-        lines.push("2 VERS 1.0.0");
-        lines.push("2 NAME LegacyGraph");
-        lines.push("1 GEDC");
-        lines.push("2 VERS 5.5.1");
-        lines.push("2 FORM LINEAGE-LINKED");
-        lines.push("1 CHAR UTF-8");
-        lines.push("1 DATE " + new Date().toISOString().split('T')[0]);
-        
-        // Individual Records
-        people.forEach(person => {
-            this.exportIndividual(person, lines);
-        });
-        
-        // Family Records
-        const families = this.buildFamilyRecords(people);
-        families.forEach(family => {
-            this.exportFamily(family, lines);
-        });
-        
-        // Trailer
-        lines.push("0 TRLR");
-        
+        const lines: string[] = [
+            '0 HEAD',
+            '1 SOUR LegacyGraph',
+            '2 VERS 1.0.0',
+            '2 NAME LegacyGraph',
+            '1 GEDC',
+            '2 VERS 5.5.1',
+            '2 FORM LINEAGE-LINKED',
+            '1 CHAR UTF-8',
+            '1 DATE ' + new Date().toISOString().split('T')[0],
+        ];
+
+        for (const person of people) this.exportIndividual(person, lines);
+        for (const family of this.buildFamilyRecords(people)) this.exportFamily(family, lines);
+
+        lines.push('0 TRLR');
         return lines.join('\n');
     }
-    
+
+    private pushPlace(lines: string[], event: Event): void {
+        if (event.date) lines.push(`2 DATE ${event.date}`);
+        if (event.location?.name) lines.push(`2 PLAC ${event.location.name}`);
+        if (event.site_name) lines.push(`2 ADDR ${event.site_name}`);
+    }
+
     private exportIndividual(person: Person, lines: string[]): void {
         lines.push(`0 @${person.id}@ INDI`);
-        
-        // Name
+
         const primaryName = person.names.find(n => n.primary) || person.names[0];
         if (primaryName) {
-            const nameStr = `${primaryName.first} /${primaryName.last}/`;
-            lines.push(`1 NAME ${nameStr}`);
-            if (primaryName.nickname) {
-                lines.push(`2 NICK ${primaryName.nickname}`);
-            }
+            lines.push(`1 NAME ${primaryName.first} /${primaryName.last}/`);
+            if (primaryName.nickname) lines.push(`2 NICK ${primaryName.nickname}`);
         }
-        
-        // Sex
+
         lines.push(`1 SEX ${person.sex}`);
-        
-        // Events (non-marriage)
-        const eventMapping: Record<string, string> = {
-            'birth': 'BIRT',
-            'death': 'DEAT',
-            'baptism': 'CHR',
-            'burial': 'BURI',
-            'census': 'CENS',
-            'residence': 'RESI',
-            'occupation': 'OCCU',
-            'education': 'EDUC',
-            'emigration': 'EMIG',
-            'immigration': 'IMMI',
-            'adoption': 'ADOP'
-        };
-        
-        person.events.forEach(event => {
-            if (event.type === 'marriage' || event.type === 'divorce') {
-                // Handled in FAM records
-                return;
-            }
-            
-            const tag = eventMapping[event.type];
+        if (person.private === true) lines.push('1 RESN privacy');
+
+        for (const event of person.events) {
+            // Marriages and divorces are written on the family (FAM) records
+            if (event.type === 'marriage' || event.type === 'divorce') continue;
+
+            const tag = EVENT_TAGS[event.type];
             if (tag) {
-                lines.push(`1 ${tag}`);
-                if (event.date) {
-                    lines.push(`2 DATE ${event.date}`);
+                // OCCU's value is the occupation and EDUC's the education: import reads them
+                // back as the title and the institution
+                const value = event.type === 'occupation' && 'title' in event ? event.title
+                    : event.type === 'education' && 'institution' in event ? event.institution : '';
+                lines.push(value ? `1 ${tag} ${value}` : `1 ${tag}`);
+                this.pushPlace(lines, event);
+                if (event.type === 'death' && 'cause' in event && event.cause) lines.push(`2 CAUS ${event.cause}`);
+                if (event.type === 'occupation' && 'organization' in event && event.organization) {
+                    lines.push(`2 NOTE Organization: ${event.organization}`);
                 }
-                if (event.location?.name) {
-                    lines.push(`2 PLAC ${event.location.name}`);
+                if (event.type === 'education' && 'degree' in event && event.degree) {
+                    lines.push(`2 NOTE Degree: ${event.degree}`);
                 }
-                if (event.site_name) {
-                    lines.push(`2 ADDR ${event.site_name}`);
+            } else if (EVEN_TYPES[event.type]) {
+                lines.push('1 EVEN');
+                lines.push(`2 TYPE ${EVEN_TYPES[event.type]}`);
+                this.pushPlace(lines, event);
+                if (event.type === 'military_service') {
+                    if ('branch' in event && event.branch) lines.push(`2 NOTE Branch: ${event.branch}`);
+                    if ('rank' in event && event.rank) lines.push(`2 NOTE Rank: ${event.rank}`);
                 }
-
-                // Death cause
-                if (event.type === 'death' && 'cause' in event && event.cause) {
-                    lines.push(`2 CAUS ${event.cause}`);
-                }
-                
-                // Occupation details
-                if (event.type === 'occupation') {
-                    if ('title' in event && event.title) {
-                        lines.push(`2 NOTE Title: ${event.title}`);
-                    }
-                    if ('organization' in event && event.organization) {
-                        lines.push(`2 NOTE Organization: ${event.organization}`);
-                    }
-                }
-                
-                // Education details
-                if (event.type === 'education') {
-                    if ('institution' in event && event.institution) {
-                        lines.push(`2 NOTE Institution: ${event.institution}`);
-                    }
-                    if ('degree' in event && event.degree) {
-                        lines.push(`2 NOTE Degree: ${event.degree}`);
-                    }
-                }
-            } else if (event.type === 'engagement') {
-                lines.push(`1 EVEN`);
-                lines.push(`2 TYPE Engagement`);
-                if (event.date) lines.push(`2 DATE ${event.date}`);
-                if (event.location?.name) lines.push(`2 PLAC ${event.location.name}`);
-                if (event.site_name) lines.push(`2 ADDR ${event.site_name}`);
-            } else if (event.type === 'military_service') {
-                lines.push(`1 EVEN`);
-                lines.push(`2 TYPE Military Service`);
-                if (event.date) lines.push(`2 DATE ${event.date}`);
-                if (event.location?.name) lines.push(`2 PLAC ${event.location.name}`);
-                if (event.site_name) lines.push(`2 ADDR ${event.site_name}`);
-                if ('branch' in event && event.branch) lines.push(`2 NOTE Branch: ${event.branch}`);
-                if ('rank' in event && event.rank) lines.push(`2 NOTE Rank: ${event.rank}`);
             } else if (event.type === 'generic') {
-                // Generic events as EVEN
-                lines.push(`1 EVEN`);
-                if ('title' in event && event.title) {
-                    lines.push(`2 TYPE ${event.title}`);
-                }
-                if (event.date) {
-                    lines.push(`2 DATE ${event.date}`);
-                }
-                if (event.location?.name) {
-                    lines.push(`2 PLAC ${event.location.name}`);
-                }
-                if (event.site_name) {
-                    lines.push(`2 ADDR ${event.site_name}`);
-                }
+                lines.push('1 EVEN');
+                if ('title' in event && event.title) lines.push(`2 TYPE ${event.title}`);
+                this.pushPlace(lines, event);
             }
-        });
+        }
 
-        // Scrapbook as NOTE
         if (person.scrapbook_md && person.scrapbook_md.trim()) {
-            lines.push(`1 NOTE ${person.scrapbook_md.trim()}`);
+            pushValue(lines, 1, 'NOTE', person.scrapbook_md.trim());
         }
-        
-        // Re-emit preserved _gedcom tags
+
+        // Re-emit preserved _gedcom tags (RESN is already written for a private person)
         if (person._gedcom) {
-            Object.entries(person._gedcom).forEach(([tag, value]) => {
-                if (value !== undefined && value !== null) {
-                    lines.push(`1 ${tag} ${value}`);
-                }
-            });
+            for (const [tag, value] of Object.entries(person._gedcom)) {
+                if (value === undefined || value === null) continue;
+                if (tag === 'RESN' && person.private === true) continue;
+                pushValue(lines, 1, tag, String(value));
+            }
         }
-        
-        // Family links (references to FAM records)
-        // These will be generated when we export FAM records
-        // For now, we'll add FAMC (child) and FAMS (spouse) refs in the FAM export phase
     }
-    
+
+    /**
+     * One family per pair of parents and per couple with marriage/divorce events, merged
+     * when they are the same pair. Linear: people and families are looked up by id/key.
+     */
     private buildFamilyRecords(people: Person[]): FamilyRecord[] {
+        const sexById = new Map(people.map(p => [p.id, p.sex]));
         const families: FamilyRecord[] = [];
-        const familyMap = new Map<string, FamilyRecord>();
-        
-        // Pass 1: Build parent-child families
-        people.forEach(person => {
-            if (person.relationships.parents.length > 0) {
-                // Find or create a family for this person's parents
-                const parents = person.relationships.parents;
-                const father = parents.find(p => {
-                    const parent = people.find(x => x.id === p.id);
-                    return parent?.sex === 'M';
-                });
-                const mother = parents.find(p => {
-                    const parent = people.find(x => x.id === p.id);
-                    return parent?.sex === 'F';
-                });
-                
-                const familyKey = `${father?.id || 'none'}_${mother?.id || 'none'}`;
-                
-                let family = familyMap.get(familyKey);
-                if (!family) {
-                    family = {
-                        id: `F${Math.random().toString(36).substring(2, 9)}`,
-                        husband: father?.id,
-                        wife: mother?.id,
-                        children: []
+        const familyByKey = new Map<string, FamilyRecord>();
+
+        /** HUSB/WIFE for a pair: male → HUSB, female → WIFE, anyone else the free slot. */
+        const slots = (ids: string[]): { husband?: string; wife?: string } => {
+            const sorted = [...ids].sort();
+            let husband = sorted.find(id => sexById.get(id) === 'M');
+            let wife = sorted.find(id => sexById.get(id) === 'F');
+            for (const id of sorted) {
+                if (id === husband || id === wife) continue;
+                if (!husband) husband = id;
+                else if (!wife) wife = id;
+            }
+            return { husband, wife };
+        };
+
+        const familyFor = (ids: string[]): FamilyRecord => {
+            const key = [...new Set(ids)].sort().join('\u0000');
+            let family = familyByKey.get(key);
+            if (!family) {
+                family = { id: `F${families.length + 1}`, ...slots([...new Set(ids)]), children: [] };
+                familyByKey.set(key, family);
+                families.push(family);
+            }
+            return family;
+        };
+
+        for (const person of people) {
+            // Up to two parents per family record (GEDCOM has HUSB and WIFE only)
+            const parentIds = [...new Set(person.relationships.parents.map(p => p.id))].slice(0, 2);
+            if (parentIds.length === 0) continue;
+            const family = familyFor(parentIds);
+            if (!family.children.includes(person.id)) family.children.push(person.id);
+        }
+
+        for (const person of people) {
+            for (const event of person.events) {
+                if (event.type !== 'marriage' && event.type !== 'divorce') continue;
+                if (!('partner_id' in event) || !event.partner_id || event.partner_id === person.id) continue;
+                const family = familyFor([person.id, event.partner_id]);
+                const field = event.type === 'marriage' ? 'marriage' : 'divorce';
+                // Both partners usually hold the event: the first one written wins
+                if (!family[field]) {
+                    family[field] = {
+                        date: event.date || '',
+                        location: event.location?.name || '',
+                        site_name: event.site_name || '',
                     };
-                    familyMap.set(familyKey, family);
-                    families.push(family);
-                }
-                
-                if (!family.children.includes(person.id)) {
-                    family.children.push(person.id);
                 }
             }
-        });
-        
-        // Pass 2: Add marriage events to families or create new ones
-        const processedMarriages = new Set<string>();
-        
-        people.forEach(person => {
-            person.events.forEach(event => {
-                if (event.type === 'marriage' && 'partner_id' in event && event.partner_id) {
-                    const partnerId = event.partner_id;
-                    
-                    // Create a unique key for this marriage (sorted to avoid duplicates)
-                    const marriageKey = [person.id, partnerId].sort().join('_');
-                    
-                    if (processedMarriages.has(marriageKey)) {
-                        return; // Already processed
-                    }
-                    processedMarriages.add(marriageKey);
-                    
-                    // Find if there's already a family for these parents
-                    const husband = person.sex === 'M' ? person.id : partnerId;
-                    const wife = person.sex === 'F' ? person.id : partnerId;
-                    
-                    const familyKey = `${husband}_${wife}`;
-                    const existing = familyMap.get(familyKey);
+        }
 
-                    if (!existing) {
-                        // Create new family record
-                        const family: FamilyRecord = {
-                            id: `F${Math.random().toString(36).substring(2, 9)}`,
-                            husband: husband,
-                            wife: wife,
-                            children: [],
-                            marriage: {
-                                date: event.date || '',
-                                location: event.location?.name || '',
-                                site_name: event.site_name || ''
-                            }
-                        };
-                        familyMap.set(familyKey, family);
-                        families.push(family);
-                    } else if (!existing.marriage) {
-                        // Add marriage data to existing family
-                        existing.marriage = {
-                            date: event.date || '',
-                            location: event.location?.name || '',
-                            site_name: event.site_name || ''
-                        };
-                    }
-                }
-            });
-        });
-        
         return families;
     }
-    
+
+    private exportFamilyEvent(tag: string, event: FamilyEvent | undefined, lines: string[]): void {
+        if (!event) return;
+        lines.push(`1 ${tag}`);
+        if (event.date) lines.push(`2 DATE ${event.date}`);
+        if (event.location) lines.push(`2 PLAC ${event.location}`);
+        if (event.site_name) lines.push(`2 ADDR ${event.site_name}`);
+    }
+
     private exportFamily(family: FamilyRecord, lines: string[]): void {
         lines.push(`0 @${family.id}@ FAM`);
-        
-        if (family.husband) {
-            lines.push(`1 HUSB @${family.husband}@`);
-        }
-        
-        if (family.wife) {
-            lines.push(`1 WIFE @${family.wife}@`);
-        }
-        
-        if (family.marriage) {
-            lines.push(`1 MARR`);
-            if (family.marriage.date) {
-                lines.push(`2 DATE ${family.marriage.date}`);
-            }
-            if (family.marriage.location) {
-                lines.push(`2 PLAC ${family.marriage.location}`);
-            }
-            if (family.marriage.site_name) {
-                lines.push(`2 ADDR ${family.marriage.site_name}`);
-            }
-        }
-        
-        family.children.forEach(childId => {
-            lines.push(`1 CHIL @${childId}@`);
-        });
+        if (family.husband) lines.push(`1 HUSB @${family.husband}@`);
+        if (family.wife) lines.push(`1 WIFE @${family.wife}@`);
+        this.exportFamilyEvent('MARR', family.marriage, lines);
+        this.exportFamilyEvent('DIV', family.divorce, lines);
+        for (const childId of family.children) lines.push(`1 CHIL @${childId}@`);
     }
 }

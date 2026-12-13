@@ -1,7 +1,8 @@
 # Shared multi-user instances: status
 
-Phase 5.9 ("Shared Multi-User Instances" in PROGRESS.md) is complete. The steps of the earlier
-handoff landed as stacked branches, one per step:
+Phase 5.9 ("Shared Multi-User Instances" in PROGRESS.md) is complete, and so are the items it
+left open (author in the git log UI, Phase 5.6 private people and guest mode, the backup restore
+procedure). The steps landed as stacked branches, one per step:
 
 1. Bugs found during PR #167: batch geocode apply mutating the graph before writing, and story
    edits typed during an auto-save never being saved (`fix/pr167-data-bugs`).
@@ -12,17 +13,6 @@ handoff landed as stacked branches, one per step:
 
 See SPECIFICATION.md §7.1 (Commit Author) and §7.3 (Roles, Session revocation, User management).
 
-## Still open
-
-Verified while finishing 5.9 (also in PROGRESS.md):
-
-- **Author in the git log UI** waits for Phase 5.8, which builds the Settings history log and
-  the person History tab.
-- **Phase 5.6** (private persons, guest mode).
-- ~~**Backups**: restore procedure undocumented~~ — documented in the README.
-
-Resolved since: editors could already only detach story media (deleting the files is admin-only,
-see SPECIFICATION.md §7.3); `PUT /api/people/:id` and every other person write now write the
-schema-parsed person; and saving an event during or right after an upload to it no longer drops
-the upload's link (the dialog waits for the upload, and the cache gets the upload's events; see
-Known Bugs in PROGRESS.md).
+Nothing for shared instances is tracked here any more. Open work, including what touches shared
+instances ("Living Surname" for guests, Linux backup scheduling), is in PROGRESS.md under
+Remaining Work.

@@ -15,8 +15,10 @@ import {
     CommandItem,
     CommandSeparator,
 } from '@/shared/ui/command';
-import { Users, BookOpen, MapPin, ArrowRight, Globe } from 'lucide-react';
+import { Users, BookOpen, MapPin, ArrowRight, Globe, Download } from 'lucide-react';
 import { useFocalStore } from '@/shared/store/focalStore';
+import { usePermissions } from '@/shared/api/auth';
+import { useGedcomExport } from '@/shared/lib/useGedcomExport';
 
 function useDebounce<T>(value: T, delay: number): T {
     const [debouncedValue, setDebouncedValue] = useState(value);
@@ -33,6 +35,8 @@ export function CommandPalette() {
     const debouncedQuery = useDebounce(query, 300);
     const navigate = useNavigate();
     const focalPersonId = useFocalStore((s) => s.focalPersonId);
+    const { canExport } = usePermissions();
+    const { exportGedcom } = useGedcomExport();
 
     const { data, isLoading } = useSearch(debouncedQuery, { limit: 20 });
 
@@ -118,6 +122,19 @@ export function CommandPalette() {
                                 >
                                     <Globe className="h-5 w-5 text-muted-foreground shrink-0" />
                                     <span>Show focal lineage on Map</span>
+                                </CommandItem>
+                            )}
+                            {canExport && (
+                                <CommandItem
+                                    value="action-export-gedcom"
+                                    onSelect={() => {
+                                        setSearchOpen(false);
+                                        void exportGedcom();
+                                    }}
+                                    className="flex items-center gap-3 py-2"
+                                >
+                                    <Download className="h-5 w-5 text-muted-foreground shrink-0" />
+                                    <span>Export GEDCOM</span>
                                 </CommandItem>
                             )}
                         </CommandGroup>

@@ -42,14 +42,16 @@ export interface Permissions {
     canEdit: boolean;
     /** Replace import, rebuild, delete people, delete asset files. */
     isAdmin: boolean;
+    /** Download the tree as GEDCOM: every signed-in role, never a guest (§5.3). */
+    canExport: boolean;
 }
 
 /** What the UI offers. The server enforces roles regardless, so an unknown session
  *  (the check failed) shows everything and any refusal comes back as a 403 toast. */
 export function permissionsFor(session: Session | undefined): Permissions {
-    if (isGuestSession(session)) return { canEdit: false, isAdmin: false };
+    if (isGuestSession(session)) return { canEdit: false, isAdmin: false, canExport: false };
     const role = session?.role ?? 'admin';
-    return { canEdit: role !== 'viewer', isAdmin: role === 'admin' };
+    return { canEdit: role !== 'viewer', isAdmin: role === 'admin', canExport: true };
 }
 
 export function usePermissions(): Permissions {
