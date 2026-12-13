@@ -2,7 +2,7 @@
  * backup/backup.sh: pushes the data repository to its backup remote.
  *
  * Runs the real script against a temporary data repository and a bare remote. The script is
- * zsh (it runs as a macOS LaunchAgent), so these tests are skipped where zsh is missing.
+ * zsh (scheduled by backup/install.sh), so these tests are skipped where zsh is missing.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -262,6 +262,31 @@ describe.skipIf(!ZSH)('backup/backup.sh', () => {
         expect(status, output).toBe(0);
         expect(output).toMatch(/WARNING: .*auth\.yaml.*tracked.*rm --cached _meta\/auth\.yaml/);
         expect(output).not.toMatch(/not in the data folder's \.gitignore/);
+    });
+
+    it('names the log it was given in a failure message (LG_BACKUP_LOG)', () => {
+        writeFileSync(path.join(root, 'not-a-folder'), '');
+        const { status, output } = runBackup({
+            LG_BACKUP_LOCAL: path.join(root, 'not-a-folder'),
+            LG_BACKUP_LOG: '/var/log/custom-backup.log',
+        });
+        expect(status).toBe(1);
+        expect(output).toContain('a step failed, see /var/log/custom-backup.log');
+    });
+
+    it("names this platform's log by default (macOS ~/Library/Logs, else XDG state)", () => {
+        writeFileSync(path.join(root, 'not-a-folder'), '');
+        const home = path.join(root, 'home');
+        const { status, output } = runBackup({
+            LG_BACKUP_LOCAL: path.join(root, 'not-a-folder'),
+            HOME: home,
+            XDG_STATE_HOME: '',
+        });
+        expect(status).toBe(1);
+        const log = process.platform === 'darwin'
+            ? `${home}/Library/Logs/legacy-graph-backup.log`
+            : `${home}/.local/state/legacy-graph/backup.log`;
+        expect(output).toContain(`a step failed, see ${log}`);
     });
 
     it('fails when a branch on the remote has moved on (branches are never forced)', () => {

@@ -25,6 +25,7 @@
 | 6.1 | Self-hosting: backend serves the built client (`CLIENT_DIST`, SPA fallback, Vite `assetsDir: 'static'`); `HOST` (default `localhost`) and refusal to start on a non-loopback host without a login (`ALLOW_UNAUTHENTICATED` opt-out); CORS same-origin by default (`CORS_ORIGINS`); `Secure` cookie by request protocol; `GET /api/auth/session`; auth guard covers `/api/*` and `/assets/*` only. Client login page (`features/auth/`), session gate with 401 re-check, Sign out. `npm run auth:add-user`. `Dockerfile`, `compose.yaml` (127.0.0.1 port, Cloudflare Tunnel profile, fixed `TRUST_PROXY`), `.env.example`, `backup/` (nightly git push LaunchAgent). Tests: `tests/api/SelfHosting.test.ts`, `tests/core/authUsers.test.ts`, `client/src/shared/api/auth.test.ts`, `tests/e2e/self-hosted-login.test.ts` (production build + login on :3001). Closes Phase 5.9 items 1–3. See `SPECIFICATION.md §5.4, §7.3, §7.4`. |
 | 6.2 | Fresh-install fixes for self-hosting, found by running the README's Docker steps against an empty data folder: every save logged `Commit failed: Could not find HEAD` (no repository, so nothing was versioned or backed up), `git-status` returned 500 once a write was pending, the people watcher failed with `Bad file descriptor` (no `people/`), so hand edits never reached the app, and `/assets/` warned that its root was missing. The server now prepares the data folder at startup (`src/core/dataDir.ts` `prepareDataDir`): `people/`, `stories/`, `assets/`, `_meta/`, and a git repository on `main` when `.git` is missing (`ServerConfig.initRepo`, default true). `scripts/docker-smoke.sh` runs the image's first run end to end (login, health check, an edit committed on `main` through a `docker stop`), and CI runs it after building the image. Tests: `tests/core/dataDir.test.ts`, `tests/api/SelfHosting.test.ts` (empty data folder). See `SPECIFICATION.md §7.4`. |
 | 6.5 | GEDCOM export end to end (Phase 6 item 5): `GET /api/export/gedcom` (viewer role, not a guest route, private people included and marked `RESN privacy`, `503` while hydrating, dated `.ged` attachment, `no-store`); Settings → Data **Download GEDCOM** and the Command Palette's **Export GEDCOM** action, both hidden for guests (`canExport`). The exporter existed but nothing called it; fixes found on the way: linear instead of quadratic (50,000 synthetic people: serializer 7.5 s → 0.1 s; whole request ~1.1 s, so no streaming), parents and partners of unknown or the same sex no longer dropped, divorces exported (`DIV`), multi-line and long notes as `CONT`/`CONC`, occupation title and education institution as the `OCCU`/`EDUC` values, deterministic `@F1@`… family ids. Import now reads `RESN privacy` as `private: true` and `CENS`/`EDUC` as census and education events (they used to land in `_gedcom`; round-trip tests check every re-imported person validates). Review fixes (PR #185): line breaks in names, dates, places and other one-line fields could start a new record (now one line, cut at 200 characters); `@` escaped as `@@` and read back; splits never break an emoji or an `@@`; long and multi-line `_gedcom` values and scrapbook indentation come back whole (import keeps a value's own spacing); only `_gedcom` entries that are valid tags with text values are written; no pointers to people missing from the graph; a third parent gets a family of their own; same-sex couples follow §4.3; each person lists `FAMC`/`FAMS`; the header has a GEDCOM `DATE` and a `SUBM` record; a person deleted mid-export is skipped instead of a 500; the download URL is revoked after 40 s, not at once; the filename test is safe across midnight UTC. 50,000 people after these: serializer ~0.15 s, request ~1.2 s, 15.2 MB. Tests: `tests/api/GedcomExport.test.ts`, `tests/core/gedcom/ExportRoundTrip.test.ts`, `tests/core/gedcom/RoundTrip.test.ts` (divorce assertion enabled), `client/src/shared/api/gedcom.test.ts`, `client/src/shared/api/auth.test.ts`, `tests/e2e/gedcom-export.test.ts`. See `SPECIFICATION.md §5.3` (contract; what is and is not exported), §4.3, §6.4, §6.8.2. |
+| 6.6 | Linux backup schedule (Phase 6 item 6): `backup/install.sh` picks the platform by `uname -s`. Linux: a systemd user service + timer (`legacy-graph-backup.{service,timer}` in `${XDG_CONFIG_HOME:-~/.config}/systemd/user`, nightly 03:45, `Persistent=true`, output appended to the log; prints `loginctl enable-linger` when lingering is off), needs systemd 240+ for `StandardOutput=append:`), or a marked crontab line where `systemctl --user` is unavailable (other lines kept; a systemd install removes an earlier cron line; a `crontab -l` error other than "no crontab for" aborts without writing; uninstalling the only line runs `crontab -r`; a missing `crontab` fails only without systemd too). Refuses to run as root and refuses settings containing control characters. `ExecStart` uses zsh as `PATH` finds it, unresolved. `install` is idempotent, `run` runs one backup through what is installed, `uninstall` removes it on both platforms. `LG_DATA_DIR` / `LG_BACKUP_REMOTE` / `LG_BACKUP_LOCAL` set at install time are written into the schedule (now on macOS too, plist `EnvironmentVariables`); unset ones still come from `.env`. Logs: `~/Library/Logs/legacy-graph-backup.log` (macOS), `${XDG_STATE_HOME:-~/.local/state}/legacy-graph/backup.log` (Linux), passed as `LG_BACKUP_LOG`; `backup.sh`'s failure message names it (it named the macOS path everywhere). README Backups section documents Linux and that the timer runs on the Docker host. Spec: `SPECIFICATION.md §7.4` (Backups, Backup schedule). Tests: `tests/backup/installScript.test.ts` (temporary `HOME`; `uname`, `id`, `launchctl`, `systemctl`, `loginctl`, `crontab` stubbed on a `PATH` that cannot reach the real ones), `tests/backup/backupScript.test.ts` (log named in failures). |
 | 5.7 | Command Palette commands: every `SPECIFICATION.md §6.4` command in the palette's **Actions** group, hidden from roles that may not use it (guests see nothing that writes or exports): Create Person (editors; the new-person dialog), Import GEDCOM (editors; Settings → Data, `/settings#data`), Export GEDCOM (signed-in), Switch Theme, Create Snapshot (editors; Settings' New Snapshot dialog), Force Rebuild (admins; asks first), View Map, Show focal lineage on Map, View Assets. Actions are filtered by the typed query (every word in the label or a keyword) instead of hiding once the user types; the list, role gates and matching are a pure module (`client/src/features/search/paletteCommands.ts`), and `cmdk`'s own filtering is off. Force Rebuild's confirmation is new and shared with Settings → Cache Management (`ForceRebuildDialog`, an alert dialog with Cancel and Rebuild; the Settings button had none). The rebuild stays "Rebuilding…" until `POST /api/system/rebuild` settles (it replies after rehydration), then toasts "Graph rebuilt"; a second one while it runs is ignored (`useForceRebuild.ts`, app-wide state). A dialog a command opens waits until the palette has finished closing (`onCloseAutoFocus`): opened during the palette's exit, an Escape right away was lost; reopening the palette drops a dialog still waiting. For a typed query, actions appear only with the search results (`actionsReady`), so Enter during the debounce runs nothing. Search results show in server order (no client-side fuzzy re-filtering). Import GEDCOM re-run on `/settings#data` scrolls back to Data; `/import` redirects to `/settings#data`. `CreatePersonDialog` is mounted only for editors, the rebuild dialog only for admins. §6.4's stale "Import GEDCOM → `/import`" fixed. Spec: `SPECIFICATION.md §6.4` (Commands List), §6.12 (Cache Management). Tests: `client/src/features/search/paletteCommands.test.ts`, `client/src/shared/lib/useForceRebuild.test.ts`, `tests/e2e/command-palette.test.ts` (viewer, editor and admin on :3001), `tests/e2e/guest-mode.test.ts` (a guest's commands). |
 | SEC-1 | CodeQL triage (first scan after the org transfer): **path traversal** fixed — story `:id`, asset `:filename` (param + body) and stored asset names must be a single path segment (`src/core/safePath.ts`), and `TransactionManager` rejects writes outside the data dir; previously `..%2F` params or `assets: ["../x"]` could read/overwrite/delete files outside it. **GEDCOM line-parser ReDoS** fixed (quadratic backtracking that also dropped lines containing U+2028; bare-CR terminators now accepted). **Rate limiting** for shared multi-user instances (`@fastify/rate-limit`): all API routes 600/min keyed per user (or per IP when anonymous), static `/assets/` exempt, login 10/min/IP; `RATE_LIMIT_MAX` and `TRUST_PROXY` env config. Remaining alerts are false positives (slug regex, excerpt sanitizer, JSON "reflected XSS"). **Flaky-test root causes** fixed along the way: API test files shared `tests/fixtures/data` while Vitest runs files in parallel (now a per-file temp copy via `tests/fixtures/fixtureDataDir.ts`), and a leftover search-index debounce timer after `hydrate()` (now `GraphEngine.close()` flushes a serialized write queue). See `SPECIFICATION.md §5` Path Safety. |
 | SEC-2 | Stored XSS (Phase 5.9 item 10): user-written Markdown and uploaded files must not run script for other users. Milkdown already rendered raw HTML as text and emptied `javascript:`/`data:` link hrefs; image sources now pass through `safeImageSrc` (`client/src/shared/lib/safeUrl.ts`, Crepe `proxyDomURL`), which drops `javascript:`, `data:image/svg+xml` and other non-image schemes. `/assets/` responses (except PDFs) carry `Content-Security-Policy: sandbox; script-src 'none'; object-src 'none'`, since SVG uploads opened directly would otherwise run script on the app origin; every response carries `X-Content-Type-Options: nosniff`. Tests: `tests/e2e/stored-xss.test.ts`, `client/src/shared/lib/safeUrl.test.ts`, `tests/api/SelfHosting.test.ts` (security headers). See `SPECIFICATION.md §7.3` Content Safety. |
@@ -40,6 +41,8 @@
 ## Remaining Work
 
 ### Known Bugs
+
+- [ ] **A missing GeoNames database is invisible to the user.** With no `geonames.db` (the default on a fresh install, including Docker), `GeocodingService` only logs "GeoNames database not found... Place search will return empty results" on the server. In the app, place search (`PlaceSearchCombobox`), reverse geocoding and the batch geocoder just return nothing, which looks like a bug rather than a missing optional setup step. Wanted: (1) expose availability (e.g. `geonames: { available, path }` on `GET /api/system/status`, or a dedicated endpoint); (2) when unavailable, disable place search and the batch geocode panel instead of letting the user search, and show an inline message explaining why; (3) that message says what to do: run `npm run geonames:build` on the host (downloads ~580 MB, builds ~900 MB at `~/.legacy-graph/geonames.db`), and for Docker, build on the host, mount it via `LG_GEONAMES_DIR` and `docker compose restart legacy-graph`; (4) Settings shows the database status (present/missing, version, path) with the same instructions; (5) the Docker `/geonames` mount should be checked at startup and the error should mention it. Needs a `SPECIFICATION.md` update and tests (API status, and e2e for the disabled state and message).
 
 - [x] **API-created people lost `scrapbook_md` on their next edit** (data loss). `GraphEngine.loadHeavyFields()` finds the YAML via `reverseFileMap`, which was only filled at boot or when the watcher re-read a file. When self-write dedup matched the watcher's event path, a person created via `POST /api/people` never got an entry, so `GET` returned an empty notebook, the next `PUT` rewrote it with `scrapbook_md: ''`, and batch geocode apply skipped them. Relative `DATA_DIR` and macOS `/var` → `/private/var` paths masked it because dedup silently missed. Fixed: `POST` registers the file via `GraphEngine.registerPersonFile()`, and self-write and `fileMap` keys are canonicalized (realpath of the parent dir) so they match the watcher's paths regardless of how `DATA_DIR` is spelled. With dedup now working for a relative `DATA_DIR`, asset force-delete updates the affected story nodes itself instead of relying on the watcher re-reading them, and deleting a person's YAML outside the app removes them from the graph. Covered by `tests/api/PersonHeavyFields.test.ts`, `tests/core/WriteDedup.test.ts`, `tests/core/GraphEngineHotPatch.test.ts` and `tests/api/Assets.test.ts`.
 - [x] **Story/notebook save right after typing lost the latest edits** (data loss). `MilkdownEditor` reports changes through Milkdown's debounced `markdownUpdated` listener, so saving within the debounce window sent stale content (an empty body for a story typed quickly and created at once). Fixed: `MilkdownEditor` exposes `getMarkdown()` via ref, and story save/autosave and the person notebook save read the editor directly. Covered by `tests/e2e/stories.test.ts` and `tests/e2e/person-notebook.test.ts`.
@@ -136,15 +139,219 @@ All Phase 5.9 items are done. Still open for shared instances (verified while fi
 
 ### Phase 6 — Distribution & Deployment
 
-Completed Phases rows 6.1 and 6.2 are both item 1 (self-hosting); row 6.5 is item 5.
+Completed Phases rows 6.1 and 6.2 are both item 1 (self-hosting); row 6.5 is item 5; row 6.6 is item 6.
 
 1. ~~Docker multi-stage build (frontend + backend).~~ Done, see Completed Phases (6.1, and 6.2 for the fresh-install fixes).
 2. **Electron desktop wrapper.** Open, low priority (Docker self-hosting covers running it as a service). Done when a packaged app starts the backend on loopback against a data folder the user picks and opens the client, needing no login (loopback, `SPECIFICATION.md §7.4`). No spec section yet: write one under §7.4 first.
 3. ~~CI/CD GitHub Action (Vitest + Playwright on PRs).~~ Exists: `.github/workflows/ci.yml` runs on pull requests.
 4. **"Living Surname" anonymization.** Open. Spec: `SPECIFICATION.md §6.14` ("Living Surname" anonymization), which fixes the scope: only guests are affected; living private people (`private: true`, no death or burial event) appear as "Living <last name>" in references and as anonymous nodes in `GET /api/graph`; the people list, search, stats, map, person page (`404`) and files stay as Phase 5.6 left them. Depends on Phase 5.6 (done): it extends `src/core/privacy.ts` and the `N_private` placeholder rather than replacing them. First step: settle in §6.14 how a placeholder carries its name without the real id. Done when §6.14's "Done when" holds (API tests beside `tests/api/GuestMode.test.ts`, e2e in `tests/e2e/guest-mode.test.ts`).
 5. ~~**GEDCOM export.**~~ Done (6.5, see Completed Phases): `GET /api/export/gedcom` (`SPECIFICATION.md §5.3`), Settings → Data **Download GEDCOM**, and the Command Palette action. Tests: `tests/api/GedcomExport.test.ts`, `tests/core/gedcom/ExportRoundTrip.test.ts`, `tests/e2e/gedcom-export.test.ts`.
-6. **Linux backup schedule (systemd timer or cron) for `backup/backup.sh`.** Open. The README's Docker section names a small Linux server as a host, but `backup/install.sh` installs only a macOS LaunchAgent. `backup/backup.sh` itself is portable (zsh, git, a portable `date`; the `osascript` notification is skipped when missing), and the README's Backups section says only macOS scheduling is automated. Done when `backup/install.sh` on Linux installs a systemd user timer (or a cron entry where systemd is absent) that runs `backup/backup.sh` nightly with the same settings (`LG_BACKUP_REMOTE`, `LG_BACKUP_LOCAL`); the log goes somewhere the README names (the path in `backup.sh`'s failure message is `~/Library/Logs/…`, macOS only); `tests/backup/` covers the Linux install path; and the README documents it. Spec: `SPECIFICATION.md §7.4` (Deployment).
+6. ~~**Linux backup schedule (systemd timer or cron) for `backup/backup.sh`.**~~ Done (6.6, see Completed Phases): `backup/install.sh` installs a systemd user timer on Linux, or a crontab line without systemd. Spec: `SPECIFICATION.md §7.4` (Backup schedule). Tests: `tests/backup/installScript.test.ts`.
 
 ### Tech Debt
 
 - **Backend ESLint warnings.** Open. `npm run lint` reports 201 warnings and 0 errors on `main` (Dec 2026); only errors fail CI. Done when the count is 0 (fixed, or a rule turned off in `eslint.config.mjs` with a reason) and `npm run lint` runs with `--max-warnings 0` so they don't come back. Do it in its own PR, not mixed into feature work.
+
+---
+
+## Backlog (from the owner's Obsidian notes)
+
+Imported from `LegacyGraph Backlog.md` (captured Feb–Apr 2026), grouped by area. Nothing here has been triaged against the current code unless marked.
+Conventions:
+- **(!)** = the owner flagged it important when writing it.
+- **(verify)** = may already be fixed or have been a one-off; reproduce before working on it. If it no longer reproduces, check it off with a note.
+- **(decide)** = needs a product decision first; settle it in `SPECIFICATION.md`, then build.
+- **(unclear)** = the original note lost its context; ask the owner or drop it.
+- Pull an item into a numbered phase above when you start it, and tick it off here.
+- Already done, so left out: lint in CI (`ci.yml` runs both lints), GEDCOM export (6.5), Map view basics (5.2).
+
+### Backlog: Bugs
+
+**Data and relationships**
+- [ ] **(!)** Marriage/divorce is not robust: no married/divorced icon next to spouses; the marriage/divorce event editor doesn't prefill the partner; adding a partner to a marriage event seems to do nothing. (verify)
+- [ ] Married people with no kids have no marriage line in the force graph.
+- [ ] Duplicate parents for Nathaniel Webster; clicking Elizabeth Howell lists her as her own parent, and her marriages have no partners. Likely a GEDCOM import bug, but also add a defensive check against a person being their own parent (in `GraphLogic` and on write).
+- [ ] Selecting a place and then typing something else saves the selected place. (verify)
+- [ ] Overwriting people on import leaves their assets behind. Decide whether that is a bug. (decide)
+
+**Stale UI after actions**
+- [ ] **(!)** "Failed to delete story" toast although the story was deleted. (verify)
+- [ ] People page needs a reload to show people after a GEDCOM import; dashboard person/edge counts don't update until reload.
+- [ ] System status doesn't refresh after a rebuild without a reload.
+- [ ] Subtle: a document linked to Leo and then an image — his page shows the image like a profile picture, but his icon elsewhere is the default.
+- [ ] Icons don't use the cropped profile picture (seems to be only the pedigree chart).
+
+**Editors and dates**
+- [ ] Typing right after creating a story drops letters ("This" → "Ts"). Maybe auto-save. (verify; related to the debounce fixes in Known Bugs)
+- [ ] Image upload in stories is flaky: needs a click, then another click.
+- [ ] Date editing: "abt 2022" in assets isn't saved, so after reload the ISO date shows.
+- [ ] Date ranges aren't parsed in the event editor, which makes linking assets confusing (Update stays disabled). (verify; ranges came with 5.2.0)
+- [ ] People list date sorting is odd; sort by ISO/`sort_date`.
+- [ ] Foreign place names get turned into special characters. Decide whether that is wanted. (decide)
+
+**Layout and visuals**
+- [ ] Scrollbar visible on the Settings page only.
+- [ ] Story editor is cut off by the left nav on a small window before it auto-collapses.
+- [ ] Zoom is jittery on the force graph and pedigree chart.
+- [ ] Full-screen graph has a black background in light mode.
+
+**Unclear**
+- [ ] Lines disappear during search. (unclear)
+- [ ] Searched person should be highlighted. (unclear)
+
+**Tests, logs and build**
+- [ ] `Watcher.test.ts` is flaky (watcher suspension timing). CLAUDE.md rule 6: find the root cause.
+- [ ] `[TransactionManager] Commit failed ... Invalid checksum in GitIndex buffer` in `tests/api/Assets.test.ts` (DELETE `?force=true`, 409 case). Probably a real race between a commit and an index write.
+- [ ] Client build warns about chunks over 500 kB: dynamic `import()` splitting, `manualChunks`, or raise `chunkSizeWarningLimit` with a reason.
+- [ ] Lint warning `@typescript-eslint/no-explicit-any` (folds into the Tech Debt lint item).
+- [ ] No server log line when the people watcher has started (logs jump from hydration to "Starting FS Watcher"). Check whether that is expected.
+
+### Backlog: Search and command palette (overlaps Phase 5.7)
+
+- [ ] Open search with `/` instead of Cmd/Ctrl-K. Search should be the main thing; drop the extra palette actions (e.g. export) and put "new person" on an `n` shortcut per page. Reconcile with Phase 5.7, which adds more actions. (decide)
+- [ ] `/` commands to navigate (graph, people, …).
+- [ ] Buttons or syntax to narrow search by type.
+- [ ] Global search results: clicking a person/story/place goes to a results page (places go nowhere); go straight to the item instead, with an explicit "see all results" page offering filters and sorting.
+- [ ] Story preview text in search is raw Markdown.
+- [ ] "perry" finds a person through their venue but not "perry house"; "Leo" doesn't rank Leo first. Define result ordering.
+- [ ] Person dropdowns show initials rather than the person's picture.
+- [ ] Search for stories from a lineage.
+
+### Backlog: Dates and schema
+
+- [ ] Date picker supporting several precisions.
+- [ ] Schema version 1.0 label (currently `5.1`). (decide)
+- [ ] Separate maiden name and middle name fields.
+- [ ] Store parent type (mother/father, biological/step/adoptive) in `relationships.parents[]`; step-parent support; use it to order parents in the fan chart instead of sex.
+- [ ] Drop the `N_` prefix from person IDs. (decide; breaks existing data and links)
+- [ ] Nicknames.
+- [ ] Age at death as a first-class profile field.
+- [ ] Tags do nothing today; at least make them searchable.
+- [ ] How to represent parents who never married, and active marriages in GEDCOM. (decide)
+- [ ] Detect odd data: several biological parents, adopted parents, parent born after child.
+- [ ] How auth should work (partly answered by Phase 5.9 / 6.1: **verify** whether this note is still open).
+- [ ] Better synthetic data generator.
+
+### Backlog: Person pages
+
+- [ ] "View in graph": make this person focal and open the graph in the last-used mode.
+- [ ] Back buttons: to the people list, or to the graph position you came from.
+- [ ] Delete a person from the UI (the API route exists, so **verify** what the UI offers).
+- [ ] Smaller headings in the notebook editor.
+- [ ] Show when a date can't be parsed in the relationship date fields.
+- [ ] Show the raw `.yaml` on the person page (the History/GEDCOM tabs exist; this is the person file itself).
+- [ ] Person previews sit far from the content depending on column width.
+- [ ] "Focal person" is not intuitive. (decide)
+
+**Timeline and events**
+- [ ] Show the person's age at each event.
+- [ ] Show institution in the timeline overview.
+- [ ] Divorce icon: broken heart or similar.
+- [ ] Drop one of immigration/emigration. (decide)
+- [ ] Stories on the timeline open a preview first, with a button to the full story.
+- [ ] Check that the frontend shows every backend field.
+- [ ] Per-event-type schema for fields like site name; fix required fields and field order.
+- [ ] Should timelines include relatives' birth/death events? (decide)
+- [ ] Separate undated from dated events.
+- [ ] Generic events: use their title as the timeline title.
+- [ ] More event types need date ranges (5.2.0 covers span types; **verify** which remain).
+
+### Backlog: People list
+
+- [ ] Resizable columns; add place of birth, drop number of assets.
+- [ ] Quick order buttons (last added, last edited) like the assets list.
+- [ ] Sort/filter on any column; date range filters.
+- [ ] Show the current sort (including default) and keep it when returning to the page.
+
+### Backlog: Stories
+
+- [ ] Back button to the person page when coming from one.
+- [ ] Move the second bar on story pages into the top bar.
+- [ ] Lineage filter to create a lineage epic ("Chronicle"), also from the graph.
+- [ ] Responsive layout like the assets list (buttons wrap; "A - Z" must not squish); consistent header layout across people, assets, stories and dashboard.
+
+**Assets in stories** (the Crepe editor only offers upload or a link today)
+- [ ] An image uploaded from the story editor becomes a real asset the same way as from the assets or person pages (metadata parsed, entry in `assets.yaml`).
+- [ ] Search existing image assets (by tagged people) when adding an image to a story.
+- [ ] Pasting an image link copies the image and saves it as an asset.
+- [ ] Captions written in the editor save to the asset's description, so they show wherever it is used.
+
+### Backlog: Assets
+
+- [ ] Google Photos Takeout JSON import (the owner marked this high value); maybe Apple Photos.
+- [ ] Remember sort order on return.
+- [ ] Reject duplicate uploads by checksum (no checksum check found in `assets.ts`).
+- [ ] HEIC images don't work (HEIC is mentioned in `assets.ts` / `assetMetaUtils.ts`: **verify** what is missing).
+
+### Backlog: Graph views
+
+- [ ] Top bar moves down on narrow windows; filter/sort buttons collapse.
+- [ ] Replace the "Home > Current Page" breadcrumb, e.g. with going back to the last view and zoom.
+- [ ] Danger mode to delete everything.
+- [ ] Tooltips.
+
+**Force graph**
+- [ ] Nodes show the full name; don't show both the label and the hover card.
+- [ ] Arrow keys to move along a lineage; subset graph.
+- [ ] Layout differs between first GEDCOM load, reload and "reset view".
+- [ ] Unselecting and reselecting a focal person repeatedly stretches the graph.
+- [ ] The simulation takes too long.
+- [ ] Consider making it a reusable component.
+
+**Fan chart**
+- [ ] Click to add a parent.
+- [ ] Reset zoom when the focal person changes.
+- [ ] Scroll-zoom speed should match the force graph and pedigree chart.
+- [ ] Hover states and colors are inconsistent.
+
+**Pedigree chart**
+- [ ] Click to add a person.
+- [ ] "Contract siblings" buttons are badly placed.
+- [ ] "Reset view" should fit all cards; add a button to zoom to the focal person.
+- [ ] Flipped orientation positions the tree oddly.
+- [ ] Expand all / contract all; expanding an ancestor's siblings also expands their hidden parents.
+- [ ] Arrow-key navigation.
+- [ ] Show the focal person's partners and descendants (maybe collapsed by default).
+
+**Map view**
+- [ ] Max zoom-out repeats the continents; wrap the right edge to the left.
+- [ ] Raise the max zoom-in.
+- [ ] Hover state for events, like nodes in the force graph.
+- [ ] Choose a focal person on the map, with controls in the top bar like the graph page.
+- [ ] Remember zoom and position; **verify** what URL deep links add.
+- [ ] Dots overlap at the same place (5.2.1 removed the jitter and added stacked picking: **verify**).
+- [ ] The step and time-window sliders are confusing together; focal person plus time sliders is buggy. (verify against 5.2.1)
+
+### Backlog: Geocoding
+
+- [ ] Make geotagging opt-in, with a UI to build the database (see also the GeoNames Known Bug). If on, place names must be geotagged or the user picks "other".
+- [ ] Type-ahead place search (event editor) should drop the multi-part collection; keep it for batch geocoding.
+- [ ] E2E coverage for geocoding.
+- [ ] Batch: a "scan failed" that showed results on re-scan; add a restore function for `_gedcom.original_locations`; historic countries (before Italy unified); the edit dialog clears the site name.
+
+### Backlog: Import / export
+
+- [ ] Make GEDCOM import asynchronous like batch geocoding, with its own progress page. Today it drops you on the graph page; with a prior focal person it ends in an odd state (assets and stories left unlinked). Does the backend finish if the window closes?
+- [ ] `[GraphEngine] People watcher error: Events were dropped by the FSEvents client` after an overwrite import: find out how to avoid it.
+- [ ] "Add to existing people" import is untested; give it a review screen like Geocode Locations.
+- [ ] Settle which GEDCOM data is imported (keep Ancestry sources; check that PAGE and other references are still dropped); end-to-end test with a representative file.
+- [ ] Settings → Data: point the app at another data directory already in LegacyGraph format, leaving the old one intact.
+- [ ] Clarify what snapshots and undo/restore are for (Phase 5.8 now covers restore: **verify** whether this is answered).
+
+### Backlog: Code quality
+
+- [ ] Review the client linter rules.
+- [ ] Reorganize components; delete unused ones.
+- [ ] Split the biggest files: `EventEditorDialog` (851 lines), `RelationshipEditorDialog` (670), `MilkdownEditor` (756), `AssetLightbox` (531), `BatchGeocodePanel` (645), `FanChartPanel` (804), `PedigreePanel` (913). Seams need hand-splitting.
+- [ ] Split `PersonDetailPage` (into IdentityPanel, TimelinePanel, ContextPanel), `StoryDetailPage` and `AssetsPage`; move `PersonDetailPage` onto `PageShell`.
+- [ ] Acknowledgements page/section.
+
+### Backlog: CI, distribution, publishing
+
+- [ ] Block merges on tests and other rules once the repo is public (lint already runs in CI).
+- [ ] Lightweight data hosting (Google Drive?) and how mobile would use it.
+
+### Backlog: Next level
+
+- [ ] Audio and video assets.
+- [ ] CLI plus an agent skill to query the tree.

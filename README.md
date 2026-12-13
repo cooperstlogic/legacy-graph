@@ -388,15 +388,33 @@ to a private remote. `backup/backup.sh` pushes nightly and keeps local copies of
 
 ```bash
 git -C "$LG_DATA_DIR" remote add backup git@github.com:you/family-tree-backup.git
-backup/install.sh            # macOS LaunchAgent, nightly at 03:45; `backup/install.sh run` to test
+backup/install.sh            # schedule it nightly at 03:45 (safe to re-run)
+backup/install.sh run        # run one backup now, to test
+backup/install.sh uninstall  # remove the schedule (keeps the log and backups)
 ```
 
-Only the macOS schedule is automated today. On Linux, run `backup/backup.sh` yourself from a cron
-job or systemd timer (it needs `zsh` and `git`); an installer for that is planned (PROGRESS.md,
-Phase 6).
+`backup/install.sh` sets up the schedule for the user who runs it:
 
-Settings: `LG_BACKUP_REMOTE` (default `backup`) and `LG_BACKUP_LOCAL` (default
-`~/Backups/legacy-graph`). Log: `~/Library/Logs/legacy-graph-backup.log`. Files you change by
+- **macOS**: a LaunchAgent (a run missed while the Mac sleeps happens at wake).
+  Log: `~/Library/Logs/legacy-graph-backup.log`.
+- **Linux**: a systemd user timer, `legacy-graph-backup.timer` (a run missed while the machine was
+  off happens at the next boot), or, where there is no systemd user manager, a crontab line.
+  Log: `~/.local/state/legacy-graph/backup.log` (`$XDG_STATE_HOME` if set). It needs `zsh` and
+  `git` (`sudo apt install zsh git`). Check it with `systemctl --user list-timers` or
+  `crontab -l`. A user timer runs only while you are logged in unless lingering is on; on a
+  server, turn it on once (the installer reminds you): `loginctl enable-linger $USER`. The timer
+  needs systemd 240 or newer (Ubuntu 20.04+, Debian 10+).
+
+Run the installer as yourself, not with `sudo`: it refuses to run as root.
+
+**With Docker**, run the installer on the Docker host, not inside the container: the timer runs
+`backup/backup.sh` on the host against the data folder the container mounts, so `LG_DATA_DIR` in
+`.env` (the host path) is the folder it backs up. The host needs `zsh` and `git`, and the git
+remote's credentials (an SSH key for that user).
+
+Settings: `LG_DATA_DIR`, `LG_BACKUP_REMOTE` (default `backup`) and `LG_BACKUP_LOCAL` (default
+`~/Backups/legacy-graph`). The script reads them from `.env` each night; any you set in the
+environment when you run `backup/install.sh` are written into the schedule instead. Files you change by
 hand outside the app are not committed by it; the log counts them.
 
 What is pushed: every branch (never forced, so a branch that has moved on at the remote fails the
