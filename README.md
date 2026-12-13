@@ -402,7 +402,10 @@ backup/install.sh uninstall  # remove the schedule (keeps the log and backups)
   Log: `~/.local/state/legacy-graph/backup.log` (`$XDG_STATE_HOME` if set). It needs `zsh` and
   `git` (`sudo apt install zsh git`). Check it with `systemctl --user list-timers` or
   `crontab -l`. A user timer runs only while you are logged in unless lingering is on; on a
-  server, turn it on once (the installer reminds you): `loginctl enable-linger $USER`.
+  server, turn it on once (the installer reminds you): `loginctl enable-linger $USER`. The timer
+  needs systemd 240 or newer (Ubuntu 20.04+, Debian 10+).
+
+Run the installer as yourself, not with `sudo`: it refuses to run as root.
 
 **With Docker**, run the installer on the Docker host, not inside the container: the timer runs
 `backup/backup.sh` on the host against the data folder the container mounts, so `LG_DATA_DIR` in

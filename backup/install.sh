@@ -15,8 +15,8 @@ set -euo pipefail
 
 REPO=${0:A:h:h}
 SCRIPT="$REPO/backup/backup.sh"
-ZSH_BIN=${commands[zsh]:A}
-ZSH_BIN=${ZSH_BIN:-/bin/zsh}
+# As PATH finds it, not resolved: a resolved Nix or Homebrew store path goes stale on upgrade.
+ZSH_BIN=${commands[zsh]:-/bin/zsh}
 SETTINGS=(LG_DATA_DIR LG_BACKUP_REMOTE LG_BACKUP_LOCAL)
 ACTION=${1:-install}
 
@@ -25,11 +25,25 @@ case $ACTION in
   *) print -u2 "usage: ${0:t} [install|uninstall|run]"; exit 2 ;;
 esac
 
+if [[ $(id -u) == 0 ]]; then
+  print -u2 "run ${0:t} as the user who owns the data folder, not as root"
+  exit 1
+fi
+
+# A newline would split a setting in two, and other control characters cannot be written
+# safely into a plist, a systemd unit or a cron line.
+for name in $SETTINGS; do
+  if [[ ${(P)name:-} == *[[:cntrl:]]* ]]; then
+    print -u2 "$name contains a control character (a newline, tab, …): nothing was changed"
+    exit 1
+  fi
+done
+
 # Name=value for each setting that is set, then the log.
 settings() {
   local name
   for name in $SETTINGS; do
-    [[ -n ${(P)name:-} ]] && print -r -- "$name=${(P)name}"
+    if [[ -n ${(P)name:-} ]]; then print -r -- "$name=${(P)name}"; fi
   done
   print -r -- "LG_BACKUP_LOG=$LOG"
 }
@@ -109,7 +123,6 @@ install_systemd() {
   {
     print -r -- "[Unit]"
     print -r -- "Description=LegacyGraph nightly backup"
-    print -r -- "Documentation=file://$REPO/README.md"
     print -r -- ""
     print -r -- "[Service]"
     print -r -- "Type=oneshot"
@@ -158,9 +171,27 @@ uninstall_systemd() {
 # ---------------------------------------------------------------- Linux: crontab fallback
 MARKER="# legacy-graph-backup"
 
-# The crontab without our line(s); empty when there is no crontab.
-crontab_others() { crontab -l 2>/dev/null | grep -vF -- "$MARKER" || true }
-crontab_ours() { crontab -l 2>/dev/null | grep -F -- "$MARKER" | tail -1 || true }
+CRONTAB=""
+
+# Reads the crontab into CRONTAB: empty only when the user has none ("no crontab for …").
+# Any other failure aborts, so a read error is never written back as an empty crontab.
+read_crontab() {
+  local err=$(mktemp) st=0 msg
+  CRONTAB=$(crontab -l 2>"$err") || st=$?
+  msg=$(<"$err")
+  rm -f "$err"
+  if (( st )); then
+    if [[ $msg != *"no crontab for"* ]]; then
+      print -u2 "could not read the crontab, so it was left unchanged: ${msg:-crontab -l exited $st}"
+      exit 1
+    fi
+    CRONTAB=""
+  fi
+}
+
+# The crontab read last without our line(s), and our last line.
+crontab_others() { local -a lines=("${(@f)CRONTAB}"); print -r -- "${(F)${(@)lines:#*$MARKER*}}" }
+crontab_ours() { local -a ours=("${(@M)${(@f)CRONTAB}:#*$MARKER*}"); print -r -- "${ours[-1]:-}" }
 
 # A shell word for the cron line: quoted for sh, % escaped (cron turns it into a newline).
 cron_quote() { local v=${(q)1}; print -r -- "${v//\%/\\%}" }
@@ -171,17 +202,27 @@ install_cron() {
     cmd+="${pair%%=*}=$(cron_quote "${pair#*=}") "
   done
   cmd+="$(cron_quote "$ZSH_BIN") $(cron_quote "$SCRIPT") >> $(cron_quote "$LOG") 2>&1"
-  local others=$(crontab_others)   # read in full before crontab - replaces it
-  { [[ -n $others ]] && print -r -- "$others"; print -r -- "45 3 * * * $cmd $MARKER" } | crontab -
+  read_crontab
+  local others
+  others=$(crontab_others)   # read in full before crontab - replaces it
+  {
+    if [[ -n $others ]]; then print -r -- "$others"; fi
+    print -r -- "45 3 * * * $cmd $MARKER"
+  } | crontab -
   echo "installed: crontab line, nightly at 03:45; log: $LOG"
 }
 
 uninstall_cron() {
-  if [[ -n $(crontab_ours) ]]; then
-    local others=$(crontab_others)
-    if [[ -n $others ]]; then print -r -- "$others"; fi | crontab -
-    echo "uninstalled: crontab line"
+  read_crontab
+  if [[ -z $(crontab_ours) ]]; then return 0; fi
+  local others
+  others=$(crontab_others)
+  if [[ -n $others ]]; then
+    print -r -- "$others" | crontab -
+  else
+    crontab -r
   fi
+  echo "uninstalled: crontab line"
 }
 
 install_linux() {
@@ -193,20 +234,26 @@ install_linux() {
       if [[ -f "$UNIT_DIR/$UNIT.service" ]]; then
         systemctl --user start --no-block "$UNIT.service"
         echo "started; log: $LOG"
-      elif (( has_crontab )) && local line=$(crontab_ours) && [[ -n $line ]]; then
-        local cmd=${line#45 3 \* \* \* }
+      else
+        local line="" cmd
+        if (( has_crontab )); then
+          read_crontab
+          line=$(crontab_ours)
+        fi
+        if [[ -z $line ]]; then
+          print -u2 "the backup schedule is not installed: run ${0:t} first"
+          return 1
+        fi
+        cmd=${line#45 3 \* \* \* }
         cmd=${cmd% $MARKER}
         echo "running; log: $LOG"
         sh -c "$cmd"
         echo "done"
-      else
-        print -u2 "the backup schedule is not installed: run ${0:t} first"
-        return 1
       fi
       ;;
     uninstall)
       uninstall_systemd
-      (( has_crontab )) && uninstall_cron
+      if (( has_crontab )); then uninstall_cron; fi
       echo "uninstalled"
       ;;
     install)
@@ -215,7 +262,7 @@ install_linux() {
         mkdir -p "$UNIT_DIR"
         install_systemd
         # Replaces a crontab line from an install made before systemd was available.
-        (( has_crontab )) && uninstall_cron >/dev/null
+        if (( has_crontab )); then uninstall_cron >/dev/null; fi
       elif (( has_crontab )); then
         install_cron
       else

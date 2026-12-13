@@ -101,7 +101,7 @@ if [[ -f "$DATA/_meta/auth.yaml" ]]; then
   cutoff=$(date -v-${KEEP_DAYS}d +%F 2>/dev/null || date -d "-$KEEP_DAYS days" +%F)
   for f in "$LOCAL/auth"/auth-<->-<->-<->.yaml(N); do
     d=${${f:t}#auth-}; d=${d[1,10]}
-    [[ $d < $cutoff ]] && rm -f -- "$f"
+    if [[ $d < $cutoff ]]; then rm -f -- "$f"; fi
   done
   log "auth: copied to $LOCAL/auth/auth-$day.yaml"
 fi

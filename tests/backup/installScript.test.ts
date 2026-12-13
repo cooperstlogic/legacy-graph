@@ -1,7 +1,7 @@
 /**
  * backup/install.sh: schedules backup/backup.sh nightly (SPECIFICATION.md §7.4, Backup schedule).
  *
- * Runs the real installer against a temporary HOME. `uname`, `launchctl`, `systemctl`,
+ * Runs the real installer against a temporary HOME. `uname`, `id`, `launchctl`, `systemctl`,
  * `loginctl` and `crontab` are stubs that record their calls; PATH holds only the stubs and
  * links to the machine's other tools, so the real user's LaunchAgents, systemd units and
  * crontab are never reachable. Skipped where zsh is missing (CI installs it).
@@ -18,18 +18,21 @@ const REPO = path.resolve(__dirname, '../..');
 const INSTALL = path.join(REPO, 'backup/install.sh');
 const BACKUP = path.join(REPO, 'backup/backup.sh');
 const ZSH = ['/bin/zsh', '/usr/bin/zsh'].find(p => existsSync(p));
-const STUBBED = ['uname', 'launchctl', 'systemctl', 'loginctl', 'crontab'];
+const STUBBED = ['uname', 'id', 'launchctl', 'systemctl', 'loginctl', 'crontab'];
 
 /** Each stub appends `name args…` to $STUB_LOG. */
 const STUBS: Record<string, string> = {
     uname: 'echo "${STUB_UNAME:-Linux}"',
+    id: 'case "$1" in -u) echo "${STUB_UID:-1000}" ;; -un) echo tester ;; *) exit 2 ;; esac',
     launchctl: '',
     loginctl: 'echo "${STUB_LINGER:-no}"',
     systemctl: '[ "$2" = show-environment ] && [ -n "$STUB_NO_SYSTEMD" ] && exit 1\nexit 0',
     crontab: [
         'case "$1" in',
-        '  -l) [ -f "$STUB_CRONTAB" ] || { echo "no crontab for user" >&2; exit 1; }; cat "$STUB_CRONTAB" ;;',
+        '  -l) [ -n "$STUB_CRONTAB_ERROR" ] && { echo "$STUB_CRONTAB_ERROR" >&2; exit 1; }',
+        '      [ -f "$STUB_CRONTAB" ] || { echo "no crontab for user" >&2; exit 1; }; cat "$STUB_CRONTAB" ;;',
         '  -) cat > "$STUB_CRONTAB" ;;',
+        '  -r) [ -f "$STUB_CRONTAB" ] || { echo "no crontab for user" >&2; exit 1; }; rm "$STUB_CRONTAB" ;;',
         '  *) exit 2 ;;',
         'esac',
     ].join('\n'),
@@ -113,7 +116,9 @@ describe.skipIf(!ZSH)('backup/install.sh', () => {
 
             const unit = readFileSync(service(), 'utf8');
             expect(unit).toContain('Type=oneshot');
-            expect(unit).toMatch(new RegExp(`^ExecStart="[^"]*zsh" "${BACKUP}"$`, 'm'));
+            // zsh as PATH finds it, not resolved: a resolved Nix or Homebrew store path goes stale on upgrade
+            expect(unit).toMatch(new RegExp(`^ExecStart="${sys}/zsh" "${BACKUP}"$`, 'm'));
+            expect(unit).not.toContain('Documentation=');
             expect(unit).toContain(`StandardOutput=append:${linuxLog()}`);
             expect(unit).toContain(`StandardError=append:${linuxLog()}`);
             expect(unit).toContain(`Environment="LG_BACKUP_LOG=${linuxLog()}"`);
@@ -174,6 +179,24 @@ describe.skipIf(!ZSH)('backup/install.sh', () => {
             expect(status, output).toBe(0);
             expect(existsSync(timer())).toBe(true);
             expect(crontab()).toBe('0 * * * * /usr/bin/true\n');
+        });
+
+        it('installs the timer and exits 0 when crontab is not installed', () => {
+            rmSync(path.join(stubs, 'crontab'));
+            const { status, output } = install();
+            expect(status, output).toBe(0);
+            expect(existsSync(timer())).toBe(true);
+            expect(callLog()).toContain('systemctl --user enable --now legacy-graph-backup.timer');
+        });
+
+        it('run prefers the systemd unit when a crontab line is also installed', () => {
+            expect(install([], { STUB_NO_SYSTEMD: '1', LG_DATA_DIR: path.join(root, 'no-such-data') }).status).toBe(0);
+            mkdirSync(unitDir(), { recursive: true });
+            writeFileSync(service(), '[Service]\n');
+            const { status, output } = install(['run']);
+            expect(status, output).toBe(0);
+            expect(callLog()).toContain('systemctl --user start --no-block legacy-graph-backup.service');
+            expect(existsSync(linuxLog())).toBe(false);   // the cron command did not run
         });
 
         it('says how to turn lingering on when it is off, and not when it is on', () => {
@@ -263,6 +286,23 @@ describe.skipIf(!ZSH)('backup/install.sh', () => {
             expect(crontab()).toBe('0 * * * * /usr/bin/true\n');
         });
 
+        it('aborts and leaves the crontab untouched when it cannot be read', () => {
+            writeFileSync(crontabFile, '0 * * * * /usr/bin/true\n');
+            const { status, output } = install([], { ...noSystemd, STUB_CRONTAB_ERROR: 'crontab: cannot open spool: Permission denied' });
+            expect(status).not.toBe(0);
+            expect(output).toMatch(/could not read the crontab.*Permission denied/);
+            expect(crontab()).toBe('0 * * * * /usr/bin/true\n');
+            expect(callLog()).not.toMatch(/^crontab -$/m);
+        });
+
+        it('uninstall with no other lines removes the crontab with crontab -r', () => {
+            expect(install([], noSystemd).status).toBe(0);
+            const { status, output } = install(['uninstall'], noSystemd);
+            expect(status, output).toBe(0);
+            expect(callLog()).toMatch(/^crontab -r$/m);
+            expect(existsSync(crontabFile)).toBe(false);
+        });
+
         it('fails with a message when neither systemd nor crontab is available', () => {
             rmSync(path.join(stubs, 'systemctl'));
             rmSync(path.join(stubs, 'crontab'));
@@ -270,6 +310,31 @@ describe.skipIf(!ZSH)('backup/install.sh', () => {
             expect(status).not.toBe(0);
             expect(output).toMatch(/neither a systemd user manager nor crontab/);
         });
+    });
+
+    it('uninstall succeeds when nothing is installed', () => {
+        const { status, output } = install(['uninstall'], { STUB_NO_SYSTEMD: '1' });
+        expect(status, output).toBe(0);
+        expect(callLog()).not.toMatch(/^crontab -r?$/m);
+    });
+
+    it('refuses to run as root', () => {
+        for (const action of ['install', 'run', 'uninstall']) {
+            const { status, output } = install([action], { STUB_UID: '0' });
+            expect(status).not.toBe(0);
+            expect(output).toMatch(/not as root/);
+        }
+        expect(callLog()).not.toMatch(/^(systemctl|crontab|launchctl)/m);
+    });
+
+    it('rejects a setting that contains a newline or another control character, changing nothing', () => {
+        for (const value of ['/srv/a\nb', '/srv/a\tb', '/srv/a\x1bb']) {
+            const { status, output } = install([], { LG_DATA_DIR: value });
+            expect(status).not.toBe(0);
+            expect(output).toMatch(/LG_DATA_DIR contains a control character/);
+        }
+        expect(existsSync(unitDir())).toBe(false);
+        expect(callLog()).not.toMatch(/^(systemctl --user (enable|daemon-reload)|crontab -)/m);
     });
 
     it('run fails when no schedule is installed', () => {
