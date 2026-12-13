@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Nightly backup of the LegacyGraph data folder. Installed as a LaunchAgent by
-# backup/install.sh; safe to run by hand.
+# Nightly backup of the LegacyGraph data folder. Scheduled by backup/install.sh (a macOS
+# LaunchAgent, or on Linux a systemd user timer or crontab line); safe to run by hand.
 #
 #   people/, stories/, assets/, _meta/  git push to the data folder's backup remote
 #                                       (LG_BACKUP_REMOTE, default "backup": a private repository):
@@ -21,6 +21,11 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 REPO=${0:A:h:h}
 KEEP_DAYS=14
+# Where the schedule sends this script's output (install.sh passes it); named in failure messages.
+if [[ -n ${LG_BACKUP_LOG:-} ]]; then LOG=$LG_BACKUP_LOG
+elif [[ $OSTYPE == darwin* ]]; then LOG="$HOME/Library/Logs/legacy-graph-backup.log"
+else LOG="${XDG_STATE_HOME:-$HOME/.local/state}/legacy-graph/backup.log"
+fi
 day=$(date +%F)
 
 log() { print -r -- "$(date '+%F %T') $*" }
@@ -37,7 +42,7 @@ fail() {
   notify "LegacyGraph backup failed" "$*"
   exit 1
 }
-trap 'fail "a step failed, see ~/Library/Logs/legacy-graph-backup.log"' ERR
+trap 'fail "a step failed, see $LOG"' ERR
 envval() {
   [[ -f "$REPO/.env" ]] || return 0
   local v=$(sed -n "s/^$1=//p" "$REPO/.env" | tail -1); v=${v#[\"\']}; print -r -- ${v%[\"\']}
