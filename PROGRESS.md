@@ -161,3 +161,207 @@ Completed Phases rows 6.1 and 6.2 are both item 1 (self-hosting); row 6.5 is ite
 ### Tech Debt
 
 - **Backend ESLint warnings.** Open. `npm run lint` reports 201 warnings and 0 errors on `main` (Dec 2026); only errors fail CI. Done when the count is 0 (fixed, or a rule turned off in `eslint.config.mjs` with a reason) and `npm run lint` runs with `--max-warnings 0` so they don't come back. Do it in its own PR, not mixed into feature work.
+
+---
+
+## Backlog (from the owner's Obsidian notes)
+
+Imported from `LegacyGraph Backlog.md` (captured Feb–Apr 2026), grouped by area. Nothing here has been triaged against the current code unless marked.
+Conventions:
+- **(!)** = the owner flagged it important when writing it.
+- **(verify)** = may already be fixed or have been a one-off; reproduce before working on it. If it no longer reproduces, check it off with a note.
+- **(decide)** = needs a product decision first; settle it in `SPECIFICATION.md`, then build.
+- **(unclear)** = the original note lost its context; ask the owner or drop it.
+- Pull an item into a numbered phase above when you start it, and tick it off here.
+- Already done, so left out: lint in CI (`ci.yml` runs both lints), GEDCOM export (6.5), Map view basics (5.2).
+
+### Backlog: Bugs
+
+**Data and relationships**
+- [ ] **(!)** Marriage/divorce is not robust: no married/divorced icon next to spouses; the marriage/divorce event editor doesn't prefill the partner; adding a partner to a marriage event seems to do nothing. (verify)
+- [ ] Married people with no kids have no marriage line in the force graph.
+- [ ] Duplicate parents for Nathaniel Webster; clicking Elizabeth Howell lists her as her own parent, and her marriages have no partners. Likely a GEDCOM import bug, but also add a defensive check against a person being their own parent (in `GraphLogic` and on write).
+- [ ] Selecting a place and then typing something else saves the selected place. (verify)
+- [ ] Overwriting people on import leaves their assets behind. Decide whether that is a bug. (decide)
+
+**Stale UI after actions**
+- [ ] **(!)** "Failed to delete story" toast although the story was deleted. (verify)
+- [ ] People page needs a reload to show people after a GEDCOM import; dashboard person/edge counts don't update until reload.
+- [ ] System status doesn't refresh after a rebuild without a reload.
+- [ ] Subtle: a document linked to Leo and then an image — his page shows the image like a profile picture, but his icon elsewhere is the default.
+- [ ] Icons don't use the cropped profile picture (seems to be only the pedigree chart).
+
+**Editors and dates**
+- [ ] Typing right after creating a story drops letters ("This" → "Ts"). Maybe auto-save. (verify; related to the debounce fixes in Known Bugs)
+- [ ] Image upload in stories is flaky: needs a click, then another click.
+- [ ] Date editing: "abt 2022" in assets isn't saved, so after reload the ISO date shows.
+- [ ] Date ranges aren't parsed in the event editor, which makes linking assets confusing (Update stays disabled). (verify; ranges came with 5.2.0)
+- [ ] People list date sorting is odd; sort by ISO/`sort_date`.
+- [ ] Foreign place names get turned into special characters. Decide whether that is wanted. (decide)
+
+**Layout and visuals**
+- [ ] Scrollbar visible on the Settings page only.
+- [ ] Story editor is cut off by the left nav on a small window before it auto-collapses.
+- [ ] Zoom is jittery on the force graph and pedigree chart.
+- [ ] Full-screen graph has a black background in light mode.
+
+**Unclear**
+- [ ] Lines disappear during search. (unclear)
+- [ ] Searched person should be highlighted. (unclear)
+
+**Tests, logs and build**
+- [ ] `Watcher.test.ts` is flaky (watcher suspension timing). CLAUDE.md rule 6: find the root cause.
+- [ ] `[TransactionManager] Commit failed ... Invalid checksum in GitIndex buffer` in `tests/api/Assets.test.ts` (DELETE `?force=true`, 409 case). Probably a real race between a commit and an index write.
+- [ ] Client build warns about chunks over 500 kB: dynamic `import()` splitting, `manualChunks`, or raise `chunkSizeWarningLimit` with a reason.
+- [ ] Lint warning `@typescript-eslint/no-explicit-any` (folds into the Tech Debt lint item).
+- [ ] No server log line when the people watcher has started (logs jump from hydration to "Starting FS Watcher"). Check whether that is expected.
+
+### Backlog: Search and command palette (overlaps Phase 5.7)
+
+- [ ] Open search with `/` instead of Cmd/Ctrl-K. Search should be the main thing; drop the extra palette actions (e.g. export) and put "new person" on an `n` shortcut per page. Reconcile with Phase 5.7, which adds more actions. (decide)
+- [ ] `/` commands to navigate (graph, people, …).
+- [ ] Buttons or syntax to narrow search by type.
+- [ ] Global search results: clicking a person/story/place goes to a results page (places go nowhere); go straight to the item instead, with an explicit "see all results" page offering filters and sorting.
+- [ ] Story preview text in search is raw Markdown.
+- [ ] "perry" finds a person through their venue but not "perry house"; "Leo" doesn't rank Leo first. Define result ordering.
+- [ ] Person dropdowns show initials rather than the person's picture.
+- [ ] Search for stories from a lineage.
+
+### Backlog: Dates and schema
+
+- [ ] Date picker supporting several precisions.
+- [ ] Schema version 1.0 label (currently `5.1`). (decide)
+- [ ] Separate maiden name and middle name fields.
+- [ ] Store parent type (mother/father, biological/step/adoptive) in `relationships.parents[]`; step-parent support; use it to order parents in the fan chart instead of sex.
+- [ ] Drop the `N_` prefix from person IDs. (decide; breaks existing data and links)
+- [ ] Nicknames.
+- [ ] Age at death as a first-class profile field.
+- [ ] Tags do nothing today; at least make them searchable.
+- [ ] How to represent parents who never married, and active marriages in GEDCOM. (decide)
+- [ ] Detect odd data: several biological parents, adopted parents, parent born after child.
+- [ ] How auth should work (partly answered by Phase 5.9 / 6.1: **verify** whether this note is still open).
+- [ ] Better synthetic data generator.
+
+### Backlog: Person pages
+
+- [ ] "View in graph": make this person focal and open the graph in the last-used mode.
+- [ ] Back buttons: to the people list, or to the graph position you came from.
+- [ ] Delete a person from the UI (the API route exists, so **verify** what the UI offers).
+- [ ] Smaller headings in the notebook editor.
+- [ ] Show when a date can't be parsed in the relationship date fields.
+- [ ] Show the raw `.yaml` on the person page (the History/GEDCOM tabs exist; this is the person file itself).
+- [ ] Person previews sit far from the content depending on column width.
+- [ ] "Focal person" is not intuitive. (decide)
+
+**Timeline and events**
+- [ ] Show the person's age at each event.
+- [ ] Show institution in the timeline overview.
+- [ ] Divorce icon: broken heart or similar.
+- [ ] Drop one of immigration/emigration. (decide)
+- [ ] Stories on the timeline open a preview first, with a button to the full story.
+- [ ] Check that the frontend shows every backend field.
+- [ ] Per-event-type schema for fields like site name; fix required fields and field order.
+- [ ] Should timelines include relatives' birth/death events? (decide)
+- [ ] Separate undated from dated events.
+- [ ] Generic events: use their title as the timeline title.
+- [ ] More event types need date ranges (5.2.0 covers span types; **verify** which remain).
+
+### Backlog: People list
+
+- [ ] Resizable columns; add place of birth, drop number of assets.
+- [ ] Quick order buttons (last added, last edited) like the assets list.
+- [ ] Sort/filter on any column; date range filters.
+- [ ] Show the current sort (including default) and keep it when returning to the page.
+
+### Backlog: Stories
+
+- [ ] Back button to the person page when coming from one.
+- [ ] Move the second bar on story pages into the top bar.
+- [ ] Lineage filter to create a lineage epic ("Chronicle"), also from the graph.
+- [ ] Responsive layout like the assets list (buttons wrap; "A - Z" must not squish); consistent header layout across people, assets, stories and dashboard.
+
+**Assets in stories** (the Crepe editor only offers upload or a link today)
+- [ ] An image uploaded from the story editor becomes a real asset the same way as from the assets or person pages (metadata parsed, entry in `assets.yaml`).
+- [ ] Search existing image assets (by tagged people) when adding an image to a story.
+- [ ] Pasting an image link copies the image and saves it as an asset.
+- [ ] Captions written in the editor save to the asset's description, so they show wherever it is used.
+
+### Backlog: Assets
+
+- [ ] Google Photos Takeout JSON import (the owner marked this high value); maybe Apple Photos.
+- [ ] Remember sort order on return.
+- [ ] Reject duplicate uploads by checksum (no checksum check found in `assets.ts`).
+- [ ] HEIC images don't work (HEIC is mentioned in `assets.ts` / `assetMetaUtils.ts`: **verify** what is missing).
+
+### Backlog: Graph views
+
+- [ ] Top bar moves down on narrow windows; filter/sort buttons collapse.
+- [ ] Replace the "Home > Current Page" breadcrumb, e.g. with going back to the last view and zoom.
+- [ ] Danger mode to delete everything.
+- [ ] Tooltips.
+
+**Force graph**
+- [ ] Nodes show the full name; don't show both the label and the hover card.
+- [ ] Arrow keys to move along a lineage; subset graph.
+- [ ] Layout differs between first GEDCOM load, reload and "reset view".
+- [ ] Unselecting and reselecting a focal person repeatedly stretches the graph.
+- [ ] The simulation takes too long.
+- [ ] Consider making it a reusable component.
+
+**Fan chart**
+- [ ] Click to add a parent.
+- [ ] Reset zoom when the focal person changes.
+- [ ] Scroll-zoom speed should match the force graph and pedigree chart.
+- [ ] Hover states and colors are inconsistent.
+
+**Pedigree chart**
+- [ ] Click to add a person.
+- [ ] "Contract siblings" buttons are badly placed.
+- [ ] "Reset view" should fit all cards; add a button to zoom to the focal person.
+- [ ] Flipped orientation positions the tree oddly.
+- [ ] Expand all / contract all; expanding an ancestor's siblings also expands their hidden parents.
+- [ ] Arrow-key navigation.
+- [ ] Show the focal person's partners and descendants (maybe collapsed by default).
+
+**Map view**
+- [ ] Max zoom-out repeats the continents; wrap the right edge to the left.
+- [ ] Raise the max zoom-in.
+- [ ] Hover state for events, like nodes in the force graph.
+- [ ] Choose a focal person on the map, with controls in the top bar like the graph page.
+- [ ] Remember zoom and position; **verify** what URL deep links add.
+- [ ] Dots overlap at the same place (5.2.1 removed the jitter and added stacked picking: **verify**).
+- [ ] The step and time-window sliders are confusing together; focal person plus time sliders is buggy. (verify against 5.2.1)
+
+### Backlog: Geocoding
+
+- [ ] Make geotagging opt-in, with a UI to build the database (see also the GeoNames Known Bug). If on, place names must be geotagged or the user picks "other".
+- [ ] Type-ahead place search (event editor) should drop the multi-part collection; keep it for batch geocoding.
+- [ ] E2E coverage for geocoding.
+- [ ] Batch: a "scan failed" that showed results on re-scan; add a restore function for `_gedcom.original_locations`; historic countries (before Italy unified); the edit dialog clears the site name.
+
+### Backlog: Import / export
+
+- [ ] Make GEDCOM import asynchronous like batch geocoding, with its own progress page. Today it drops you on the graph page; with a prior focal person it ends in an odd state (assets and stories left unlinked). Does the backend finish if the window closes?
+- [ ] `[GraphEngine] People watcher error: Events were dropped by the FSEvents client` after an overwrite import: find out how to avoid it.
+- [ ] "Add to existing people" import is untested; give it a review screen like Geocode Locations.
+- [ ] Settle which GEDCOM data is imported (keep Ancestry sources; check that PAGE and other references are still dropped); end-to-end test with a representative file.
+- [ ] Settings → Data: point the app at another data directory already in LegacyGraph format, leaving the old one intact.
+- [ ] Clarify what snapshots and undo/restore are for (Phase 5.8 now covers restore: **verify** whether this is answered).
+
+### Backlog: Code quality
+
+- [ ] Review the client linter rules.
+- [ ] Reorganize components; delete unused ones.
+- [ ] Split the biggest files: `EventEditorDialog` (851 lines), `RelationshipEditorDialog` (670), `MilkdownEditor` (756), `AssetLightbox` (531), `BatchGeocodePanel` (645), `FanChartPanel` (804), `PedigreePanel` (913). Seams need hand-splitting.
+- [ ] Split `PersonDetailPage` (into IdentityPanel, TimelinePanel, ContextPanel), `StoryDetailPage` and `AssetsPage`; move `PersonDetailPage` onto `PageShell`.
+- [ ] Acknowledgements page/section.
+
+### Backlog: CI, distribution, publishing
+
+- [ ] Block merges on tests and other rules once the repo is public (lint already runs in CI).
+- [ ] Lightweight data hosting (Google Drive?) and how mobile would use it.
+
+### Backlog: Next level
+
+- [ ] Audio and video assets.
+- [ ] CLI plus an agent skill to query the tree.
