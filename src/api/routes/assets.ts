@@ -12,7 +12,8 @@ import { storiesUsingAsset, removeInlineAsset } from '../../core/assetRefs';
 import type { Place } from '../../schemas/PlaceSchema';
 import { safeChildPath } from '../../core/safePath';
 import { contentVersion } from '../../core/EditCoordinator';
-import { PERSON_FILE_UNREADABLE, loadFullPerson, personKey, requestUsername, setVersionHeaders, storyKey, writePersonFile } from '../versioning';
+import { setOperationHint } from '../../core/writeContext';
+import { PERSON_FILE_UNREADABLE, loadFullPerson, personDisplayName, personKey, requestUsername, setVersionHeaders, storyKey, writePersonFile } from '../versioning';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.heif', '.tiff', '.tif', '.svg']);
 const ALLOWED_EXTS = new Set([...IMAGE_EXTS, '.pdf', '.txt', '.md']);
@@ -47,6 +48,7 @@ export async function assetsRoutes(server: FastifyInstance) {
     const { graphEngine, txManager, dataDir, editCoordinator } = (server as AppInstance).appServices;
     const writePerson = (id: string, oldSlim: SlimPerson | null, person: Person, username: string | null) =>
         writePersonFile({ graphEngine, txManager, editCoordinator, dataDir }, id, oldSlim, person, username);
+    const graphName = (id: string) => personDisplayName(graphEngine.getGraph().getNodeAttributes(id).data as SlimPerson);
     const assetsDir = path.join(dataDir, 'assets');
     const storiesDir = path.join(dataDir, 'stories');
 
@@ -258,6 +260,10 @@ export async function assetsRoutes(server: FastifyInstance) {
         const resolvedDescription = description ?? caption;
         const resolvedDate = date ?? date_taken;
 
+        const changed = ([['name', name], ['description', resolvedDescription], ['date', resolvedDate], ['location', location]] as const)
+            .filter(([, value]) => value !== undefined).map(([field]) => field);
+        setOperationHint({ kind: 'update_asset', subject: filename, target: filename, detail: changed.join(', ') || undefined });
+
         const now = new Date().toISOString();
         const merged = {
             ...existing,
@@ -302,6 +308,10 @@ export async function assetsRoutes(server: FastifyInstance) {
         } catch {
             return reply.status(404).send({ error: 'Asset not found', code: 'ASSET_NOT_FOUND' });
         }
+
+        // Until the file is gone, the writes this request makes only unlink it: if the deletion
+        // fails partway (a 409 below, or unlink throws), they must not commit as "Delete file".
+        setOperationHint({ kind: 'unlink_asset_everywhere', subject: filename, target: filename });
 
         // Build refs for this file
         const people: string[] = [];
@@ -397,6 +407,10 @@ export async function assetsRoutes(server: FastifyInstance) {
         }
 
         await fs.unlink(filePath);
+        // Deleted: this request's writes (references stripped) become one "Delete file" commit
+        const deleteHint = { kind: 'delete_asset' as const, subject: filename, target: filename };
+        setOperationHint(deleteHint);
+        txManager.setBatchHint(deleteHint);
         await txManager.removeFile(path.join('assets', filename), `asset ${filename}`);
 
         // The file is gone: a failed index cleanup only leaves a stale entry
@@ -422,6 +436,7 @@ export async function assetsRoutes(server: FastifyInstance) {
             }
 
             const slimData = graph.getNodeAttributes(id).data as SlimPerson;
+            setOperationHint({ kind: 'upload_media', subject: personDisplayName(slimData), target: id });
             const events = slimData.events ?? [];
             const eventIdx = events.findIndex(e => e.id === eventId);
             if (eventIdx === -1) {
@@ -545,6 +560,9 @@ export async function assetsRoutes(server: FastifyInstance) {
                     } catch { break; }
                 }
 
+                // A commit made mid-request (a slow upload outlasting the debounce) names the
+                // files it holds; the rest become one "Upload N files" commit below.
+                setOperationHint({ kind: 'upload_assets', subject: uniqueFilename, count: 1 });
                 const destPath = path.join(assetsDir, uniqueFilename);
                 await pipeline(part.file, nodeFs.createWriteStream(destPath));
                 await txManager.trackFile(path.join('assets', uniqueFilename), `asset ${uniqueFilename}`);
@@ -567,6 +585,14 @@ export async function assetsRoutes(server: FastifyInstance) {
                 return reply.status(400).send({ error: 'No files provided', code: 'VALIDATION_ERROR' });
             }
             throw err;
+        }
+
+        if (uploaded.length > 0) {
+            // Name only the files still queued: any committed mid-upload already have their commit
+            txManager.setBatchHint(queuedPaths => {
+                const files = queuedPaths.filter(p => path.dirname(p) === 'assets').map(p => path.basename(p));
+                return files.length > 0 ? { kind: 'upload_assets', subject: files[0], count: files.length } : null;
+            });
         }
 
         if (uploaded.length === 0 && rejected.length === 0) {
@@ -603,6 +629,8 @@ export async function assetsRoutes(server: FastifyInstance) {
         } catch {
             return reply.status(400).send({ error: 'Asset file not found on disk', code: 'ASSET_NOT_FOUND' });
         }
+
+        setOperationHint({ kind: 'link_asset', subject: graphName(id), target: id, detail: filename });
 
         const result = await editCoordinator.runExclusive(personKey(id), async () => {
             const loaded = await loadFullPerson(graphEngine, dataDir, id);

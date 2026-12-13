@@ -128,6 +128,11 @@ function parseStory(id: string, raw: string, version: string): FullStory & { _ve
 
 const STORY_NOT_FOUND = { error: 'Story not found', code: 'STORY_NOT_FOUND' } as const;
 
+/** A story's title for commit messages, else its id. */
+function storyTitle(frontmatter: Record<string, unknown>, id: string): string {
+    return typeof frontmatter.title === 'string' && frontmatter.title.trim() ? frontmatter.title : id;
+}
+
 /** Build a person-name resolver from the in-memory graph. */
 function makePersonNameResolver(graphEngine: AppInstance['appServices']['graphEngine']): (id: string) => string {
     const graph = graphEngine.getGraph();
@@ -499,6 +504,7 @@ export async function storiesRoutes(server: FastifyInstance) {
             const { data: frontmatter, content } = matter(file.content);
             const currentAssets: string[] = Array.isArray(frontmatter.assets) ? frontmatter.assets : [];
             if (!currentAssets.includes(filename)) return reply.status(404).send(assetNotFound);
+            setOperationHint({ kind: 'remove_story_media', subject: storyTitle(frontmatter, id), target: id, detail: filename });
 
             // Remove reference from story frontmatter
             const updatedMetadata = {
@@ -545,11 +551,13 @@ export async function storiesRoutes(server: FastifyInstance) {
         if (!filePath) return reply.status(404).send(STORY_NOT_FOUND);
 
         // Verify story exists
+        const existing = await readVersioned(dataDir, filePath).catch(() => null);
+        if (!existing) return reply.status(404).send(STORY_NOT_FOUND);
+        let title = id;
         try {
-            await fs.access(filePath);
-        } catch {
-            return reply.status(404).send(STORY_NOT_FOUND);
-        }
+            title = storyTitle(matter(existing.content).data, id);
+        } catch { /* unreadable frontmatter: name the story by its id */ }
+        setOperationHint({ kind: 'upload_story_media', subject: title, target: id });
 
         let data: Awaited<ReturnType<import('fastify').FastifyRequest['file']>> | undefined;
         try {
