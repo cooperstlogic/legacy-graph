@@ -554,7 +554,7 @@ On a shared instance two people can open the same person or story. Saves must ne
 | `/stories/:id` | Story Reader/Editor | Full-page reader with filmstrip; split-pane editor |
 | `/map` | Map View | Interactive world map of geocoded event locations |
 | `/assets` | Asset Gallery | Universal grid of all media; orphan detection |
-| `/import` | GEDCOM Import | Upload form, hydration progress |
+| `/import` | GEDCOM Import | Redirects to Settings → Data (`/settings#data`), where the upload form and hydration progress are |
 | `/settings` | Settings | System status, auth config, cache management, Git status |
 | `/search?q=` | Search Results | Full-page search results (linked from CmdK "View all") |
 
@@ -601,23 +601,28 @@ The primary navigation and search tool. Built early — it drives all navigation
      - **People** (with Avatar thumbnail)
      - **Stories** (with title + excerpt)
      - **Places** (with location name)
-     - **Commands** (static list, always visible — filtered by query string)
+     - **Commands** (the static list below, shown as **Actions**; always available, filtered by the query string and by role)
   4. Keyboard navigation: `↑`/`↓` arrows, `Enter` to select, `Escape` to close.
   5. On select: Navigate to `/people/:id` (person), `/stories/:id` (story), `/map?place=` (place), or execute command action.
   6. Footer action: "View all results →" links to `/search?q=...` full-page results.
 
-**Commands List** (static, always present):
+**Commands List** (static; the palette's **Actions** group):
 
-| Command | Action |
-|:--------|:-------|
-| Create Person | Navigate to `/people` with new-person dialog open |
-| Import GEDCOM | Navigate to `/import` |
-| Export GEDCOM | Trigger `GET /api/export/gedcom` download (§5.3). Not offered to guests. *(implemented: the palette's "Actions" group)* |
-| Switch Theme | Toggle light/dark mode |
-| Create Snapshot | Open snapshot dialog |
-| Force Rebuild | Call `POST /system/rebuild` |
-| View Map | Navigate to `/map` |
-| View Assets | Navigate to `/assets` |
+Commands are listed in this order, in one **Actions** group. Each is hidden from roles that may not use it (`usePermissions()`, `client/src/shared/api/auth.ts`; the server enforces roles regardless, §7.3). A guest (§6.14) sees no command that writes or exports. When the session is unknown (the check failed) or auth is off, everything is shown, as elsewhere. While the query is empty the group comes first and shows at once. Once the user types, it comes after People, Stories and Places and holds only the commands matching the query: case-insensitively, every whitespace-separated word of the query appears in the command's label or one of its keywords. For a typed query the group appears only once the search has caught up with it (the 300 ms debounce has passed and `/api/search` has answered), together with the results, so an Enter typed before then runs nothing (`actionsReady`). The group is left out when nothing matches. The list, its role gates, its matching and `actionsReady` live in `client/src/features/search/paletteCommands.ts`. The palette does no matching of its own: `cmdk`'s `shouldFilter` is off, so People, Stories and Places are shown as `/api/search` returns them, in its order, with no client-side fuzzy re-filtering. "No results found" shows only when nothing is listed, neither results nor actions; with an empty query the actions are always listed (every role has some), so there is no empty-query placeholder.
+
+| Command | Shown to | Keywords | Action |
+|:--------|:---------|:---------|:-------|
+| Create Person | editors, admins | new, add, people | Opens the new-person dialog (the one on `/people`) over the current page; on create, goes to `/people/:id` |
+| Import GEDCOM | editors, admins | upload, ged, data, settings | Goes to Settings → Data (`/settings#data`), where the import is, scrolled to Data; run again while already there, it scrolls back to Data. (`/import` redirects to `/settings#data`.) |
+| Export GEDCOM | every signed-in role, not guests | download, ged, data | Triggers the `GET /api/export/gedcom` download (§5.3), with a toast on success or failure, as Settings → Data does (`useGedcomExport`) |
+| Switch Theme | everyone | dark, light, mode, appearance | Toggles light/dark mode (`uiStore.toggleTheme`, as Settings → Appearance) |
+| Create Snapshot | editors, admins | new, tag, git, history | Opens the New Snapshot dialog of Settings → Snapshots (§6.12) over the current page |
+| Force Rebuild | admins | cache, hydrate, reindex, system | Asks first, with the same confirmation dialog as Settings → Cache Management (§6.12), opened once the palette has closed; then `POST /api/system/rebuild`. Ignored while a rebuild is running |
+| View Map | everyone | places, geography | Goes to `/map` |
+| Show focal lineage on Map | everyone, only while a focal person is set | lineage, ancestors, focal | Goes to `/map?scope=lineage&person=<focal id>` |
+| View Assets | everyone | photos, media, files, documents | Goes to `/assets` |
+
+Selecting a command closes the palette and clears the query first. A dialog a command opens (Create Person, Create Snapshot, the Force Rebuild confirmation) waits until the palette has finished closing; reopening the palette drops a dialog still waiting.
 
 ### **6.5 The "Holy Grail" Person Detail Page**
 
@@ -776,7 +781,7 @@ The landing page. Overview of the family graph.
 
 - **System Status**: Live display of `GET /system/status` data — node count, edge count, hydration state, cache age, plus heap use, last hydration time and cache hit ratio (see 6.12).
 - **Git Status, History Log, Snapshots**: see 6.12. Snapshots are created there ("New Snapshot" → `POST /system/snapshot`).
-- **Cache Management** (admins): "Force Rebuild" button → `POST /system/rebuild`.
+- **Cache Management** (admins): "Force Rebuild" button → a confirmation dialog (an alert dialog titled "Rebuild the graph from the data files?", saying every person and story is read again, the search index is rebuilt and the app is unavailable until it finishes; buttons **Cancel**, focused, and **Rebuild**) → `POST /system/rebuild`. The server replies once the graph has been rehydrated: the button shows "Rebuilding…" and stays disabled until the request settles, then a toast says "Graph rebuilt" (or that it failed). A Force Rebuild asked for while one is running, from here or the Command Palette, is ignored. (`client/src/shared/components/ForceRebuildDialog.tsx` and `client/src/shared/lib/useForceRebuild.ts`, shared with the Command Palette, §6.4.)
 - **Data → Export GEDCOM** (every signed-in user; hidden for guests, who don't see Settings): "Download GEDCOM" fetches `GET /api/export/gedcom` and saves the file under the name in `Content-Disposition`. The note under it says the file includes private people. A failed export shows a toast (`503` while loading: "The tree is still loading. Try again in a moment."). The Command Palette's **Export GEDCOM** action does the same (`downloadGedcom`, `client/src/shared/api/gedcom.ts`).
 - **Authentication** (when active): Current user display, logout button.
 

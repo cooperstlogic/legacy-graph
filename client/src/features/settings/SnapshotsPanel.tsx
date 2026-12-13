@@ -120,7 +120,8 @@ function SnapshotCard({ snapshot, isAdmin }: { snapshot: GitSnapshot; isAdmin: b
     );
 }
 
-function NewSnapshotDialog({ onClose }: { onClose: () => void }) {
+/** The New Snapshot dialog (also opened by the Command Palette's Create Snapshot). Mount it to open it. */
+export function NewSnapshotDialog({ onClose }: { onClose: () => void }) {
     const createSnapshot = useCreateSnapshot();
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
