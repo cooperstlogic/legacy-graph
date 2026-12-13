@@ -51,6 +51,9 @@ describe('TransactionManager semantic commits', () => {
             [{ kind: 'upload_assets', subject: 'harbour.jpg', count: 3 }, 'Upload 3 files: harbour.jpg, …'],
             [{ kind: 'update_asset', subject: 'harbour.jpg', detail: 'description, date' }, 'Update file details: harbour.jpg — description, date'],
             [{ kind: 'delete_asset', subject: 'harbour.jpg' }, 'Delete file: harbour.jpg'],
+            [{ kind: 'unlink_asset_everywhere', subject: 'harbour.jpg' }, 'Unlink file everywhere: harbour.jpg'],
+            [{ kind: 'upload_story_media', subject: 'The Voyage' }, 'Add file to story: The Voyage'],
+            [{ kind: 'remove_story_media', subject: 'The Voyage', detail: 'map.jpg' }, 'Remove file from story: The Voyage — map.jpg'],
         ];
         for (const [i, [hint, expected]] of cases.entries()) {
             await write(`f${i}.txt`, hint);
@@ -75,6 +78,41 @@ describe('TransactionManager semantic commits', () => {
         await write('people/a.yaml', { kind: 'update_person', subject: 'Anna Bach', detail: 'relationships, events' });
         await tx.flush();
         expect(await lastMessage()).toBe('Update person: Anna Bach — events, relationships');
+    });
+
+    it('keeps file names with commas whole when merging link details', async () => {
+        await write('people/a.yaml', { kind: 'link_asset', subject: 'Anna Bach', target: 'a', detail: 'John.pdf' });
+        await write('people/a.yaml', { kind: 'link_asset', subject: 'Anna Bach', target: 'a', detail: 'Smith, John.pdf' });
+        await write('people/a.yaml', { kind: 'link_asset', subject: 'Anna Bach', target: 'a', detail: 'John.pdf' });
+        await tx.flush();
+        expect(await lastMessage()).toBe('Link file to: Anna Bach — John.pdf, Smith, John.pdf');
+    });
+
+    it('lets a batch hint be derived from the request\'s still-queued paths', async () => {
+        await runWithWriteContext({ username: null }, async () => {
+            await write('assets/first.jpg', { kind: 'upload_assets', subject: 'first.jpg', count: 1 });
+            await tx.flush();
+            await write('_meta/assets.yaml', { kind: 'upload_assets', subject: 'first.jpg', count: 1 });
+            await write('assets/second.jpg', { kind: 'upload_assets', subject: 'second.jpg', count: 1 });
+            const seen: string[][] = [];
+            tx.setBatchHint(paths => {
+                seen.push(paths);
+                const files = paths.filter(p => p.startsWith('assets/'));
+                return files.length > 0 ? { kind: 'upload_assets', subject: path.basename(files[0]), count: files.length } : null;
+            });
+            expect(seen).toEqual([['_meta/assets.yaml', 'assets/second.jpg']]);
+        });
+        await tx.flush();
+        expect(await messages()).toEqual(['Upload file: second.jpg', 'Upload file: first.jpg']);
+    });
+
+    it('leaves hints alone when a derived batch hint is null', async () => {
+        await runWithWriteContext({ username: null }, async () => {
+            await write('_meta/assets.yaml', { kind: 'upload_assets', subject: 'first.jpg', count: 1 });
+            tx.setBatchHint(() => null);
+        });
+        await tx.flush();
+        expect(await lastMessage()).toBe('Upload file: first.jpg');
     });
 
     it('falls back to the file list when operations differ', async () => {

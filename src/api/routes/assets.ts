@@ -309,7 +309,9 @@ export async function assetsRoutes(server: FastifyInstance) {
             return reply.status(404).send({ error: 'Asset not found', code: 'ASSET_NOT_FOUND' });
         }
 
-        setOperationHint({ kind: 'delete_asset', subject: filename, target: filename });
+        // Until the file is gone, the writes this request makes only unlink it: if the deletion
+        // fails partway (a 409 below, or unlink throws), they must not commit as "Delete file".
+        setOperationHint({ kind: 'unlink_asset_everywhere', subject: filename, target: filename });
 
         // Build refs for this file
         const people: string[] = [];
@@ -405,6 +407,10 @@ export async function assetsRoutes(server: FastifyInstance) {
         }
 
         await fs.unlink(filePath);
+        // Deleted: this request's writes (references stripped) become one "Delete file" commit
+        const deleteHint = { kind: 'delete_asset' as const, subject: filename, target: filename };
+        setOperationHint(deleteHint);
+        txManager.setBatchHint(deleteHint);
         await txManager.removeFile(path.join('assets', filename), `asset ${filename}`);
 
         // The file is gone: a failed index cleanup only leaves a stale entry
@@ -582,7 +588,11 @@ export async function assetsRoutes(server: FastifyInstance) {
         }
 
         if (uploaded.length > 0) {
-            txManager.setBatchHint({ kind: 'upload_assets', subject: uploaded[0].filename, count: uploaded.length });
+            // Name only the files still queued: any committed mid-upload already have their commit
+            txManager.setBatchHint(queuedPaths => {
+                const files = queuedPaths.filter(p => path.dirname(p) === 'assets').map(p => path.basename(p));
+                return files.length > 0 ? { kind: 'upload_assets', subject: files[0], count: files.length } : null;
+            });
         }
 
         if (uploaded.length === 0 && rejected.length === 0) {

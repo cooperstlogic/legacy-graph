@@ -215,6 +215,70 @@ describe('Git history API', () => {
         });
     });
 
+    describe('asset-library commits that span a failure or a mid-request commit', () => {
+        const txManager = () => (server as AppInstance).appServices.txManager;
+
+        it('names only the files still queued when a bulk upload outlasts a commit', async () => {
+            await commitNow();
+            const tx = txManager();
+            const original = tx.trackFile.bind(tx);
+            // A slow first file: its commit lands before the upload ends
+            const spy = vi.spyOn(tx, 'trackFile').mockImplementation(async (...args: Parameters<typeof tx.trackFile>) => {
+                await original(...args);
+                if (args[0] === path.join('assets', 'slow-first.jpg')) await tx.flush();
+            });
+            try {
+                await request.post('/api/assets/upload').set('Cookie', cookie.editor)
+                    .attach('files', Buffer.from('fake-jpg-a'), { filename: 'slow-first.jpg', contentType: 'image/jpeg' })
+                    .attach('files', Buffer.from('fake-jpg-b'), { filename: 'then-second.jpg', contentType: 'image/jpeg' })
+                    .expect(200);
+            } finally {
+                spy.mockRestore();
+            }
+            await commitNow();
+            const messages = (await log('?limit=2')).commits.map((c: { message: string }) => c.message).reverse();
+            expect(messages).toEqual(['Upload file: slow-first.jpg', 'Upload file: then-second.jpg']);
+        });
+
+        // Root ignores the read-only directory used to make the deletion fail
+        it.skipIf(process.getuid?.() === 0)('does not call references removed by a failed forced delete a deletion', async () => {
+            const id = await createPerson('Stuck', 'File');
+            await request.post('/api/assets/upload').set('Cookie', cookie.editor)
+                .attach('files', Buffer.from('fake-jpg-s'), { filename: 'stuck.jpg', contentType: 'image/jpeg' })
+                .expect(200);
+            await request.post(`/api/people/${id}/assets/link`).set('Cookie', cookie.editor)
+                .send({ filename: 'stuck.jpg' }).expect(200);
+            await commitNow();
+            const assetsDir = path.join(dataDir, 'assets');
+            fs.chmodSync(assetsDir, 0o555);   // the file cannot be removed
+            try {
+                await request.delete('/api/assets/stuck.jpg?force=true').set('Cookie', cookie.admin).expect(500);
+            } finally {
+                fs.chmodSync(assetsDir, 0o755);
+            }
+            expect(fs.existsSync(path.join(assetsDir, 'stuck.jpg'))).toBe(true);
+            await commitNow(undefined, 'admin');
+            const [last] = (await log('?limit=1')).commits;
+            expect(last.message).toBe('Unlink file everywhere: stuck.jpg');
+        });
+
+        it('names story media uploads and removals', async () => {
+            const created = await request.post('/api/stories').set('Cookie', cookie.editor)
+                .send({ title: 'The Crossing', content: 'Rough seas.' }).expect(201);
+            const storyId = created.body.id as string;
+            await commitNow();
+            const added = await request.put(`/api/stories/${storyId}/media`).set('Cookie', cookie.editor)
+                .attach('file', Buffer.from('fake-jpg-m'), { filename: 'map.jpg', contentType: 'image/jpeg' }).expect(200);
+            await commitNow();
+            const filename = (added.body.metadata.assets as string[]).at(-1)!;
+            await request.delete(`/api/stories/${storyId}/media/${filename}`).set('Cookie', cookie.editor).expect(200);
+            await commitNow();
+
+            const messages = (await log('?limit=2')).commits.map((c: { message: string }) => c.message).reverse();
+            expect(messages).toEqual(['Add file to story: The Crossing', `Remove file from story: The Crossing — ${filename}`]);
+        });
+    });
+
     describe('GET /api/system/git-log', () => {
         it('pages through history newest first', async () => {
             const all = await log('?limit=100');
