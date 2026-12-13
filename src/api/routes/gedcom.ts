@@ -7,7 +7,7 @@ import { GedcomExporter } from '../../core/gedcom/Export';
 import { loadFullPerson } from '../versioning';
 import { assertRole } from '../middleware/roles';
 import type { AppInstance } from '../types';
-import type { Person, SlimPerson } from '../../schemas/PersonSchema';
+import type { Person } from '../../schemas/PersonSchema';
 
 /** Person files read at once while exporting. */
 const EXPORT_READ_BATCH = 64;
@@ -180,14 +180,13 @@ export async function gedcomRoutes(server: FastifyInstance) {
         ids.sort();
 
         // scrapbook_md and _gedcom live only in the files (slim graph nodes, §2.3B)
+        // (an unreadable file gives the person without them). A person deleted while the
+        // export runs is skipped.
         const people: Person[] = [];
         for (let i = 0; i < ids.length; i += EXPORT_READ_BATCH) {
-            const batch = await Promise.all(ids.slice(i, i + EXPORT_READ_BATCH).map(async id => {
-                const loaded = await loadFullPerson(graphEngine, dataDir, id);
-                if (loaded) return loaded.person;
-                return { ...(graph.getNodeAttributes(id).data as SlimPerson), scrapbook_md: '' } as Person;
-            }));
-            people.push(...batch);
+            const batch = await Promise.all(ids.slice(i, i + EXPORT_READ_BATCH)
+                .map(async id => (await loadFullPerson(graphEngine, dataDir, id))?.person));
+            for (const person of batch) if (person) people.push(person);
         }
 
         const gedcom = new GedcomExporter().exportPeople(people);

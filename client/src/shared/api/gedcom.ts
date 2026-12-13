@@ -3,6 +3,7 @@ import { ApiError, throwApiError } from './errors';
 
 const EXPORT_URL = '/api/export/gedcom';
 const DEFAULT_FILENAME = 'legacy-graph.ged';
+const REVOKE_DELAY_MS = 40_000;
 
 /** The file name from a `Content-Disposition` header, without any directory. */
 export function exportFilename(disposition: string | null): string {
@@ -26,8 +27,9 @@ function saveBlob(blob: Blob, filename: string): void {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    // Let the browser start the download before the URL goes away
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    // Let the browser start the download before the URL goes away: revoking at once can
+    // cancel it in Safari and some Firefox versions (FileSaver.js waits 40 s too)
+    setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
 }
 
 interface DownloadOptions {

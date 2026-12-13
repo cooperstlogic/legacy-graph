@@ -37,11 +37,20 @@ interface GedcomLine {
     value?: string; // e.g. "10 JAN 1980" or "@I1@" if pointer is in value position? 
                    // Actually standard is: Level [Optional Xref] Tag [Optional LineValue]
     xref_id?: string; // The pointer @I1@ defined at start of line
+    /** The value exactly as written after the delimiter (not trimmed), `@@` read as `@`:
+     *  for text whose spacing matters (notes, continuation lines). */
+    raw?: string;
+}
+
+/** A line value with GEDCOM's `@@` escape read as `@` (pointers like `@I1@` are left alone). */
+function unescapeAt(value: string): string {
+    return /^@[^@]+@$/.test(value) ? value : value.replace(/@@/g, '@');
 }
 
 interface GedcomNode {
     tag: string;
     value?: string;
+    raw?: string;
     xref_id?: string;
     children: GedcomNode[];
 }
@@ -66,8 +75,9 @@ export class GedcomReader {
 
         // 1. Build CST (Tree)
         for (let i = 0; i < lines.length; i++) {
-            const line = lines[i].trim();
-            if (!line) continue;
+            // Leading whitespace only: a value's own spacing is kept in `raw`
+            const line = lines[i].trimStart();
+            if (!line.trim()) continue;
 
             const parsed = this.parseLine(line);
             if (!parsed) continue;
@@ -75,6 +85,7 @@ export class GedcomReader {
             const node: GedcomNode = {
                 tag: parsed.tag,
                 value: parsed.value,
+                raw: parsed.raw,
                 xref_id: parsed.xref_id,
                 children: []
             };
@@ -114,14 +125,18 @@ export class GedcomReader {
         
         // [\s\S]* (not .*) so the value can never fail to match: with .*, a character
         // it skips (e.g. U+2028) forced quadratic backtracking and dropped the line.
-        const match = line.match(/^(\d+)\s+(?:(@[^@]+@)\s+)?(\w+)(?:\s+([\s\S]*))?$/);
+        // One delimiter character before the value, so the raw value keeps its own leading spaces
+        const match = line.match(/^(\d+)\s+(?:(@[^@]+@)\s+)?(\w+)(?:\s([\s\S]*))?$/);
         if (!match) return null;
 
+        const raw = match[4] === undefined ? undefined : unescapeAt(match[4]);
+        const trimmed = match[4]?.trim();
         return {
             level: parseInt(match[1], 10),
             xref_id: match[2],     // @I1@
             tag: match[3],         // INDI
-            value: match[4]        // Rest of line
+            value: trimmed ? unescapeAt(trimmed) : undefined,
+            raw,
         };
     }
 
@@ -334,13 +349,9 @@ export class GedcomReader {
                     ...(addr ? { site_name: addr } : {})
                 });
             } else if (child.tag === 'NOTE') {
-                // Assemble NOTE text including CONT (newline) and CONC (concatenate) children
-                let noteText = child.value || "";
-                child.children.forEach(nc => {
-                    if (nc.tag === 'CONT') noteText += "\n" + (nc.value || "");
-                    else if (nc.tag === 'CONC') noteText += (nc.value || "");
-                });
-                if (noteText) {
+                // NOTE text with its CONT (newline) and CONC (concatenate) lines, spacing kept
+                const noteText = this.fullText(child);
+                if (noteText.trim()) {
                     p.scrapbook_md += (p.scrapbook_md ? "\n\n" : "") + noteText;
                 }
             } else if (child.tag === 'RESN' && child.value?.trim().toLowerCase() === 'privacy') {
@@ -349,10 +360,21 @@ export class GedcomReader {
             } else if (!ignoredTags.has(child.tag)) {
                 // Capture unrecognised attributes in the loss-prevention bucket
                 if (p._gedcom) {
-                    p._gedcom[child.tag] = child.value;
+                    const continued = child.children.some(c => c.tag === 'CONT' || c.tag === 'CONC');
+                    p._gedcom[child.tag] = continued ? this.fullText(child) : child.value;
                 }
             }
         });
+    }
+
+    /** A value with its CONT (newline) and CONC (concatenate) lines, as written. */
+    private fullText(node: GedcomNode): string {
+        let text = node.raw ?? "";
+        for (const c of node.children) {
+            if (c.tag === 'CONT') text += "\n" + (c.raw ?? "");
+            else if (c.tag === 'CONC') text += (c.raw ?? "");
+        }
+        return text;
     }
 
     private getChildValue(node: GedcomNode, tag: string): string | undefined {

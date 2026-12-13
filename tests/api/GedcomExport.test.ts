@@ -108,10 +108,13 @@ describe('GEDCOM export API', () => {
     });
 
     it('sends a dated UTF-8 GEDCOM attachment that is not cached', async () => {
+        // The date is the server's at the time of the request: either side of a midnight
+        const before = new Date().toISOString().slice(0, 10);
         const res = await exportAs('viewer').expect(200);
+        const after = new Date().toISOString().slice(0, 10);
         expect(res.headers['content-type']).toBe('application/x-gedcom; charset=utf-8');
-        const today = new Date().toISOString().slice(0, 10);
-        expect(res.headers['content-disposition']).toBe(`attachment; filename="legacy-graph-${today}.ged"`);
+        expect([before, after].map(d => `attachment; filename="legacy-graph-${d}.ged"`))
+            .toContain(res.headers['content-disposition']);
         expect(res.headers['cache-control']).toBe('no-store');
         expect(res.text.charCodeAt(0)).not.toBe(0xfeff);
         expect(res.text).toContain('1 CHAR UTF-8');
@@ -130,6 +133,33 @@ describe('GEDCOM export API', () => {
         const res = await exportAs('viewer').expect(200);
         expect(res.text).toContain('1 NOTE Hal kept bees.\n2 CONT And wrote letters.');
         expect(res.text).toContain('1 _EYES Grey');
+    });
+
+    it('skips a person deleted while the export runs', async () => {
+        const { graphEngine } = (server as AppInstance).appServices;
+        const real = graphEngine.getGraph();
+        // The export lists a person who is gone by the time their file is read
+        const ghost = 'N_ghost-exportly-1999-x-eeeeeeee';
+        const graph = new Proxy(real, {
+            get(target, prop) {
+                if (prop === 'forEachNode') {
+                    return (cb: (id: string, attrs: Record<string, unknown>) => void) => {
+                        real.forEachNode(cb);
+                        cb(ghost, { type: 'person' });
+                    };
+                }
+                const value = Reflect.get(target, prop);
+                return typeof value === 'function' ? value.bind(target) : value;
+            },
+        });
+        const spy = vi.spyOn(graphEngine, 'getGraph').mockReturnValue(graph);
+        try {
+            const res = await exportAs('viewer').expect(200);
+            expect(res.text).not.toContain(ghost);
+            expect(res.text).toContain('1 NAME Hal /Exportly/');
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     it('round-trips through GEDCOM import', async () => {
