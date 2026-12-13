@@ -62,7 +62,19 @@ export async function setUserPassword(
     return { created: index < 0, configCreated: !existing };
 }
 
-async function ensureGitignored(dataDir: string): Promise<void> {
+/** Whether a .gitignore's text ignores `_meta/auth.yaml` (the line this module writes). */
+export function ignoresAuthFile(gitignore: string): boolean {
+    const lines = gitignore.split(/\r?\n/).map(l => l.trim());
+    return lines.includes(GITIGNORE_ENTRY) || lines.includes(`/${GITIGNORE_ENTRY}`);
+}
+
+/**
+ * Add `_meta/auth.yaml` to the data directory's .gitignore unless it is there. Returns
+ * whether it changed the file. It never commits: the server commits the line at startup
+ * through its TransactionManager (`commitAuthGitignore`), so the CLI, which can run while
+ * the server does, never races the server's commits.
+ */
+export async function ensureGitignored(dataDir: string): Promise<boolean> {
     const gitignorePath = path.join(dataDir, '.gitignore');
     let content = '';
     try {
@@ -70,10 +82,10 @@ async function ensureGitignored(dataDir: string): Promise<void> {
     } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
-    const lines = content.split(/\r?\n/).map(l => l.trim());
-    if (lines.includes(GITIGNORE_ENTRY) || lines.includes(`/${GITIGNORE_ENTRY}`)) return;
+    if (ignoresAuthFile(content)) return false;
     const prefix = content === '' || content.endsWith('\n') ? content : `${content}\n`;
     await fs.writeFile(gitignorePath, `${prefix}${GITIGNORE_ENTRY}\n`);
+    return true;
 }
 
 // ── In-app user management (SPECIFICATION.md §7.3 User management) ───────────────────
