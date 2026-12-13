@@ -3,9 +3,14 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { loadYaml, dumpYaml } from '../../core/yaml';
 import { GedcomReader } from '../../core/gedcom/Import';
+import { GedcomExporter } from '../../core/gedcom/Export';
+import { loadFullPerson } from '../versioning';
 import { assertRole } from '../middleware/roles';
 import type { AppInstance } from '../types';
 import type { Person } from '../../schemas/PersonSchema';
+
+/** Person files read at once while exporting. */
+const EXPORT_READ_BATCH = 64;
 
 function buildDedupKey(person: unknown): string | null {
     const p = person as Record<string, unknown>;
@@ -164,5 +169,32 @@ export async function gedcomRoutes(server: FastifyInstance) {
                 details: error instanceof Error ? error.message : String(error)
             });
         }
+    });
+
+    // Whole tree as GEDCOM 5.5.1 (SPECIFICATION.md §5.3). Viewer role (the GET default), not a
+    // guest route; private people are included and marked `RESN privacy`. Behind the 503 gate.
+    server.get('/api/export/gedcom', async (_request, reply) => {
+        const graph = graphEngine.getGraph();
+        const ids: string[] = [];
+        graph.forEachNode((id, attrs) => { if (attrs.type === 'person') ids.push(id); });
+        ids.sort();
+
+        // scrapbook_md and _gedcom live only in the files (slim graph nodes, §2.3B)
+        // (an unreadable file gives the person without them). A person deleted while the
+        // export runs is skipped.
+        const people: Person[] = [];
+        for (let i = 0; i < ids.length; i += EXPORT_READ_BATCH) {
+            const batch = await Promise.all(ids.slice(i, i + EXPORT_READ_BATCH)
+                .map(async id => (await loadFullPerson(graphEngine, dataDir, id))?.person));
+            for (const person of batch) if (person) people.push(person);
+        }
+
+        const gedcom = new GedcomExporter().exportPeople(people);
+        const date = new Date().toISOString().slice(0, 10);
+        return reply
+            .header('Content-Type', 'application/x-gedcom; charset=utf-8')
+            .header('Content-Disposition', `attachment; filename="legacy-graph-${date}.ged"`)
+            .header('Cache-Control', 'no-store')
+            .send(gedcom);
     });
 }

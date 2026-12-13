@@ -61,17 +61,17 @@ describe('403 reporting', () => {
 
 describe('permissionsFor', () => {
     it('allows everything when auth is off', () => {
-        expect(permissionsFor({ authEnabled: false, username: null, role: 'admin' })).toEqual({ canEdit: true, isAdmin: true });
+        expect(permissionsFor({ authEnabled: false, username: null, role: 'admin' })).toEqual({ canEdit: true, isAdmin: true, canExport: true });
     });
 
     it('follows the role when signed in', () => {
-        expect(permissionsFor({ authEnabled: true, username: 'a', role: 'admin' })).toEqual({ canEdit: true, isAdmin: true });
-        expect(permissionsFor({ authEnabled: true, username: 'e', role: 'editor' })).toEqual({ canEdit: true, isAdmin: false });
-        expect(permissionsFor({ authEnabled: true, username: 'v', role: 'viewer' })).toEqual({ canEdit: false, isAdmin: false });
+        expect(permissionsFor({ authEnabled: true, username: 'a', role: 'admin' })).toEqual({ canEdit: true, isAdmin: true, canExport: true });
+        expect(permissionsFor({ authEnabled: true, username: 'e', role: 'editor' })).toEqual({ canEdit: true, isAdmin: false, canExport: true });
+        expect(permissionsFor({ authEnabled: true, username: 'v', role: 'viewer' })).toEqual({ canEdit: false, isAdmin: false, canExport: true });
     });
 
     it('allows everything while the session is unknown (the server still enforces roles)', () => {
-        expect(permissionsFor(undefined)).toEqual({ canEdit: true, isAdmin: true });
+        expect(permissionsFor(undefined)).toEqual({ canEdit: true, isAdmin: true, canExport: true });
     });
 });
 
@@ -87,7 +87,7 @@ describe('guest sessions', () => {
     });
 
     it('gives a guest read-only permissions', () => {
-        expect(permissionsFor(guest)).toEqual({ canEdit: false, isAdmin: false });
+        expect(permissionsFor(guest)).toEqual({ canEdit: false, isAdmin: false, canExport: false });
     });
 });
 

@@ -110,8 +110,8 @@ What that buys you:
   there is no export step, because there is nothing to export *from*.
 - **Lossless on import.** GEDCOM tags that don't map onto the schema are preserved verbatim under
   `_gedcom` on the person rather than dropped, so importing doesn't quietly discard the parts
-  LegacyGraph doesn't model. (GEDCOM *export* is not implemented yet — see
-  [Status](#status).)
+  LegacyGraph doesn't model, and export writes them back out (see
+  [Import and export GEDCOM](#import-and-export-gedcom)).
 
 Dates are stored twice on purpose: `date` keeps the original, fuzzy, human string (`"Bet. 1900 and
 1910"`, `"21 MAR 1685"`) and `sort_date` holds a strict ISO-8601 value for ordering. Research is
@@ -252,11 +252,18 @@ CLIENT_DIST=./client/dist npm start    # app and API on :3000
 
 To keep it running on a home server, see [Self-hosting with Docker](#self-hosting-with-docker).
 
-### Import a GEDCOM
+### Import and export GEDCOM
 
 Settings → **Data** → *Import GEDCOM*. Unmapped GEDCOM tags are preserved verbatim under
-`_gedcom` on each person, so nothing is silently dropped on the way in. Export is not yet
-implemented.
+`_gedcom` on each person, so nothing is silently dropped on the way in.
+
+Settings → **Data** → *Download GEDCOM* (or **Export GEDCOM** in the command palette) saves the
+whole tree as a GEDCOM 5.5.1 file, `legacy-graph-YYYY-MM-DD.ged`, through
+`GET /api/export/gedcom`. Any signed-in user can export; guests can't. People, events, places,
+parents, marriages, divorces, scrapbook notes and the preserved `_gedcom` tags are included.
+Private people are included too, marked `RESN privacy`, so check before you share the file.
+Stories and media files are not: GEDCOM is for moving a tree to other genealogy software, and
+the data folder is the full backup. `SPECIFICATION.md` §5.3 lists exactly what is exported.
 
 ---
 
@@ -383,6 +390,10 @@ to a private remote. `backup/backup.sh` pushes nightly and keeps local copies of
 git -C "$LG_DATA_DIR" remote add backup git@github.com:you/family-tree-backup.git
 backup/install.sh            # macOS LaunchAgent, nightly at 03:45; `backup/install.sh run` to test
 ```
+
+Only the macOS schedule is automated today. On Linux, run `backup/backup.sh` yourself from a cron
+job or systemd timer (it needs `zsh` and `git`); an installer for that is planned (PROGRESS.md,
+Phase 6).
 
 Settings: `LG_BACKUP_REMOTE` (default `backup`) and `LG_BACKUP_LOCAL` (default
 `~/Backups/legacy-graph`). Log: `~/Library/Logs/legacy-graph-backup.log`. Files you change by
@@ -521,12 +532,12 @@ Development is test-driven: a failing test comes before the implementation.
 
 ## Status
 
-Everything shown above is implemented. Actively in progress:
+Everything shown above is implemented, including private people and guest mode, the in-app git
+history with restore, and GEDCOM import and export. Still open:
 
-- **Private / guest mode** — per-person `private` flag with unauthenticated filtering
-- **Git history** — semantic commit messages, plus an in-app commit log and restore (single person
-  or whole repo)
-- **Distribution** — Electron wrapper, GEDCOM export UI
+- **Guest view of private people** — show living private people as "Living <surname>" instead of
+  hiding them
+- **Distribution** — scheduled backups on Linux, an Electron desktop wrapper
 
 See [`PROGRESS.md`](PROGRESS.md) for the full phase-by-phase status.
 

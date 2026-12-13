@@ -1,6 +1,7 @@
 import { useNavigate } from '@tanstack/react-router';
 import { useSystemStatus, type SystemStatus } from '@/shared/api/hooks';
 import { usePermissions } from '@/shared/api/auth';
+import { useGedcomExport } from '@/shared/lib/useGedcomExport';
 import { throwApiError } from '@/shared/api/errors';
 import { isForbidden } from '@/shared/lib/errorToast';
 import { Button } from '@/shared/ui/button';
@@ -41,7 +42,8 @@ export function SettingsPage() {
     const { data: status, isLoading } = useSystemStatus();
     const { theme, toggleTheme } = useUIStore();
     const navigate = useNavigate();
-    const { canEdit, isAdmin } = usePermissions();
+    const { canEdit, isAdmin, canExport } = usePermissions();
+    const { exporting, exportGedcom } = useGedcomExport();
 
     // Cache state
     const [rebuilding, setRebuilding] = useState(false);
@@ -311,16 +313,20 @@ export function SettingsPage() {
                 {canEdit && <BatchGeocodePanel />}
 
                 {/* Export GEDCOM */}
-                <div className="space-y-3 border-t border-border/50 pt-4">
+                {canExport && <div className="space-y-3 border-t border-border/50 pt-4">
                     <div>
                         <h3 className="text-sm font-semibold">Export GEDCOM</h3>
                         <p className="text-xs text-muted-foreground mt-0.5">Download your entire family tree as a standard GEDCOM 5.5.1 file.</p>
                     </div>
-                    <Button variant="outline" disabled title="Export GEDCOM is not yet implemented">
-                        <Download className="h-4 w-4 mr-2" /> Download GEDCOM
+                    <Button variant="outline" disabled={exporting} onClick={exportGedcom}>
+                        {exporting
+                            ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Exporting...</>
+                            : <><Download className="h-4 w-4 mr-2" /> Download GEDCOM</>}
                     </Button>
-                    <p className="text-xs text-muted-foreground italic">Export is not yet implemented.</p>
-                </div>
+                    <p className="text-xs text-muted-foreground">
+                        Includes private people (marked as restricted in the file). Stories and media files are not included.
+                    </p>
+                </div>}
             </div>
 
             {/* Import confirmation dialog */}
