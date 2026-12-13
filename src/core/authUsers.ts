@@ -83,9 +83,15 @@ export async function ensureGitignored(dataDir: string): Promise<boolean> {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
     if (ignoresAuthFile(content)) return false;
-    const prefix = content === '' || content.endsWith('\n') ? content : `${content}\n`;
-    await fs.writeFile(gitignorePath, `${prefix}${GITIGNORE_ENTRY}\n`);
+    await fs.writeFile(gitignorePath, withAuthFileIgnored(content));
     return true;
+}
+
+/** .gitignore text with the `_meta/auth.yaml` line appended (unchanged if it ignores it already). */
+export function withAuthFileIgnored(gitignore: string): string {
+    if (ignoresAuthFile(gitignore)) return gitignore;
+    const prefix = gitignore === '' || gitignore.endsWith('\n') ? gitignore : `${gitignore}\n`;
+    return `${prefix}${GITIGNORE_ENTRY}\n`;
 }
 
 // ── In-app user management (SPECIFICATION.md §7.3 User management) ───────────────────

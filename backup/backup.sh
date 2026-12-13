@@ -100,6 +100,9 @@ if [[ -f "$DATA/_meta/auth.yaml" ]]; then
   done
   log "auth: copied to $LOCAL/auth/auth-$day.yaml"
 fi
-if [[ -f "$DATA/_meta/auth.yaml" ]] && ! git -C "$DATA" check-ignore --quiet _meta/auth.yaml; then
+# A tracked file is pushed whatever .gitignore says (and check-ignore reports it as not ignored)
+if git -C "$DATA" ls-files --error-unmatch _meta/auth.yaml >/dev/null 2>&1; then
+  warn "_meta/auth.yaml (password hashes) is tracked in the data folder's git repository and is pushed with it; stop tracking it (the file stays): git -C $DATA rm --cached _meta/auth.yaml && git -C $DATA commit -m 'Stop tracking _meta/auth.yaml'"
+elif [[ -f "$DATA/_meta/auth.yaml" ]] && ! git -C "$DATA" check-ignore --quiet _meta/auth.yaml; then
   warn "_meta/auth.yaml (password hashes) is not in the data folder's .gitignore: add the line _meta/auth.yaml so it is never committed and pushed"
 fi

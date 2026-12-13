@@ -289,6 +289,22 @@ export class TransactionManager {
     }
 
     /**
+     * Commit `content` as `relativePath`, as the server, with `message` — whatever the file
+     * on disk holds, which is left as it is. Anything pending is committed first, and no
+     * write or commit runs in between. For a commit that must not pick up uncommitted
+     * edits to the same file (e.g. adding one line to HEAD's .gitignore).
+     */
+    async commitContent(relativePath: string, content: string, message: string): Promise<void> {
+        resolveWithinRoot(this.rootDir, relativePath);
+        await this.withRepoLock(async () => {
+            const oid = await git.writeBlob({ fs: nodeFs, dir: this.rootDir, blob: new Uint8Array(Buffer.from(content, 'utf8')) });
+            await git.updateIndex({ fs: nodeFs, dir: this.rootDir, filepath: relativePath, oid, add: true });
+            const identity = await this.serverIdentity();
+            await git.commit({ fs: nodeFs, dir: this.rootDir, message, author: identity, committer: identity });
+        }, { changesWorkingTree: false });
+    }
+
+    /**
      * Human-readable labels of the queued writes, one per path (its latest label), in the
      * order the paths were first queued. A path whose latest write is a removal reads
      * `"<label> (deleted)"`.
