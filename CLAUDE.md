@@ -52,6 +52,7 @@ lsof -ti :3000 | xargs kill
 4. **Use playwright-cli skill** for e2e test development.
 5. **Pre-PR checks** — all must pass with zero errors: `npm test`, `npm run test:e2e`, `npm run lint`, `cd client && npm run lint`.
 6. **No flakey tests** - if you find that a test is flakey, even if it is unrelated to current changes, do not tolerate this. Find the root cause of all flakey tests.
+7. **After a merge** — once a PR is merged, switch to `main` and pull (`git checkout main && git pull`), then delete branches that are no longer needed: the merged branch locally and on the remote, and any other local branch whose work is already in `main` (`git branch --merged main`). Never delete `main` or a branch with unmerged work.
 
 ---
 
