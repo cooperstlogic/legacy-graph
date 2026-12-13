@@ -1,7 +1,8 @@
-import { useNavigate } from '@tanstack/react-router';
+import { useLocation, useNavigate } from '@tanstack/react-router';
 import { useSystemStatus, type SystemStatus } from '@/shared/api/hooks';
 import { usePermissions } from '@/shared/api/auth';
 import { useGedcomExport } from '@/shared/lib/useGedcomExport';
+import { useForceRebuild } from '@/shared/lib/useForceRebuild';
 import { throwApiError } from '@/shared/api/errors';
 import { isForbidden } from '@/shared/lib/errorToast';
 import { Button } from '@/shared/ui/button';
@@ -45,8 +46,13 @@ export function SettingsPage() {
     const { canEdit, isAdmin, canExport } = usePermissions();
     const { exporting, exportGedcom } = useGedcomExport();
 
-    // Cache state
-    const [rebuilding, setRebuilding] = useState(false);
+    const { rebuilding, confirmRebuild } = useForceRebuild();
+
+    // /settings#data (the Command Palette's Import GEDCOM): show that section
+    const hash = useLocation({ select: (location) => location.hash });
+    useEffect(() => {
+        if (hash) document.getElementById(hash)?.scrollIntoView({ block: 'start' });
+    }, [hash]);
 
     // Import state
     const [importFile, setImportFile] = useState<File | null>(null);
@@ -60,14 +66,6 @@ export function SettingsPage() {
     const importMode = isAdmin ? chosenImportMode : 'additive';
     const [importResult, setImportResult] = useState<{ imported: number; skipped?: number } | null>(null);
     const evtSourceRef = useRef<EventSource | null>(null);
-
-    const handleRebuild = useCallback(async () => {
-        setRebuilding(true);
-        try {
-            await fetch('/api/system/rebuild', { method: 'POST' });
-        } catch { /* ignore */ }
-        setTimeout(() => setRebuilding(false), 3000);
-    }, []);
 
     const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
         const f = e.target.files?.[0];
@@ -199,14 +197,14 @@ export function SettingsPage() {
                     <RefreshCw className="h-5 w-5" /> Cache Management
                 </h2>
                 <div className="flex gap-3">
-                    <Button variant="outline" disabled={rebuilding} onClick={handleRebuild}>
+                    <Button variant="outline" disabled={rebuilding} onClick={confirmRebuild}>
                         {rebuilding ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Rebuilding...</> : <><RefreshCw className="h-4 w-4 mr-2" /> Force Rebuild</>}
                     </Button>
                 </div>
             </div>}
 
             {/* Data */}
-            <div className="space-y-6 border-t border-border pt-6">
+            <div id="data" className="space-y-6 border-t border-border pt-6 scroll-mt-6">
                 <h2 className="text-lg font-semibold flex items-center gap-2">
                     <Database className="h-5 w-5" /> Data
                 </h2>
