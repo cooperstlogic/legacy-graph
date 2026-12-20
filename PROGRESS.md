@@ -61,12 +61,13 @@
 
 The app is largely unusable on phones (controls pushed off-screen, the app frame stuck scrolled sideways, person page squeezed into three columns) and the spec contradicts itself on the sidebar and top bar. Audit, findings with code locations, target design and a 7-step plan: [`docs/responsive-plan.md`](docs/responsive-plan.md).
 
-- [ ] Decide: desktop sidebar labels, phone filter row vs. sheet, editing on phones (plan §5).
-- [ ] 1. Spec rewrite + failing phone/tablet e2e suite.
-- [ ] 2. App shell (`h-dvh`, phone menu, `PageShell` page anatomy for every route).
-- [ ] 3. Person page (tabs / two columns / three columns).
+- [ ] Decide: desktop sidebar labels, phone filter row vs. sheet, editing on phones, search button + hotkey, chart compact rule, sign-out placement (plan §5).
+- [ ] 1. Spec rewrite + failing phone/tablet e2e suite (`responsive.test.ts`).
+- [ ] 2a. App frame and nav (`h-dvh`, `overflow-clip`, safe areas, phone menu, top-bar search).
+- [ ] 2b. `PageShell` page anatomy for every route; remove `TopBarActions`.
+- [ ] 3. Person page (tabs / two columns / three collapsible columns).
 - [ ] 4. People, Assets and Stories lists.
-- [ ] 5. Editors and dialogs.
+- [ ] 5. Editors and dialogs (every input ≥16 px on phones).
 - [ ] 6. Graph and Map.
 - [ ] 7. Touch and wide-screen polish.
 
@@ -279,9 +280,9 @@ Conventions:
 ### Backlog: Stories
 
 - [ ] Back button to the person page when coming from one.
-- [ ] Move the second bar on story pages into the top bar. (Responsive plan, step 2.)
+- [ ] Move the second bar on story pages into the top bar. (Responsive plan, step 2b.)
 - [ ] Lineage filter to create a lineage epic ("Chronicle"), also from the graph.
-- [ ] Responsive layout like the assets list (buttons wrap; "A - Z" must not squish); consistent header layout across people, assets, stories and dashboard. (Responsive plan, step 2.)
+- [ ] Responsive layout like the assets list (buttons wrap; "A - Z" must not squish); consistent header layout across people, assets, stories and dashboard. (Responsive plan, step 2b.)
 
 **Assets in stories** (the Crepe editor only offers upload or a link today)
 - [ ] An image uploaded from the story editor becomes a real asset the same way as from the assets or person pages (metadata parsed, entry in `assets.yaml`).
@@ -298,7 +299,7 @@ Conventions:
 
 ### Backlog: Graph views
 
-- [ ] Top bar moves down on narrow windows; filter/sort buttons collapse. (Responsive plan, step 2.)
+- [ ] Top bar moves down on narrow windows; filter/sort buttons collapse. (Responsive plan, step 2b.)
 - [ ] Replace the "Home > Current Page" breadcrumb, e.g. with going back to the last view and zoom.
 - [ ] Danger mode to delete everything.
 - [ ] Tooltips.
