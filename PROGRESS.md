@@ -57,6 +57,19 @@
 
 - [x] **Nightly backup broke after a full restore and skipped snapshots.** `backup/backup.sh` pushed only the current branch via `git symbolic-ref`, which fails on the detached HEAD a full restore leaves, so every backup failed with a generic error and edits made before creating a branch were never pushed; snapshot tags and branches made in Settings were never pushed either. Now: all branches unforced, tags forced (a re-created snapshot would otherwise fail every backup), HEAD forced to `latest` (the README restore clones it, since `main` can hold rolled-back data), edits on a detached HEAD unforced to `detached/<id>` per restore (removed once a branch holds them), a warning when `_meta/auth.yaml` is not git-ignored, a portable `date`, and `LG_BACKUP_NOTIFY=0`. README documents restoring. Covered by `tests/backup/backupScript.test.ts`, which CI now runs (installs zsh). Follow-up fixed: `auth:add-user` wrote the `.gitignore` line but nothing committed it, so it was missing from backups and restores. The server now adds it at startup when `auth.yaml` exists and commits `.gitignore` through `TransactionManager` when HEAD's copy lacks it (`src/core/authGitignore.ts`, `tests/api/AuthGitignore.test.ts`); the README restore steps no longer add it by hand. Review fixes (PR #181): a full restore re-commits the line right after checking out (a commit from before it brought back a `.gitignore` without it); the commit is HEAD's `.gitignore` plus the line (`TransactionManager.commitContent`), so hand edits stay uncommitted; an `auth.yaml` already tracked in git gets a startup warning naming `git rm --cached _meta/auth.yaml`, and `backup.sh` warns about it too; the snapshot route on a repository with no commits keeps an existing `.gitignore` instead of overwriting it.
 
+### Responsive layout & consistent navigation
+
+The app is largely unusable on phones (controls pushed off-screen, the app frame stuck scrolled sideways, person page squeezed into three columns) and the spec contradicts itself on the sidebar and top bar. Audit, findings with code locations, target design and a 7-step plan: [`docs/responsive-plan.md`](docs/responsive-plan.md).
+
+- [ ] Decide: desktop sidebar labels, phone filter row vs. sheet, editing on phones (plan §5).
+- [ ] 1. Spec rewrite + failing phone/tablet e2e suite.
+- [ ] 2. App shell (`h-dvh`, phone menu, `PageShell` page anatomy for every route).
+- [ ] 3. Person page (tabs / two columns / three columns).
+- [ ] 4. People, Assets and Stories lists.
+- [ ] 5. Editors and dialogs.
+- [ ] 6. Graph and Map.
+- [ ] 7. Touch and wide-screen polish.
+
 ### Dependency Maintenance
 
 - [x] **`maplibre-gl` 5.24.0 → 6.11** (client). Closes Dependabot alert #170 (critical, XSS sanitizer bypass in `DOM.sanitize()`); replaces PR #127. v6 is ESM-only (named imports) and can't find its tile worker through a bundler, so `MapView.tsx` registers a Vite-bundled worker with `setWorkerUrl()`. The visual-regression baselines match unchanged, and `tests/e2e/map-view.test.ts` now fails CI if the basemap doesn't load.
@@ -266,9 +279,9 @@ Conventions:
 ### Backlog: Stories
 
 - [ ] Back button to the person page when coming from one.
-- [ ] Move the second bar on story pages into the top bar.
+- [ ] Move the second bar on story pages into the top bar. (Responsive plan, step 2.)
 - [ ] Lineage filter to create a lineage epic ("Chronicle"), also from the graph.
-- [ ] Responsive layout like the assets list (buttons wrap; "A - Z" must not squish); consistent header layout across people, assets, stories and dashboard.
+- [ ] Responsive layout like the assets list (buttons wrap; "A - Z" must not squish); consistent header layout across people, assets, stories and dashboard. (Responsive plan, step 2.)
 
 **Assets in stories** (the Crepe editor only offers upload or a link today)
 - [ ] An image uploaded from the story editor becomes a real asset the same way as from the assets or person pages (metadata parsed, entry in `assets.yaml`).
@@ -285,7 +298,7 @@ Conventions:
 
 ### Backlog: Graph views
 
-- [ ] Top bar moves down on narrow windows; filter/sort buttons collapse.
+- [ ] Top bar moves down on narrow windows; filter/sort buttons collapse. (Responsive plan, step 2.)
 - [ ] Replace the "Home > Current Page" breadcrumb, e.g. with going back to the last view and zoom.
 - [ ] Danger mode to delete everything.
 - [ ] Tooltips.
