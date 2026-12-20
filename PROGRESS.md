@@ -64,9 +64,9 @@ The app is largely unusable on phones (controls pushed off-screen, the app frame
 - [ ] Decide: desktop sidebar labels, phone filter row vs. sheet, editing on phones, search button + hotkey, chart compact rule, sign-out placement (plan §5).
 - [ ] 1. Spec rewrite + failing phone/tablet e2e suite (`responsive.test.ts`).
 - [ ] 2a. App frame and nav (`h-dvh`, `overflow-clip`, safe areas, phone menu, top-bar search).
-- [ ] 2b. `PageShell` page anatomy for every route; remove `TopBarActions`.
+- [ ] 2b. `PageShell` page anatomy for every route, including the story header; remove `TopBarActions`.
 - [ ] 3. Person page (tabs / two columns / three collapsible columns).
-- [ ] 4. People, Assets and Stories lists.
+- [ ] 4. People and Assets lists.
 - [ ] 5. Editors and dialogs (every input ≥16 px on phones).
 - [ ] 6. Graph and Map.
 - [ ] 7. Touch and wide-screen polish.

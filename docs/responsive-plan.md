@@ -18,7 +18,7 @@ audit plus hands-on passes with synthetic data (`generate:synthetic-data --count
 | SPEC §6.3.2 StatusDot | Used in the sidebar and top bar | In neither. |
 | SPEC §6.8.2 Settings | Authentication section with current user and logout button | Sign-out exists only in the sidebar. |
 | SPEC §6.2 / client/README | Theme toggle "in the TopBar (or Settings)" / "the theme button in the top bar" (`client/README.md:58`) | Only in Settings → Appearance and the palette. README is wrong. |
-| README.md:52 | `/import` is "GEDCOM import with SSE progress stream" | It is a redirect to Settings → Data. |
+| client/README.md:52 | `/import` is "GEDCOM import with SSE progress stream" | It is a redirect to Settings → Data. |
 | SPEC §6.11 Mobile | TopBar action slot uses `flex-wrap`, bar grows via `min-h` | **Not implemented**: `TopBar` is fixed `h-14`, slot has no wrap. Spec describes behaviour the code doesn't have (a critical discrepancy under the project rules). |
 | SPEC §6.5.1 Person detail | All three columns collapsible, collapsed state saved in Zustand; <1024 right panel → bottom sheet; <768 single column with tabs | None of it: always three resizable columns, not collapsible, nothing saved. |
 | SPEC §6.7 Dashboard | Stats panel; mode toggle is a segmented control with icons + labels | To re-check in the rewrite; the toolbar-row design changes the mode switch anyway. |
@@ -140,6 +140,7 @@ Never point this at a real data folder or at a running deployment.
    [...document.querySelectorAll(
      'button, a, input, select, textarea, [role=tab], [role=button], [role=combobox], [role=switch]'
    )]
+     .filter(e => !e.closest('[data-scroll-x]'))
      .filter(e => { const b = e.getBoundingClientRect(); return b.width > 0 && (b.right > vw + 1 || b.left < -1); })
      .map(e => (e.getAttribute('aria-label') || e.textContent || e.placeholder || e.tagName).trim());
    ```
@@ -208,42 +209,57 @@ keyboard doesn't cover it.
 
 1. **Spec + failing tests.** Rewrite §6.2.2 (sidebar, top bar, page anatomy, breakpoints,
    touch rules, status indicator), fix §6.3.2/§6.4/§6.5.1/§6.7/§6.8.2/§6.10/§6.11/§6.12, the
-   §9.3 claim, `client/README.md:58` (theme) and `README.md:52` (`/import`). Test suite:
+   §9.3 claim, `client/README.md:58` (theme) and `client/README.md:52` (`/import`). Test suite:
    - New `tests/e2e/responsive.test.ts` (`.test.ts`: in this repo `.spec.ts` is used by the
      snapshot/perf harnesses that `testIgnore` excludes).
-   - Playwright `mobile` (390×844, `isMobile`, `hasTouch`) and `tablet` (820×1180) projects
-     in `playwright.config.ts`, each with `testMatch: /responsive\.test\.ts/` so the rest of
-     the suite isn't run three times. `isMobile`/`hasTouch` are Chromium-only, which is the
-     only browser installed.
-   - For every route, plus the login page and the hydration overlay: wait for known synthetic
-     content (a heading or row), not a timeout; no interactive element (same selector as the
-     repro step) outside the viewport horizontally; then `locator.focus()` each control
-     (Playwright won't tap off-screen elements) and assert **no element** has
-     `scrollLeft > 0` except those marked `data-scroll-x`, and `scrollWidth <= clientWidth`
-     on every `overflow-hidden`/`clip` ancestor; the primary action is visible and clickable.
+   - `playwright.config.ts` defines no projects today, so add three: a default `desktop`
+     project that keeps running the whole current suite (and `responsive.test.ts` at
+     1440×900, so desktop layout is covered too), plus `mobile` (390×844, `isMobile`,
+     `hasTouch`) and `tablet` (820×1180) projects with
+     `testMatch: /responsive\.test\.ts/`, so the rest of the suite isn't run three times.
+     `isMobile`/`hasTouch` are Chromium-only, which is the only browser installed (CI too).
+   - For every route, plus the login page: wait for fixture content that no other test
+     changes (the e2e backend runs on `tests/fixtures/e2e-data`, copied from
+     `tests/fixtures/data` and edited by other tests as the suite runs), never a timeout. No
+     interactive element outside the viewport horizontally (same selector as the repro step,
+     excluding anything inside `[data-scroll-x]`, whose chips are off-screen by design). Then
+     `locator.focus()` each control and assert **no element** has `scrollLeft > 0` except
+     those marked `data-scroll-x`, and `scrollWidth <= clientWidth` on every
+     `overflow-hidden`/`clip` ancestor. Use `focus()`, not `click()`: `click()` scrolls the
+     element into view first, which is exactly the bug, so it would hide it. The primary
+     action must be visible and clickable.
+   - Hydration overlay: the fixture finishes loading before the page does, and once loading
+     is done `HydrationProgress` renders nothing, so a real-backend check would be flaky
+     (rule 6). Fake the loading state with `page.route` on `/api/system/status` and the
+     hydration stream, then check the overlay at each width.
    - Pages are marked `test.fixme` until their step lands; each step's PR removes its own
      `fixme` lines, so a PR that doesn't is visibly incomplete.
    - Note: the e2e backend uses port 3000 with `reuseExistingServer: false`. Anyone running
      `npm run test:e2e` on a machine where something else (e.g. a Docker deployment) holds
      :3000 must stop it first.
 2. **Shell**, in two PRs:
-   - **2a. Frame and nav:** `h-dvh`, `overflow-clip` on the root, `main` and `PageShell`,
+   - **2a. Frame and nav:** `h-dvh`; `overflow-clip` instead of `overflow-hidden` on the
+     root, `main`, `PageShell` and every other page-level or canvas wrapper (e.g.
+     `FamilyGraphPanel/index.tsx:1246`, `FanChartPanel.tsx:469`, `PedigreePanel.tsx:456`;
+     find the rest with `rg overflow-hidden client/src`, skipping dialogs and cards),
      `viewport-fit=cover` + safe areas, mobile Sheet nav with labels, desktop labelled rail,
      `aria-label`s, top-bar search button, `useBreakpoint()`, toast position. Replace
      `responsive-layout.test.ts` (its chevron and `a[href="/people"]` assumptions break with
      the Sheet). Closes P0-2, P1-6, P1-7 (shell part), P1-12.
    - **2b. Page anatomy:** new `PageShell` API (title, back, primary/secondary actions,
      toolbar row, maxWidth); migrate Graph, Map, People, Person, Stories, Story, Assets,
-     Search, Settings; remove `TopBarActions` and the `topbar` prop. Closes P0-1, P2-14.
+     Search, Settings; remove `TopBarActions` and the `topbar` prop. The story header row
+     moves into `PageShell` here (`back`, `primaryAction` Edit/Save, `secondaryActions`
+     Delete/Discard). Closes P0-1, P0-5, P2-14.
 3. **Person detail.** `<md`: single column with tabs (Profile · Timeline · Media · Notebook ·
    More); `md–xl`: identity + timeline, context in a bottom sheet/drawer; `≥xl`: today's
    three resizable panels, now collapsible with state saved in `uiStore` (§6.5.1).
    Scrollable tab lists. Closes P0-3.
 4. **Lists.** People: card rows on mobile, drop Tags/#Events columns on tablet, replace the
-   fixed grid tracks so Name never collapses. Assets: 2/3/4–6 column grid by width. Stories:
-   story header moves into `PageShell` (`back`, `primaryAction`, `secondaryActions`).
-   Closes P0-4, P0-5.
-5. **Editors and dialogs.** Story edit Save/Discard as actions + sticky footer on mobile;
+   fixed grid tracks so Name never collapses. Assets: 2/3/4–6 column grid by width. Closes
+   P0-4.
+5. **Editors and dialogs.** Sticky footer for the story editor's Save/Discard on mobile
+   (the actions themselves move in 2b);
    check the Crepe toolbar and `@mention` popup on touch; full-screen dialog variant; asset
    lightbox stacks vertically; **every** input ≥16 px on mobile (drop the `text-sm`
    overrides in EventEditorDialog, the story editor fields and the palette input); palette
@@ -252,8 +268,12 @@ keyboard doesn't cover it.
    apply the decided chart "compact" rule (§5); verify pinch/pan on force, fan and pedigree;
    map drawer to `dvh` with safe-area insets, time slider offset by the safe area.
 7. **Touch and wide-screen polish.** Replace `group-hover` reveals, tap behaviour for hover
-   cards, 44 px targets, per-page `maxWidth`. Add mobile snapshots to
-   `playwright.config.snapshots.ts` (synthetic data only). Closes P1-9, P1-11, P2-15.
+   cards, 44 px targets, per-page `maxWidth`. Mobile visual checks go in the main e2e config,
+   which starts its own backend on the e2e fixture data. **Not** in
+   `playwright.config.snapshots.ts`: it starts no servers and expects a backend on :3000
+   via `npm start`, which reads `.env` and can point at real family data, so committed
+   snapshot PNGs could contain real names (CLAUDE.md rule 8); it also never runs in CI.
+   Closes P1-9, P1-11, P2-15.
 
 Each PR updates PROGRESS.md, and the responsive suite runs in `npm run test:e2e` from step 1
 on.
