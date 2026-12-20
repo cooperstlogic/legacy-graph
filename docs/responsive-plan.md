@@ -193,8 +193,10 @@ PageShell
 - `≥md`: toolbar renders inline in the TopBar and is allowed to **wrap** (`min-h-14`,
   `flex-wrap`), as §6.11 already claims.
 - `<md`: toolbar renders as a **second row below the TopBar**: search full width, then a
-  horizontally scrollable chip row for filters/sorts (scroll stays inside that row, which is
-  marked `data-scroll-x` so the tests allow it). Rarely used controls go into a "⋯" menu.
+  horizontally scrollable chip row for filters/sorts (scroll stays inside that row). Rarely
+  used controls go into a "⋯" menu.
+- Every container meant to scroll sideways (the chip row, tab lists such as the person
+  page's in step 3, the story filmstrip) is marked `data-scroll-x`, so the tests allow it.
 
 **Touch rules:** targets ≥44 px on coarse pointers (`pointer-coarse:` variant); no control
 that only appears on hover (show always on `hover:none`); hover cards open on tap or are
@@ -214,11 +216,11 @@ keyboard doesn't cover it.
      snapshot/perf harnesses that `testIgnore` excludes).
    - `playwright.config.ts` defines no projects today, so add three: a default `desktop`
      project that keeps running the whole current suite (and `responsive.test.ts` at
-     1440×900, so desktop layout is covered too), plus `mobile` (390×844, `isMobile`,
+     1920×1080, the width the wide-screen findings and step 7's `maxWidth` work are about), plus `mobile` (390×844, `isMobile`,
      `hasTouch`) and `tablet` (820×1180) projects with
      `testMatch: /responsive\.test\.ts/`, so the rest of the suite isn't run three times.
-     `isMobile`/`hasTouch` are Chromium-only, which is the only browser installed (CI too).
-   - For every route, plus the login page: wait for fixture content that no other test
+     Chromium, the only browser installed (CI too), supports both `isMobile` and `hasTouch`.
+   - For every route: wait for fixture content that no other test
      changes (the e2e backend runs on `tests/fixtures/e2e-data`, copied from
      `tests/fixtures/data` and edited by other tests as the suite runs), never a timeout. No
      interactive element outside the viewport horizontally (same selector as the repro step,
@@ -228,6 +230,9 @@ keyboard doesn't cover it.
      `overflow-hidden`/`clip` ancestor. Use `focus()`, not `click()`: `click()` scrolls the
      element into view first, which is exactly the bug, so it would hide it. The primary
      action must be visible and clickable.
+   - Login page: the :5173/:3000 pair has no logins, so it never shows the login page. Check
+     it against the :3001 production build with a login (as `self-hosted-login.test.ts`
+     does with `test.use({ baseURL: 'http://localhost:3001' })`), at each width.
    - Hydration overlay: the fixture finishes loading before the page does, and once loading
      is done `HydrationProgress` renders nothing, so a real-backend check would be flaky
      (rule 6). Fake the loading state with `page.route` on `/api/system/status` and the
