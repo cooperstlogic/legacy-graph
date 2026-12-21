@@ -1,44 +1,25 @@
-import { useSystemStatus } from '@/shared/api/hooks';
 import { cn } from '@/shared/lib/cn';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/shared/ui/tooltip';
+import type { StatusState } from '@/shared/lib/navStatus';
 
-export function StatusDot({ className }: { className?: string }) {
-    const { data, isLoading, isError } = useSystemStatus();
+const COLORS: Record<StatusState, string> = {
+    ready: 'bg-emerald-500',
+    loading: 'bg-amber-500 animate-pulse',
+    error: 'bg-red-500',
+};
 
-    let statusColor = 'bg-muted';
-    let statusText = 'Unknown Status';
-
-    if (isLoading) {
-        statusColor = 'bg-amber-500 animate-pulse';
-        statusText = 'Connecting to engine...';
-    } else if (isError) {
-        statusColor = 'bg-red-500';
-        statusText = 'Engine offline or error';
-    } else if (data?.hydrationState === 'loading') {
-        statusColor = 'bg-amber-500 animate-pulse';
-        statusText = 'Hydrating graph...';
-    } else if (data?.hydrationState === 'ready') {
-        statusColor = 'bg-emerald-500';
-        statusText = 'Engine online & ready';
-    }
-
+/**
+ * A coloured dot for the system state (SPECIFICATION.md §6.3.2): green ready, amber loading,
+ * red error. With a `label` it is an image named by the state; without one it is decorative
+ * (its container gives the state).
+ */
+export function StatusDot({ state, label, className }: { state: StatusState; label?: string; className?: string }) {
     return (
-        <TooltipProvider>
-            <Tooltip>
-                <TooltipTrigger asChild>
-                    <div className={cn("flex items-center justify-center p-2 rounded-full hover:bg-muted/50 transition-colors cursor-help", className)}>
-                        <div className={cn("h-3 w-3 rounded-full", statusColor)} />
-                    </div>
-                </TooltipTrigger>
-                <TooltipContent side="right">
-                    <p className="text-sm font-medium">{statusText}</p>
-                    {data?.cacheAge && (
-                        <p className="text-xs text-muted-foreground mt-1">
-                            Cache written: {new Date(data.cacheAge).toLocaleString()}
-                        </p>
-                    )}
-                </TooltipContent>
-            </Tooltip>
-        </TooltipProvider>
+        <span
+            role={label ? 'img' : undefined}
+            aria-label={label}
+            aria-hidden={label ? undefined : true}
+            data-state={state}
+            className={cn('inline-block h-2.5 w-2.5 shrink-0 rounded-full', COLORS[state], className)}
+        />
     );
 }

@@ -1,8 +1,11 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useUIStore } from '@/shared/store/uiStore';
+import { Search } from 'lucide-react';
 import { useRouterState } from '@tanstack/react-router';
+import { useUIStore } from '@/shared/store/uiStore';
 import { Button } from '@/shared/ui/button';
 import { useTopBarSlotSetter } from '@/shared/components/layout/TopBarSlotContext';
+import { useBreakpoint } from '@/shared/lib/breakpoint';
+import { MobileNav } from './MobileNav';
+import { PALETTE_HOTKEY_HINT } from './NavItems';
 
 function usePageTitle(): string {
     const { location } = useRouterState();
@@ -18,31 +21,38 @@ function usePageTitle(): string {
     return 'LegacyGraph';
 }
 
+/**
+ * The top bar (SPECIFICATION.md §6.2.2): the phone's menu button, the page title, the page's
+ * actions (TopBarActions) and the search button, at every width. One row that grows
+ * (`min-h-14`, the actions wrap) rather than overflowing.
+ */
 export function TopBar() {
-    const { sidebarOpen, toggleSidebar } = useUIStore();
+    const setSearchOpen = useUIStore(s => s.setSearchOpen);
     const pageTitle = usePageTitle();
     const setSlotEl = useTopBarSlotSetter();
+    const breakpoint = useBreakpoint();
 
     return (
-        <div className="flex h-14 items-center border-b border-border bg-background px-4 shrink-0 gap-2">
-            {/* Mobile only: sidebar toggle */}
+        <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border bg-background px-4 py-2">
+            {breakpoint === 'mobile' && <MobileNav />}
+            <img src="/lg.svg" alt="LegacyGraph" className="hidden h-8 w-8 shrink-0 md:block" />
+            <span className="shrink-0 text-base font-semibold text-foreground">{pageTitle}</span>
+            {/* Page-specific actions injected here via TopBarActions portal */}
+            <div ref={setSlotEl} className="flex min-w-0 flex-1 flex-wrap items-center gap-2" />
             <Button
                 variant="ghost"
-                size="icon"
-                className="shrink-0 md:hidden"
-                onClick={toggleSidebar}
-                aria-label={sidebarOpen ? 'Collapse navigation' : 'Expand navigation'}
-                aria-expanded={sidebarOpen}
+                size={breakpoint === 'desktop' ? 'sm' : 'icon'}
+                className="shrink-0 text-muted-foreground"
+                onClick={() => setSearchOpen(true)}
+                aria-label="Search"
             >
-                {sidebarOpen
-                    ? <ChevronLeft className="h-5 w-5" />
-                    : <ChevronRight className="h-5 w-5" />
-                }
+                <Search className="h-5 w-5" />
+                {breakpoint === 'desktop' && (
+                    <kbd aria-hidden="true" className="rounded border border-border bg-muted px-1.5 font-mono text-[10px] font-medium">
+                        {PALETTE_HOTKEY_HINT}
+                    </kbd>
+                )}
             </Button>
-            <img src="/lg.svg" alt="LegacyGraph" className="h-8 w-8 shrink-0" />
-            <span className="text-base font-semibold text-foreground shrink-0">{pageTitle}</span>
-            {/* Page-specific actions injected here via TopBarActions portal */}
-            <div ref={setSlotEl} className="flex-1 flex items-center gap-2 min-w-0" />
-        </div>
+        </header>
     );
 }

@@ -35,7 +35,7 @@ src/
   components/    Shared UI components (PersonChip, EventEditorDialog, MilkdownEditor, ...)
   components/ui/ shadcn/ui primitives (Button, Dialog, Command, Tabs, ...)
   routes/        File-based TanStack Router pages
-  store/         uiStore.ts — sidebar, modals, theme, Stories feed state
+  store/         uiStore.ts — navigation (rail collapsed, phone drawer), search, theme, Stories feed state
 ```
 
 ## Key Routes

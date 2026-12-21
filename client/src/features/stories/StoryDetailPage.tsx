@@ -768,7 +768,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                         <p><strong className="text-foreground">Remove from story</strong> — the file stays in the asset gallery.</p>
                         {isAdmin && <p><strong className="text-foreground">Delete file</strong> — also deletes the file from disk, unless a person, event or other story still uses it. This cannot be undone.</p>}
                     </div>
-                    <DialogFooter className="gap-2 sm:gap-0">
+                    <DialogFooter className="gap-2 md:gap-0">
                         <Button variant="outline" onClick={() => setDeleteAssetTarget(null)}>Cancel</Button>
                         <Button variant={isAdmin ? 'outline' : 'destructive'} onClick={() => handleDeleteAsset(false)} disabled={deleteStoryMedia.isPending}>
                             Remove from story
@@ -791,7 +791,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                             "{fm.title || story?.metadata.title}" will be permanently deleted. This cannot be undone.
                         </DialogDescription>
                     </DialogHeader>
-                    <DialogFooter className="gap-2 sm:gap-0">
+                    <DialogFooter className="gap-2 md:gap-0">
                         <Button variant="outline" onClick={() => setShowDeleteConfirm(false)}>
                             Cancel
                         </Button>
@@ -829,7 +829,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                                 : 'Your unsaved changes will be reverted to the last saved version.'}
                         </DialogDescription>
                     </DialogHeader>
-                    <DialogFooter className="gap-2 sm:gap-0">
+                    <DialogFooter className="gap-2 md:gap-0">
                         <Button variant="ghost" onClick={() => {
                             if (blocker.status === 'blocked') blocker.reset?.();
                             setShowDiscardConfirm(false);

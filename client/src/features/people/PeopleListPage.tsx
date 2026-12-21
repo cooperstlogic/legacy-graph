@@ -119,7 +119,7 @@ export function PeopleListPage() {
                 onCreated={(id) => navigate({ to: '/people/$id', params: { id } })}
             />
 
-            <div className="px-4 lg:px-6 pt-2">
+            <div className="px-4 xl:px-6 pt-2">
                 <div className="grid grid-cols-[48px_1fr_100px_100px_1fr_60px] gap-3 px-3 py-2 text-xs font-medium text-muted-foreground uppercase tracking-wider border-b border-border">
                     <div></div>
                     <div>Name</div>
@@ -134,7 +134,7 @@ export function PeopleListPage() {
                 </div>
             </div>
 
-            <div ref={parentRef} className="flex-1 overflow-auto px-4 lg:px-6">
+            <div ref={parentRef} className="flex-1 overflow-auto px-4 xl:px-6">
                 {isLoading ? (
                     <div className="space-y-1 pt-2">
                         {Array.from({ length: 10 }).map((_, i) => (
@@ -219,7 +219,7 @@ export function PeopleListPage() {
             </div>
 
             {!isSearchMode && totalPages > 1 && (
-                <div className="flex items-center justify-between px-4 lg:px-6 py-3 border-t border-border">
+                <div className="flex items-center justify-between px-4 xl:px-6 py-3 border-t border-border">
                     <span className="text-sm text-muted-foreground">
                         Page {currentPage} of {totalPages}
                     </span>

@@ -210,7 +210,7 @@ const STORY_PHOTO_COUNT = 6;
 const filmstripPhotos = (page: Page) =>
     page.locator(seed.storyPhotos.map(f => `img[alt="${f}"]`).join(', '));
 
-const GRAPH_FIXME = { tablet: 'plan step 6 (Graph and Map toolbar)', mobile: 'plan step 6 (Graph and Map toolbar)' };
+const GRAPH_FIXME = { mobile: 'plan step 6 (Graph and Map toolbar)' };
 
 const ROUTES: RouteCase[] = [
     {
@@ -270,7 +270,7 @@ const ROUTES: RouteCase[] = [
     },
     {
         name: 'Stories',
-        fixme: { tablet: 'plan step 2b (page anatomy)', mobile: 'plan step 2b (page anatomy)' },
+        fixme: { mobile: 'plan step 2b (page anatomy)' },
         // Sorted by story date, newest first: the seeded story (dated 2099) is first
         path: () => '/stories',
         ready: page => expect(page.getByText(seed.storyTitle).first()).toBeAttached(),
@@ -300,7 +300,7 @@ const ROUTES: RouteCase[] = [
     },
     {
         name: 'Assets',
-        fixme: { tablet: 'plan step 2b (page anatomy)', mobile: 'plan step 2b (page anatomy)' },
+        fixme: { mobile: 'plan step 2b (page anatomy)' },
         // Sorted by name: the seeded photo's name starts with "0", so it comes first
         path: () => '/assets',
         ready: page => expect(page.locator(`img[alt="${displayName(seed.photo)}"]`)).toBeAttached(),

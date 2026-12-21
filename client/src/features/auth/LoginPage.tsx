@@ -17,7 +17,7 @@ export function LoginPage({ onContinueAsGuest }: { onContinueAsGuest?: () => voi
     }
 
     return (
-        <main className="flex min-h-screen w-full items-center justify-center bg-muted/20 p-4 text-foreground">
+        <main className="flex min-h-dvh w-full items-center justify-center bg-muted/20 p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] text-foreground">
             <form
                 onSubmit={handleSubmit}
                 className="w-full max-w-sm space-y-6 rounded-lg border border-border bg-card p-8 shadow-sm"
