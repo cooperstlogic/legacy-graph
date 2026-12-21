@@ -142,6 +142,21 @@ test.describe('Page anatomy: toolbar', () => {
         await open(page, DESKTOP, '/map');
         await expect(topBar(page).getByRole('button', { name: 'Everyone' })).toBeVisible();
     });
+
+    for (const [name, size] of [['desktop', DESKTOP], ['tablet', TABLET]] as const) {
+        test(`Graph: the mode buttons stay put when the mode changes (${name})`, async ({ page }) => {
+            await page.addInitScript(() => localStorage.setItem('dashboard-state-v1', JSON.stringify({ vizMode: 'force' })));
+            await open(page, size, '/');
+            // Force mode has the Find person field; the other modes don't
+            await expect(topBar(page).getByPlaceholder('Find person…')).toBeVisible();
+            const pedigree = topBar(page).getByRole('button', { name: 'Pedigree' });
+            const before = (await pedigree.boundingBox())!;
+            await topBar(page).getByRole('button', { name: 'Fan Chart' }).click();
+            await expect(topBar(page).getByPlaceholder('Find person…')).toHaveCount(0);
+            const after = (await pedigree.boundingBox())!;
+            expect({ x: after.x, y: after.y }).toEqual({ x: before.x, y: before.y });
+        });
+    }
 });
 
 test.describe('Page anatomy: story reader and editor', () => {
@@ -165,6 +180,10 @@ test.describe('Page anatomy: story reader and editor', () => {
             await expect(confirm).toContainText('Delete');
             await confirm.getByRole('button', { name: 'Cancel' }).click();
             await expect(confirm).toHaveCount(0);
+            // Focus goes back to what opened the dialog (the menu's button on phones), not <body>
+            await expect(name === 'mobile'
+                ? moreActions(page)
+                : topBar(page).getByRole('button', { name: 'Delete', exact: true })).toBeFocused();
 
             await topBar(page).getByRole('link', { name: 'Back to Stories' }).click();
             await expect(page).toHaveURL(/\/stories$/);
@@ -189,6 +208,9 @@ test.describe('Page anatomy: story reader and editor', () => {
             await expect(confirm).toBeVisible();
             await confirm.getByRole('button', { name: 'Keep editing' }).click();
             await expect(confirm).toHaveCount(0);
+            await expect(name === 'mobile'
+                ? moreActions(page)
+                : topBar(page).getByRole('button', { name: 'Discard', exact: true })).toBeFocused();
             // The story is untouched
             await expect(page.getByPlaceholder('Story title…')).toHaveValue(seed.storyTitle);
         });
@@ -217,5 +239,14 @@ test.describe('Page anatomy: person detail', () => {
         await topBar(page).getByRole('link', { name: 'Back to People' }).click();
         await expect(page).toHaveURL(/\/people$/);
         await expectTitle(page, 'People');
+    });
+
+    test('phone: Add Event in the top bar, Write a story in the "⋯" menu', async ({ page }) => {
+        await open(page, MOBILE, `/people/${seed.personId}`);
+        await expectTitle(page, seed.personName);
+        await expect(topBar(page).getByRole('button', { name: 'Add Event', exact: true })).toBeVisible();
+        await moreActions(page).click();
+        await page.getByRole('menuitem', { name: 'Write a story' }).click();
+        await expect(page).toHaveURL(new RegExp(`/stories/new\\?person=${seed.personId}$`));
     });
 });

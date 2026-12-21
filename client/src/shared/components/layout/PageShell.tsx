@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react';
+import { useRef, type ReactNode, type Ref } from 'react';
 import { Link } from '@tanstack/react-router';
 import { ArrowLeft, MoreHorizontal, type LucideIcon } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
@@ -62,6 +62,9 @@ export function PageShell({
     bodyClassName, bodyRef, children, overlays,
 }: PageShellProps) {
     const mobile = useBreakpoint() === 'mobile';
+    // A menu item's action runs once the menu has closed and given focus back to its button, so
+    // a dialog the action opens returns focus there when it closes
+    const pendingMenuAction = useRef<(() => void) | null>(null);
 
     return (
         <div className="flex h-full min-h-0 flex-col overflow-clip">
@@ -110,19 +113,25 @@ export function PageShell({
                     </Button>
                 )}
                 {mobile && secondaryActions.length > 0 && (
-                    // Not modal: an action that opens a dialog would otherwise contend with the menu for focus
-                    <DropdownMenu modal={false}>
+                    <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" className="shrink-0" aria-label="More actions">
                                 <MoreHorizontal className="h-5 w-5" />
                             </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
+                        <DropdownMenuContent
+                            align="end"
+                            onCloseAutoFocus={() => {
+                                const run = pendingMenuAction.current;
+                                pendingMenuAction.current = null;
+                                run?.();
+                            }}
+                        >
                             {secondaryActions.map(action => (
                                 <DropdownMenuItem
                                     key={action.label}
                                     variant={action.destructive ? 'destructive' : 'default'}
-                                    onSelect={action.onClick}
+                                    onSelect={() => { pendingMenuAction.current = action.onClick; }}
                                     disabled={action.disabled}
                                 >
                                     <action.icon />

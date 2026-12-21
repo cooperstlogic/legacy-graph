@@ -1113,8 +1113,9 @@ export function FamilyGraphPanel() {
     const linkCount = stableGraphData?.links.length ?? 0;
     const matchCount = matchingIds?.size ?? 0;
 
-    // Find person: force mode only
-    const search = dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 ? (
+    // Find person: force mode only. In the toolbar after the mode switch and the picker (not
+    // PageShell's search, which comes first), so switching modes doesn't move the buttons.
+    const findPerson = dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 ? (
         <div ref={searchRef} className="relative">
             <div className="flex items-center gap-1 h-8 rounded-md border border-input bg-background px-2 ring-offset-background focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
                 <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
@@ -1208,6 +1209,8 @@ export function FamilyGraphPanel() {
                 />
             )}
 
+            {findPerson}
+
             {/* Stats — right-aligned, all modes */}
             {!isLoading && !isError && nodeCount > 0 && (
                 <span className="ml-auto text-xs text-muted-foreground shrink-0 font-mono">
@@ -1241,7 +1244,7 @@ export function FamilyGraphPanel() {
     );
 
     return (
-        <PageShell title="Graph" search={search} toolbar={toolbar} bodyClassName="overflow-clip">
+        <PageShell title="Graph" toolbar={toolbar} bodyClassName="overflow-clip">
             <div ref={panelRef} className="flex flex-col h-full">
                 {/* Canvas */}
                 <div ref={containerRef} className="relative flex-1 overflow-clip min-h-0 min-w-0">

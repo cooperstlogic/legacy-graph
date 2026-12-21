@@ -73,8 +73,6 @@ export function MapToolbar() {
 
     return (
         <>
-            <div className="w-px h-5 bg-border shrink-0 mx-1" />
-
             {/* Scope toggle — matches the dashboard's viz-mode segmented buttons */}
             <TooltipProvider delayDuration={150}>
                 <div className="flex gap-1 shrink-0">

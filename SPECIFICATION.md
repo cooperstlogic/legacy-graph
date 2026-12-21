@@ -794,7 +794,7 @@ Searchable, sortable table/list of all people in the graph. Entry point from the
 
 The landing page. Overview of the family graph.
 
-The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picker, the view buttons (reset view, fullscreen; reload graph in force mode) and a summary (`162 people · 302 connections`); the force graph's **Find person** field is the page's search field. *Target, plan step 6*: their arrangement on mobile (today the whole toolbar is one chip row). There is no stats panel; system status is in the navigation and in Settings.
+The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picker, the force graph's **Find person** field, the view buttons (reset view, fullscreen; reload graph in force mode) and a summary (`162 people · 302 connections`). Find person is a toolbar item after the mode switch and the picker, not the page's search field (which comes first), so switching modes doesn't move the mode buttons. *Target, plan step 6*: their arrangement on mobile (today the whole toolbar is one chip row). There is no stats panel; system status is in the navigation and in Settings.
 
 - **Visualization Mode Toggle**: Three switchable views, toggled by a segmented control: icons + labels from `md` up, icon-only (each with an accessible name) in the mobile chip row:
 
