@@ -23,7 +23,7 @@ interface PageShellProps {
  */
 export function PageShell({ topbar, header, bodyClassName, bodyRef, children, overlays }: PageShellProps) {
     return (
-        <div className="flex flex-col h-full overflow-hidden">
+        <div className="flex flex-col h-full overflow-clip">
             {topbar && <TopBarActions>{topbar}</TopBarActions>}
             {header}
             <div ref={bodyRef} className={cn('flex-1 overflow-auto', bodyClassName)}>

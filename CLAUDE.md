@@ -130,8 +130,10 @@ client/src/
                  PlaceSearchCombobox, SearchBar, CustomAvatar,
                  HydrationProgress, ErrorFallback, GlobalNotFound,
                  StatusDot, MilkdownEditor/, SmartDateInput, and
-                 layout/ (Sidebar, TopBar, PageShell, TopBarSlotContext)
-    lib/         assets, avatarCrop, cn, names, places, sexColors
+                 layout/ (Sidebar, MobileNav, NavItems, TopBar, PageShell,
+                 TopBarSlotContext)
+    lib/         assets, avatarCrop, breakpoint (useBreakpoint), cn,
+                 names, navStatus, places, sexColors
     store/       uiStore (Zustand, app-wide UI state)
     ui/          shadcn/ui primitives (button, dialog, input, …)
 ```

@@ -965,7 +965,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                         <p><strong className="text-foreground">Remove from profile</strong> — unlinks the file from this person. It stays in the asset gallery.</p>
                         {isAdmin && <p><strong className="text-foreground">Delete asset</strong> — permanently removes the file from disk.</p>}
                     </div>
-                    <ConfirmDialogFooter className="flex-col sm:flex-row gap-2">
+                    <ConfirmDialogFooter className="flex-col md:flex-row gap-2">
                         <Button variant="outline" size="sm" onClick={() => setDeleteConfirmAsset(null)}>Cancel</Button>
                         <Button
                             variant="outline"

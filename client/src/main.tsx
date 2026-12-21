@@ -7,9 +7,13 @@ import './index.css'
 import { GIT_STATUS_QUERY_KEY, syncCachedVersions } from './shared/api/hooks'
 
 const queryClient: QueryClient = new QueryClient({
-  // Any write may leave changes to commit: refresh the git status (sidebar dot, Settings)
+  // Any write may leave changes to commit, or change the people count: refresh the git status
+  // (the navigation's dot, Settings) and the stats (the navigation's status indicator)
   mutationCache: new MutationCache({
-    onSettled: () => queryClient.invalidateQueries({ queryKey: GIT_STATUS_QUERY_KEY }),
+    onSettled: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: GIT_STATUS_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: ['stats'] }),
+    ]),
   }),
   defaultOptions: {
     queries: {

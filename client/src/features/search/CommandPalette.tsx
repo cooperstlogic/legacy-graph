@@ -27,6 +27,7 @@ import { ForceRebuildDialog } from '@/shared/components/ForceRebuildDialog';
 import { CreatePersonDialog } from '@/features/people/components/CreatePersonDialog';
 import { NewSnapshotDialog } from '@/features/settings/SnapshotsPanel';
 import { actionsReady, paletteCommands, type PaletteCommandId } from './paletteCommands';
+import { isPaletteHotkey } from './paletteHotkey';
 
 const COMMAND_ICONS: Record<PaletteCommandId, LucideIcon> = {
     'create-person': UserPlus,
@@ -76,17 +77,10 @@ export function CommandPalette() {
 
     const { data, isLoading } = useSearch(debouncedQuery, { limit: 20 });
 
-    // Global hotkey: "/" — only when not in a text input/textarea/contenteditable
+    // Global hotkeys: "/" outside text fields and editors, Cmd/Ctrl+K everywhere (§6.4)
     useEffect(() => {
         const handler = (e: KeyboardEvent) => {
-            if (e.key !== '/') return;
-            const target = e.target as HTMLElement;
-            if (
-                target.tagName === 'INPUT' ||
-                target.tagName === 'TEXTAREA' ||
-                target.isContentEditable ||
-                !!target.closest('[contenteditable="true"]')
-            ) return;
+            if (!isPaletteHotkey(e)) return;
             e.preventDefault();
             setSearchOpen(true);
         };

@@ -1,134 +1,65 @@
-import { Link } from '@tanstack/react-router';
-import { Network, Users, BookOpen, Image, Settings, Search, Globe, LogOut, LogIn } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/shared/ui/tooltip';
 import { useUIStore } from '@/shared/store/uiStore';
 import { cn } from '@/shared/lib/cn';
-import { isGuestSession, useSession, useLogout } from '@/shared/api/auth';
-import { useLoginRequest } from '@/shared/store/loginRequest';
-import { useGitStatus } from '@/shared/api/hooks';
-import { branchLabel } from '@/shared/lib/gitFormat';
+import { NavFooterItems, NavLinks, NavStatus } from './NavItems';
 
-const navItems = [
-    { icon: Network, label: 'Graph', to: '/' },
-    { icon: Globe, label: 'Map', to: '/map' },
-    { icon: Users, label: 'People', to: '/people' },
-    { icon: BookOpen, label: 'Stories', to: '/stories' },
-    { icon: Image, label: 'Assets', to: '/assets' },
-];
-
-export function Sidebar() {
-    const { sidebarOpen, toggleSidebar, setSearchOpen } = useUIStore();
-    const { data: session } = useSession();
-    const logout = useLogout();
-    const isGuest = isGuestSession(session);
-    const requestLogin = useLoginRequest(s => s.request);
-    // Shares Settings' git status query: no extra requests. Guests can't see it.
-    const { data: git } = useGitStatus({ enabled: !isGuest });
-    const hasUncommitted = !!git && (git.dirty || git.hasPending);
-
-    function handleNavClick() {
-        if (window.innerWidth < 768) {
-            toggleSidebar();
-        }
-    }
+/**
+ * The navigation rail (SPECIFICATION.md §6.2.2) on tablets and desktops: icons and labels on
+ * the desktop, collapsible to icons by the toggle at its foot (kept in uiStore); icons with
+ * tooltips on tablets. Phones get the drawer instead (MobileNav).
+ */
+export function Sidebar({ labelled, collapsible }: {
+    /** Icons and labels (the expanded desktop rail); otherwise icons only. */
+    labelled: boolean;
+    /** Show the collapse toggle (desktop only). */
+    collapsible: boolean;
+}) {
+    const toggleNavCollapsed = useUIStore(s => s.toggleNavCollapsed);
+    const setSearchOpen = useUIStore(s => s.setSearchOpen);
+    const form = labelled ? 'labelled' : 'icons';
+    const toggleName = labelled ? 'Collapse navigation' : 'Expand navigation';
 
     return (
-        <div className={cn(
-            'flex-col w-16 h-full bg-card border-r border-border z-20 shrink-0',
-            sidebarOpen ? 'flex' : 'hidden md:flex',
-        )}>
-            {/* Nav items */}
-            <div className="flex-1 flex flex-col py-4 px-2 gap-2 overflow-y-auto">
-                <TooltipProvider delayDuration={0}>
-                    {navItems.map((item) => (
-                        <Tooltip key={item.to}>
-                            <TooltipTrigger asChild>
-                                <Link
-                                    to={item.to}
-                                    onClick={handleNavClick}
-                                    className="flex items-center justify-center rounded-md px-3 py-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:bg-muted/80 [&.active]:bg-primary/10 [&.active]:text-primary"
-                                >
-                                    <item.icon className="h-5 w-5 shrink-0" />
-                                </Link>
-                            </TooltipTrigger>
-                            <TooltipContent side="right">{item.label}</TooltipContent>
-                        </Tooltip>
-                    ))}
-                </TooltipProvider>
-            </div>
+        <nav
+            aria-label="Main"
+            className={cn(
+                'flex h-full shrink-0 flex-col border-r border-border bg-card z-20',
+                labelled ? 'w-56' : 'w-16',
+            )}
+        >
+            <TooltipProvider delayDuration={0}>
+                <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-4">
+                    <NavLinks form={form} />
+                </div>
 
-            {/* Bottom: search + settings */}
-            <div className="flex flex-col py-4 px-2 gap-2 border-t border-border">
-                <TooltipProvider delayDuration={0}>
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <button
-                                onClick={() => setSearchOpen(true)}
-                                className="flex items-center justify-center rounded-md px-3 py-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:bg-muted/80"
-                                aria-label="Search"
-                            >
-                                <Search className="h-5 w-5 shrink-0" />
-                            </button>
-                        </TooltipTrigger>
-                        <TooltipContent side="right">Search <kbd className="ml-1 font-mono text-[10px]">/</kbd></TooltipContent>
-                    </Tooltip>
-                    {!isGuest && <Tooltip>
-                        <TooltipTrigger asChild>
-                            <Link
-                                to="/settings"
-                                onClick={handleNavClick}
-                                aria-label={hasUncommitted ? 'Settings (uncommitted changes)' : 'Settings'}
-                                className="relative flex items-center justify-center rounded-md px-3 py-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:bg-muted/80 [&.active]:bg-primary/10 [&.active]:text-primary"
-                            >
-                                <Settings className="h-5 w-5 shrink-0" />
-                                {hasUncommitted && (
-                                    <span
-                                        data-testid="git-dirty-indicator"
-                                        aria-hidden="true"
-                                        className="absolute top-1.5 right-2.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-card"
-                                    />
-                                )}
-                            </Link>
-                        </TooltipTrigger>
-                        <TooltipContent side="right">
-                            Settings
-                            {git && git.lastCommit && (
-                                <span className="ml-1.5 font-mono text-[10px] opacity-70">{branchLabel(git.branch)}</span>
-                            )}
-                            {hasUncommitted && <span className="ml-1.5 text-amber-500">• uncommitted changes</span>}
-                        </TooltipContent>
-                    </Tooltip>}
-                    {isGuest && (
+                <div className="flex flex-col gap-1 border-t border-border px-2 py-3">
+                    <NavFooterItems form={form} onSearch={() => setSearchOpen(true)} />
+                </div>
+
+                <div className={cn(
+                    'flex gap-1 border-t border-border px-2 py-2',
+                    labelled ? 'items-center justify-between' : 'flex-col items-center',
+                )}>
+                    <NavStatus form={form} />
+                    {collapsible && (
                         <Tooltip>
                             <TooltipTrigger asChild>
                                 <button
-                                    onClick={requestLogin}
-                                    className="flex items-center justify-center rounded-md px-3 py-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:bg-muted/80"
-                                    aria-label="Sign in"
+                                    type="button"
+                                    onClick={toggleNavCollapsed}
+                                    aria-label={toggleName}
+                                    aria-expanded={labelled}
+                                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                                 >
-                                    <LogIn className="h-5 w-5 shrink-0" />
+                                    {labelled ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
                                 </button>
                             </TooltipTrigger>
-                            <TooltipContent side="right">Sign in (browsing as a guest)</TooltipContent>
+                            <TooltipContent side="right">{toggleName}</TooltipContent>
                         </Tooltip>
                     )}
-                    {session?.username && (
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <button
-                                    onClick={() => logout.mutate()}
-                                    disabled={logout.isPending}
-                                    className="flex items-center justify-center rounded-md px-3 py-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:bg-muted/80"
-                                    aria-label="Sign out"
-                                >
-                                    <LogOut className="h-5 w-5 shrink-0" />
-                                </button>
-                            </TooltipTrigger>
-                            <TooltipContent side="right">Sign out {session.username}</TooltipContent>
-                        </Tooltip>
-                    )}
-                </TooltipProvider>
-            </div>
-        </div>
+                </div>
+            </TooltipProvider>
+        </nav>
     );
 }

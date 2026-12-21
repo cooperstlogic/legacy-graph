@@ -840,7 +840,7 @@ export function EventEditorDialog({
                         <p><strong className="text-foreground">Remove from event</strong> — unlinks the file from this event. It stays in the asset gallery.</p>
                         {isAdmin && <p><strong className="text-foreground">Delete asset</strong> — permanently removes the file from disk.</p>}
                     </div>
-                    <DialogFooter className="flex-col sm:flex-row gap-2">
+                    <DialogFooter className="flex-col md:flex-row gap-2">
                         <Button variant="outline" size="sm" onClick={() => setDeleteAssetTarget(null)}>Cancel</Button>
                         <Button
                             variant="outline"

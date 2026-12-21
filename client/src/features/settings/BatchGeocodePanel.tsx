@@ -273,7 +273,7 @@ export function BatchGeocodePanel() {
 
             <Dialog open={store.dialogOpen} onOpenChange={store.setDialogOpen}>
                 <DialogContent
-                    className="sm:max-w-3xl max-h-[85vh] flex flex-col"
+                    className="md:max-w-3xl max-h-[85vh] flex flex-col"
                     onEscapeKeyDown={(e) => { if (editingRow) e.preventDefault(); }}
                 >
                     <DialogHeader>
@@ -424,7 +424,7 @@ export function BatchGeocodePanel() {
                                 )}
                             </div>
 
-                            <DialogFooter className="gap-2 sm:gap-0">
+                            <DialogFooter className="gap-2 md:gap-0">
                                 <Button variant="outline" size="sm" onClick={handleExportCsv}>
                                     <Download className="h-3.5 w-3.5 mr-1.5" /> Export CSV
                                 </Button>

@@ -466,7 +466,7 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
     return (
         <div
             ref={containerRef}
-            className="relative w-full h-full overflow-hidden"
+            className="relative w-full h-full min-w-0 min-h-0 overflow-clip"
             style={{ cursor: isDragging ? 'grabbing' : 'grab', touchAction: 'none' }}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}

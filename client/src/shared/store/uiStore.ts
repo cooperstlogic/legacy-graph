@@ -15,15 +15,36 @@ function loadInitialVizMode(): DashboardVizMode {
     return 'force';
 }
 
+const NAV_COLLAPSED_KEY = 'nav-collapsed-v1';
+
+/** The desktop rail's collapsed state, kept across reloads (SPECIFICATION.md §6.2.2). */
+function loadNavCollapsed(): boolean {
+    try {
+        return typeof localStorage !== 'undefined' && localStorage?.getItem(NAV_COLLAPSED_KEY) === 'true';
+    } catch {
+        return false;
+    }
+}
+
+function saveNavCollapsed(collapsed: boolean) {
+    try {
+        localStorage?.setItem(NAV_COLLAPSED_KEY, String(collapsed));
+    } catch { /* not kept: storage unavailable */ }
+}
+
 interface UIState {
-    sidebarOpen: boolean;
+    /** The desktop rail shows icons only (the tablet rail always does). */
+    navCollapsed: boolean;
+    /** The phone's navigation drawer is open. */
+    navDrawerOpen: boolean;
     searchOpen: boolean;
     theme: 'dark' | 'light';
     storiesFeedFilter: string;
     storiesFeedSortKey: StoriesSortKey;
     storiesFeedSortOrder: 'asc' | 'desc';
     dashboardVizMode: DashboardVizMode;
-    toggleSidebar: () => void;
+    toggleNavCollapsed: () => void;
+    setNavDrawerOpen: (open: boolean) => void;
     setSearchOpen: (open: boolean) => void;
     toggleTheme: () => void;
     setStoriesFeed: (filter: string, sortKey: StoriesSortKey, sortOrder: 'asc' | 'desc') => void;
@@ -35,10 +56,15 @@ export const useUIStore = create<UIState>((set) => ({
     storiesFeedSortKey: 'date',
     storiesFeedSortOrder: 'desc',
     setStoriesFeed: (filter, sortKey, sortOrder) => set({ storiesFeedFilter: filter, storiesFeedSortKey: sortKey, storiesFeedSortOrder: sortOrder }),
-    sidebarOpen: false,
+    navCollapsed: loadNavCollapsed(),
+    navDrawerOpen: false,
     searchOpen: false,
     theme: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light',
-    toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+    toggleNavCollapsed: () => set((state) => {
+        saveNavCollapsed(!state.navCollapsed);
+        return { navCollapsed: !state.navCollapsed };
+    }),
+    setNavDrawerOpen: (open) => set({ navDrawerOpen: open }),
     setSearchOpen: (open) => set({ searchOpen: open }),
     toggleTheme: () => set((state) => {
         const newTheme = state.theme === 'dark' ? 'light' : 'dark';

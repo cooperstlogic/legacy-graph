@@ -56,9 +56,11 @@ test.describe('Self-hosted instance with login', () => {
         await page.getByRole('button', { name: 'Sign in' }).click();
         await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
 
-        // Simulate the token expiring server-side, then use the app.
+        // Simulate the token expiring server-side, then use the app. A request the app makes
+        // on its own (a poll) may meet the expired session first and show the login page
+        // before the click, so the click is made only while the link is still there.
         await context.clearCookies();
-        await page.locator('a[href="/people"]').click();
+        await page.evaluate(() => document.querySelector<HTMLAnchorElement>('a[href="/people"]')?.click());
         await expect(page.getByRole('heading', { name: 'Sign in to LegacyGraph' })).toBeVisible();
     });
 });

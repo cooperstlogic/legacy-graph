@@ -38,7 +38,7 @@ export function SnapshotsPanel() {
             ) : snapshots.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No snapshots yet. A snapshot marks the current state so you can find it again.</p>
             ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3 md:grid-cols-2">
                     {snapshots.map(snapshot => (
                         <SnapshotCard key={snapshot.name} snapshot={snapshot} isAdmin={isAdmin} />
                     ))}

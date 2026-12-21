@@ -21,5 +21,7 @@ export async function signInAs(page: Page, username: string, path = '/people') {
     }
     await page.context().addCookies([cookie]);
     await page.goto(path);
-    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    // The navigation's Sign out (Settings → Account has one too). Signed-in tests run at
+    // widths where the navigation is a rail, not the phone's drawer.
+    await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Sign out' })).toBeVisible();
 }

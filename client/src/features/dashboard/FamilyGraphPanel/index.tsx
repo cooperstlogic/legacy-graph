@@ -1243,7 +1243,7 @@ export function FamilyGraphPanel() {
             </TopBarActions>
 
             {/* Canvas */}
-            <div ref={containerRef} className="relative flex-1 overflow-hidden min-h-0">
+            <div ref={containerRef} className="relative flex-1 overflow-clip min-h-0 min-w-0">
                 {isLoading && (
                     <div className="absolute inset-0 flex items-center justify-center p-16">
                         <div className="w-full space-y-3">

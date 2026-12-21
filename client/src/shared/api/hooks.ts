@@ -138,8 +138,9 @@ export const useSystemStatus = () => {
     });
 };
 
-export const useStats = () => {
+export const useStats = ({ enabled = true }: { enabled?: boolean } = {}) => {
     return useQuery({
+        enabled,
         queryKey: ['stats'],
         queryFn: () => apiFetch<StatsResponse>('/stats')
     });

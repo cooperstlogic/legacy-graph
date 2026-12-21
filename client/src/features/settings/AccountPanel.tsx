@@ -1,16 +1,19 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { KeyRound } from 'lucide-react';
+import { KeyRound, LogOut } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
-import { useChangePassword, useSession } from '@/shared/api/auth';
+import { useChangePassword, useLogout, useSession } from '@/shared/api/auth';
+import { SettingsSection } from '@/features/settings/SettingsSection';
 
 const MIN_PASSWORD_LENGTH = 12;
 
-/** Change your own password (any signed-in user). Other sessions end; this one stays. */
+/** Who is signed in, Sign out (the same action as the navigation's, SPECIFICATION.md §6.8.2),
+ *  and changing your own password (any signed-in user: other sessions end, this one stays). */
 export function AccountPanel() {
     const { data: session } = useSession();
+    const logout = useLogout();
     const changePassword = useChangePassword();
     const [current, setCurrent] = useState('');
     const [next, setNext] = useState('');
@@ -34,13 +37,15 @@ export function AccountPanel() {
     };
 
     return (
-        <div className="space-y-4 border-t border-border pt-6">
-            <h2 className="text-lg font-semibold flex items-center gap-2">
-                <KeyRound className="h-5 w-5" /> Account
-            </h2>
-            <p className="text-sm text-muted-foreground">
-                Signed in as <span className="font-medium text-foreground">{session.username}</span> ({session.role}).
-            </p>
+        <SettingsSection id="account" title="Account" icon={KeyRound}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-muted-foreground">
+                    Signed in as <span className="font-medium text-foreground">{session.username}</span> ({session.role}).
+                </p>
+                <Button variant="outline" onClick={() => logout.mutate()} disabled={logout.isPending}>
+                    <LogOut className="h-4 w-4" /> Sign out
+                </Button>
+            </div>
             <form onSubmit={submit} className="grid gap-3 max-w-sm" aria-label="Change password">
                 <div className="grid gap-1.5">
                     <Label htmlFor="current-password">Current password</Label>
@@ -59,6 +64,6 @@ export function AccountPanel() {
                     Change password
                 </Button>
             </form>
-        </div>
+        </SettingsSection>
     );
 }

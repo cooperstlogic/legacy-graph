@@ -59,7 +59,7 @@ export function ConflictDialog({
                         {changedBy}, after you started editing. Your changes have not been saved yet.
                     </DialogDescription>
                 </DialogHeader>
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3 md:grid-cols-2">
                     <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
                         Their version
                         <textarea
@@ -79,9 +79,9 @@ export function ConflictDialog({
                         />
                     </label>
                 </div>
-                <DialogFooter className="gap-2 sm:gap-0 sm:justify-between">
+                <DialogFooter className="gap-2 md:gap-0 md:justify-between">
                     <Button variant="ghost" onClick={handleCopy} disabled={busy}>Copy my text</Button>
-                    <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                    <div className="flex flex-col-reverse gap-2 md:flex-row">
                         <Button variant="outline" onClick={handleKeepTheirs} disabled={busy}>Keep theirs</Button>
                         <Button variant="destructive" onClick={onOverwrite} disabled={busy}>
                             {busy ? 'Saving…' : 'Overwrite with mine'}

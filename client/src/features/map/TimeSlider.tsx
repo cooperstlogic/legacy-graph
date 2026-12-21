@@ -138,7 +138,7 @@ export const TimeSlider = memo(function TimeSlider({ histogram }: TimeSliderProp
                     <Tooltip>
                         <TooltipTrigger asChild>
                             <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                                <span className="hidden sm:inline">Step</span>
+                                <span className="hidden md:inline">Step</span>
                                 <select
                                     className="text-xs bg-background border border-border rounded px-2 py-1"
                                     value={granularity}
@@ -158,7 +158,7 @@ export const TimeSlider = memo(function TimeSlider({ histogram }: TimeSliderProp
                     <Tooltip>
                         <TooltipTrigger asChild>
                             <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                                <span className="hidden sm:inline">Speed</span>
+                                <span className="hidden md:inline">Speed</span>
                                 <select
                                     className="text-xs bg-background border border-border rounded px-2 py-1"
                                     value={speed}
