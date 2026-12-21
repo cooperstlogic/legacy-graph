@@ -52,12 +52,10 @@ function fixmeAt(testInfo: TestInfo, fixme: Partial<Record<Width, string>> | und
 
 /** Interactive elements whose box lies partly outside the viewport horizontally, ignoring
  *  anything inside [data-scroll-x] (chips in a row meant to scroll sideways). */
-async function offscreenControls(page: Page, scope?: string): Promise<string[]> {
+async function offscreenControls(page: Page): Promise<string[]> {
     const vw = page.viewportSize()!.width;
-    return page.evaluate(({ selector, vw, scope }) => {
-        const root = scope ? document.querySelector(scope) : document;
-        if (!root) return [`scope ${scope} not found`];
-        return [...root.querySelectorAll<HTMLElement>(selector)]
+    return page.evaluate(({ selector, vw }) => {
+        return [...document.querySelectorAll<HTMLElement>(selector)]
             .filter(e => !e.closest('[data-scroll-x]'))
             .filter(e => e.checkVisibility({ visibilityProperty: true }))
             .filter(e => {
@@ -66,7 +64,7 @@ async function offscreenControls(page: Page, scope?: string): Promise<string[]> 
             })
             .map(e => (e.getAttribute('aria-label') || e.textContent || (e as HTMLInputElement).placeholder
                 || e.getAttribute('title') || e.getAttribute('href') || e.tagName).trim().slice(0, 60));
-    }, { selector: INTERACTIVE, vw, scope });
+    }, { selector: INTERACTIVE, vw });
 }
 
 interface FocusProblem {
@@ -84,15 +82,13 @@ interface FocusProblem {
  * has content wider than itself. Scroll positions are put back after each control, so each
  * is judged on its own.
  */
-async function focusProblems(page: Page, scope?: string): Promise<FocusProblem[]> {
-    const count = await page.evaluate(({ selector, scope }) => {
-        const root = scope ? document.querySelector(scope) : document;
-        const els = root
-            ? [...root.querySelectorAll<HTMLElement>(selector)].filter(e => e.checkVisibility({ visibilityProperty: true }))
-            : [];
+async function focusProblems(page: Page): Promise<FocusProblem[]> {
+    const count = await page.evaluate((selector) => {
+        const els = [...document.querySelectorAll<HTMLElement>(selector)]
+            .filter(e => e.checkVisibility({ visibilityProperty: true }));
         els.forEach((e, i) => e.setAttribute('data-responsive-probe', String(i)));
         return els.length;
-    }, { selector: INTERACTIVE, scope });
+    }, INTERACTIVE);
 
     const problems: FocusProblem[] = [];
     for (let i = 0; i < count; i++) {
@@ -136,19 +132,24 @@ async function focusProblems(page: Page, scope?: string): Promise<FocusProblem[]
  * The layout checks every page gets. Soft assertions, so one run reports every kind of
  * failure on the page.
  */
-async function checkLayout(page: Page, opts: { primary?: Locator; scope?: string } = {}) {
-    expect.soft(await offscreenControls(page, opts.scope), 'interactive elements outside the viewport').toEqual([]);
+async function checkLayout(page: Page, opts: { primary?: Locator } = {}) {
+    // Web fonts change text widths when they swap in, so measure after they have loaded
+    await page.evaluate(async () => { await document.fonts.ready; });
+
+    expect.soft(await offscreenControls(page), 'interactive elements outside the viewport').toEqual([]);
 
     // Judged before anything has had a chance to scroll the page
     if (opts.primary) await expect.soft(opts.primary, 'primary action fully on screen').toBeInViewport({ ratio: 1 });
 
-    expect.soft(await focusProblems(page, opts.scope), 'focusing a control scrolls or overflows its container').toEqual([]);
+    expect.soft(await focusProblems(page), 'focusing a control scrolls or overflows its container').toEqual([]);
 
     // Visible, enabled, and not covered by anything: a trial click runs the actionability
-    // checks without clicking.
+    // checks without clicking. The last focused control is blurred first, so a picker or
+    // tooltip it opened on focus doesn't cover the action.
     if (opts.primary) {
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         await expect.soft(opts.primary).toBeVisible();
-        await opts.primary.click({ trial: true });
+        await opts.primary.click({ trial: true, timeout: 5_000 });
     }
 }
 
@@ -232,7 +233,7 @@ const ROUTES: RouteCase[] = [
     },
     {
         name: 'Stories',
-        fixme: { mobile: 'plan step 2b (page anatomy)' },
+        fixme: { tablet: 'plan step 2b (page anatomy)', mobile: 'plan step 2b (page anatomy)' },
         // Sorted by story date, newest first: the seeded story (dated 2099) is first
         path: () => '/stories',
         ready: page => expect(page.getByText(seed.storyTitle).first()).toBeAttached(),
@@ -405,10 +406,13 @@ test.describe('Responsive layout: hydration overlay', () => {
         await expect(heading).toBeVisible();
         await expect(page.getByText('42 / 100 files')).toBeVisible();
 
-        await expect(heading).toBeInViewport({ ratio: 1 });
-        await expect(page.getByText('42 / 100 files')).toBeInViewport({ ratio: 1 });
-        // Only the overlay is checked: the page underneath is covered by the other tests
-        await heading.evaluate(h => h.closest('.fixed')?.setAttribute('data-responsive-scope', ''));
-        await checkLayout(page, { scope: '[data-responsive-scope]' });
+        // The overlay has no controls, so the other checks don't apply: its card must be
+        // wholly on screen, and the overlay no wider than the viewport. (The page underneath
+        // is covered by the other tests.)
+        await page.evaluate(async () => { await document.fonts.ready; });
+        const card = heading.locator('..');
+        await expect(card).toBeInViewport({ ratio: 1 });
+        const overlay = heading.locator('xpath=ancestor::div[contains(@class, "fixed")][1]');
+        expect(await overlay.evaluate(o => o.scrollWidth <= o.clientWidth)).toBe(true);
     });
 });

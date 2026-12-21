@@ -569,7 +569,7 @@ Desktop (≥1280)                          Tablet (768–1279)          Mobile (
   ```
 
   - **≥`md`**: the toolbar renders inline in the top bar between the title and the actions, and **wraps** onto more rows when it doesn't fit (`flex-wrap`; the bar grows via `min-h-14`).
-  - **<`md`**: the toolbar renders as a **second row below the top bar**: the search field full width, then a horizontally scrollable **chip row** (`data-scroll-x`) for filters, sorts and mode switches. Rarely used controls go into the "⋯" menu. The primary action stays in the top bar.
+  - **<`md`**: the toolbar renders as a **second row below the top bar**: the search field full width, then a horizontally scrollable **chip row** (`data-scroll-x`) for filters, sorts and mode switches. Rarely used controls go into the "⋯" menu. The primary action stays in the top bar, unless the page's own section puts it in a footer that stays visible (the story editor's Save, Section 6.9.3).
   - **Content width**: the page body is centred at its `maxWidth` on wide screens; `full` pages use the whole width.
 - **Touch rules** (coarse pointers, any width):
   - Tap targets are at least **44 × 44 px** on coarse pointers (`pointer-coarse:` variant); denser sizes are for fine pointers only.
@@ -629,7 +629,7 @@ Import and customize these shadcn/ui primitives:
 
 The primary navigation and search tool. Built early — it drives all navigation and forces real search latency testing against the paginated `/api/search` endpoint.
 
-- **Trigger**: Global hotkeys `/` (ignored while typing in a text field or editor) and `Cmd+K` / `Ctrl+K` (works everywhere, including text fields), or the **search button in the Top Bar**, present at every width (Section 6.2.2), and the **Search** item in the navigation. On mobile the palette opens anchored to the top of the screen, so the on-screen keyboard doesn't cover it, and its input is at least 16 px.
+- **Trigger**: Global hotkeys `/` (ignored while typing in a text field or editor) and `Cmd+K` / `Ctrl+K` (works everywhere, including text fields; target, built in `docs/responsive-plan.md` step 2a: only `/` is bound today), or the **search button in the Top Bar**, present at every width (Section 6.2.2), and the **Search** item in the navigation. On mobile the palette opens anchored to the top of the screen, so the on-screen keyboard doesn't cover it, and its input is at least 16 px.
 - **Foundation**: shadcn/ui `Command` component (wraps `cmdk` library).
 - **Behavior**:
   1. On open: Focus input, show recent/suggested items and static Commands list.
@@ -784,7 +784,7 @@ The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picke
   #### Mode 1: Force Graph
   - **Library**: `react-force-graph-2d`.
   - Nodes = people, edges = parent-child + spouse relationships.
-  - **Interaction**: Click node → navigate to `/people/:id`. Drag to rearrange (springs back on release).
+  - **Interaction**: Click node → person preview (a popover at the node, or a bottom sheet in compact mode) with **Make focal person** and **View profile** (`PersonPreviewCard`). Drag to rearrange (springs back on release).
   - Spouse bonds visually distinguished: **solid edge** (active marriage) vs **dashed edge** (divorced/widowed).
   
   #### Mode 2: Fan Chart
@@ -793,9 +793,9 @@ The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picke
   - **Color-coded by lineage**: hue-interpolated paternal (blue 220°) → maternal (rose 340°) branches.
   - **Generation depth selector**: buttons to show 3–6 generations.
   - **Pan/zoom**: pointer drag to pan, scroll-wheel to zoom (cursor-relative), reset button.
-  - **Click arc to re-root**: clicking a filled ancestor arc re-roots the chart to that person (stays on dashboard).
+  - **Click arc → person preview**: clicking a filled ancestor arc opens the same preview as the force graph (popover, or bottom sheet in compact mode); its **Make focal person** re-roots the chart to that person (stays on the page), **View profile** goes to `/people/:id`.
   - Root person selector: shared focal picker in dashboard header.
-  - Arc labels shown when angular width ≥ 0.22 rad; truncated to fit.
+  - Arc labels (names) shown when the arc's angular width is at least 0.15 rad on the inner curved-text rings (generations 1–3) or 0.05 rad on the outer radial rings; the years line is added from 0.22 rad; labels are truncated to fit.
 
   #### Mode 3: Pedigree Chart
   - **Bidirectional adaptive tree**: shows both ancestors (negative generations) and descendants (positive generations) from the focal person.
@@ -808,7 +808,7 @@ The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picke
   - **Pan/zoom**: pointer drag to pan (5px threshold to distinguish from clicks), scroll-wheel to zoom (cursor-relative), +/−/reset buttons.
   - **Responsive**: cards scale down in compact mode, which also uses the bottom sheet for the preview and the reduced default depth.
 
-- **Compact mode** (all three charts) is a **container rule**, not a viewport breakpoint: a chart is compact when **its own panel** is narrower than **640 px** (measured on the chart's container, so side panels that narrow the canvas count too). Compact mode uses bottom sheets instead of popovers for person previews (force graph and pedigree), the 2+2 pedigree depth, and smaller pedigree cards and fan-chart labels.
+- **Compact mode** (all three charts) is a **container rule**, not a viewport breakpoint: a chart is compact when **its own panel** is narrower than **640 px** (measured on the chart's container, so side panels that narrow the canvas count too). Compact mode uses bottom sheets instead of popovers for person previews (all three charts), the 2+2 pedigree depth, and smaller pedigree cards.
 
 ### **6.8 Import & Settings Pages**
 
@@ -827,7 +827,7 @@ There is no separate import page: the import is in Settings → Data, and `/impo
 - **Git Status, History Log, Snapshots**: see 6.12. Snapshots are created there ("New Snapshot" → `POST /system/snapshot`).
 - **Cache Management** (admins): "Force Rebuild" button → a confirmation dialog (an alert dialog titled "Rebuild the graph from the data files?", saying every person and story is read again, the search index is rebuilt and the app is unavailable until it finishes; buttons **Cancel**, focused, and **Rebuild**) → `POST /system/rebuild`. The server replies once the graph has been rehydrated: the button shows "Rebuilding…" and stays disabled until the request settles, then a toast says "Graph rebuilt" (or that it failed). A Force Rebuild asked for while one is running, from here or the Command Palette, is ignored. (`client/src/shared/components/ForceRebuildDialog.tsx` and `client/src/shared/lib/useForceRebuild.ts`, shared with the Command Palette, §6.4.)
 - **Data → Export GEDCOM** (every signed-in user; hidden for guests, who don't see Settings): "Download GEDCOM" fetches `GET /api/export/gedcom` and saves the file under the name in `Content-Disposition`. The note under it says the file includes private people. A failed export shows a toast (`503` while loading: "The tree is still loading. Try again in a moment."). The Command Palette's **Export GEDCOM** action does the same (`downloadGedcom`, `client/src/shared/api/gedcom.ts`).
-- **Account** (when a login is configured): the signed-in username and role, and a **Sign out** button (the same action as Sign out in the navigation, Section 6.2.2). Guests have no Settings nav item and see only "Sign in to see settings" on the page (Section 6.14); they sign in from the navigation.
+- **Account** (when a login is configured): the signed-in username and role, and a **Sign out** button (the same action as Sign out in the navigation, Section 6.2.2; target, built in `docs/responsive-plan.md` step 2a: Sign out is only in the navigation today). Guests have no Settings nav item and see only "Sign in to see settings" on the page (Section 6.14); they sign in from the navigation.
 
 ### **6.9 Stories Pages** *(implemented — Phase 5.1)*
 
