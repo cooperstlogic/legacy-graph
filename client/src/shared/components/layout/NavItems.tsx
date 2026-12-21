@@ -196,6 +196,8 @@ export function NavStatus({ form }: { form: NavForm }) {
                 <TooltipTrigger asChild>
                     <div role="status" tabIndex={0} aria-label={name} className="flex h-9 w-9 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         <StatusDot state={state} />
+                        {/* A live region announces its text, not its name */}
+                        <span className="sr-only">{name}</span>
                     </div>
                 </TooltipTrigger>
                 <TooltipContent side="right">{count ? `${label} · ${count}` : label}</TooltipContent>

@@ -43,6 +43,13 @@ describe('isPaletteHotkey (SPECIFICATION.md §6.4 Trigger)', () => {
     it('ignores "/" with Cmd or Ctrl (browser and editor shortcuts)', () => {
         expect(isPaletteHotkey(key({ key: '/', metaKey: true }))).toBe(false);
         expect(isPaletteHotkey(key({ key: '/', ctrlKey: true }))).toBe(false);
+        expect(isPaletteHotkey(key({ key: '/', metaKey: true, altKey: true }))).toBe(false);
+    });
+
+    it('opens on "/" typed with Option or AltGr (some keyboard layouts type it that way)', () => {
+        expect(isPaletteHotkey(key({ key: '/', altKey: true }))).toBe(true);                    // Option, Alt
+        expect(isPaletteHotkey(key({ key: '/', ctrlKey: true, altKey: true }))).toBe(true);     // AltGr on Windows
+        expect(isPaletteHotkey(key({ key: '/', ctrlKey: true, altKey: true }, input))).toBe(false);
     });
 
     it('ignores keydown events with no key (browser autofill sends them)', () => {

@@ -277,7 +277,10 @@ test.describe('App shell: status and Settings entry', () => {
         const count = `${totalPeople.toLocaleString('en-US')} ${totalPeople === 1 ? 'person' : 'people'}`;
         const status = mainNav(page).getByRole('status', { name: `Ready, ${count}` });
         await expect(status).toBeVisible();
-        await expect(status).not.toContainText(count);
+        // The dot alone on screen; the live region's text (for screen readers, which announce a
+        // live region's text, not its name) states the state and count
+        expect((await status.boundingBox())!.width).toBeLessThanOrEqual(40);
+        await expect(status).toHaveText(`Ready, ${count}`);
         await status.focus();
         await expect(page.getByRole('tooltip')).toContainText(count);
     });
