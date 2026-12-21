@@ -55,4 +55,4 @@ src/
 
 ## Dark Mode
 
-Toggled in Settings → Appearance, with the Command Palette's **Switch Theme** action, or (on mobile) from the navigation drawer. The active theme (`"dark"` or `"light"`) is persisted to `localStorage.theme`. An inline script in `index.html` applies the `.dark` class to `<html>` before React mounts to prevent flash of unstyled content.
+Toggled in Settings → Appearance or with the Command Palette's **Switch Theme** action. The active theme (`"dark"` or `"light"`) is persisted to `localStorage.theme`. An inline script in `index.html` applies the `.dark` class to `<html>` before React mounts to prevent flash of unstyled content.

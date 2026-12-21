@@ -518,6 +518,22 @@ On a shared instance two people can open the same person or story. Saves must ne
 
 The shell is the same on every page: a left navigation, a top bar, and the page below it. How the navigation shows depends on the width (breakpoints below). Implementation status: being rebuilt in the steps of `docs/responsive-plan.md`. `tests/e2e/responsive.test.ts` checks every page at each width, and pages not yet built to this section are marked `test.fixme` with the step that builds them (see `PROGRESS.md`).
 
+Until those steps land, the responsive parts of this section and of the sections below describe the target, not today's code. Each such passage says "*Target, plan step N*". The full list:
+
+| Spec passage | Not built yet | Plan step |
+|---|---|---|
+| 6.2.1, 6.2.2 (frame, navigation, top bar) | `h-dvh` and safe areas, `overflow: clip`, labelled and collapsible desktop rail, mobile drawer with Theme switch, top-bar search button, status indicator, toast position | 2a |
+| 6.3.2 `StatusDot` | its use in the navigation's status indicator | 2a |
+| 6.4 Command Palette | the Cmd/Ctrl+K hotkey and the top-bar search button (2a); the mobile palette anchored to the top with a 16 px input (5) | 2a, 5 |
+| 6.8.2 Settings | the Account section with Sign out | 2a |
+| 6.12 Sidebar Dirty Indicator | the branch shown as text next to the Settings label, and the indicator in the drawer | 2a |
+| 6.2.2 Page anatomy, 6.9.2, 6.9.3, 6.10 toolbar, 6.11 `MapToolbar` | `PageShell` title, back, primary and secondary actions and toolbar row on every page (today pages fill the top bar through `TopBarActions`); the story filmstrip marked `data-scroll-x` | 2b |
+| 6.5.1 Panel Behavior | tabs on mobile, two columns plus a Context drawer on tablet, collapsible columns on desktop | 3 |
+| 6.6 People (Responsive), 6.10 grid | card rows on mobile, fewer columns on tablet; 2/3/4–6 asset grid columns | 4 |
+| 6.2.2 Touch rules (inputs, dialogs), 6.9.3 mobile footer, 6.10 lightbox | 16 px inputs, dialogs as bottom sheets, the story editor's Save/Discard footer on mobile, the stacked lightbox | 5 |
+| 6.7 Dashboard toolbar, 6.11 Mobile | mode switch and pickers in the toolbar row (icon-only chips on mobile); the map drawer at `40dvh` with safe-area insets (today `h-[40vh]`) and the slider's safe-area offset | 6 |
+| 6.2.2 Touch rules (hover, targets), Content width | no hover-only reveals, hover cards on tap, 44 px targets, per-page `maxWidth` | 7 |
+
 ```
 Desktop (≥1280)                          Tablet (768–1279)          Mobile (<768)
 ┌────────────┬─────────────────────────┐ ┌───┬──────────────────┐   ┌──────────────────────┐
@@ -622,7 +638,7 @@ Import and customize these shadcn/ui primitives:
 | `EventCard` | Timeline item for a life event. Shows event type icon, date, location, description. Expand for details. Click to edit (inline or modal). |
 | `StoryCard` | Timeline item for a story mention. Shows title, excerpt, mentioned persons. Click → expand/navigate. |
 | `GapIndicator` | Visual break in timeline showing the year gap (e.g., "—— 15 years ——"). |
-| `StatusDot` | Colored indicator: green (ready), amber (loading), red (error), with an accessible name stating the state. Used in the navigation's system status indicator (Section 6.2.2). |
+| `StatusDot` | Colored indicator: green (ready), amber (loading), red (error), with an accessible name stating the state. Used in the navigation's system status indicator (Section 6.2.2; *Target, plan step 2a*). |
 | `HydrationProgress` | Full-screen overlay on boot. Connects to SSE stream, shows progress bar with phase/percent/node count. Fades out when `hydrationState === "ready"`. |
 
 ### **6.4 Command Palette (`/`, Cmd+K)**
@@ -689,7 +705,7 @@ A dense layout: three columns on desktop, fewer on narrower screens (Section 6.5
 
 #### **6.5.1 Panel Behavior**
 
-The layout depends on the width (breakpoints in Section 6.2.2):
+The layout depends on the width (breakpoints in Section 6.2.2). *Target, plan step 3*: today the three resizable columns show at every width.
 
 - **Desktop (`≥1280px`)**: the three columns above, **resizable** via drag handles (shadcn/ui `Resizable` / `react-resizable-panels`) and each **collapsible** (to a thin strip with an expand button). Default proportions ~20% / 50% / 30%. Sizes and collapsed state are kept in `uiStore` (persist across navigation within the session).
 - **Tablet (`768–1279px`)**: two columns, Identity and Timeline. The Context Panel (Section 6.5.4) opens as a drawer (`Sheet`) from a button in the page toolbar.
@@ -771,13 +787,13 @@ Searchable, sortable table/list of all people in the graph. Entry point from the
 - **Click Row**: Navigate to `/people/:id`.
 - **Bulk Actions** (Phase 5+): Multi-select for tagging, exporting.
 - **Virtualization**: Table body uses `@tanstack/react-virtual` for large datasets.
-- **Responsive**: the Name column never collapses (its track has a minimum width; fixed tracks give way first). Tablet drops the Tags and # Events columns. Mobile shows one card row per person (avatar, name, birth–death) instead of the table; the search field and sort controls are in the toolbar row (Section 6.2.2).
+- **Responsive** (*Target, plan step 4*): the Name column never collapses (its track has a minimum width; fixed tracks give way first). Tablet drops the Tags and # Events columns. Mobile shows one card row per person (avatar, name, birth–death) instead of the table; the search field and sort controls are in the toolbar row (Section 6.2.2).
 
 ### **6.7 Dashboard**
 
 The landing page. Overview of the family graph.
 
-The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picker, the force graph's **Find person** field, the view buttons (reset view, fullscreen; reload graph in force mode) and a summary (`162 people · 302 connections`). There is no stats panel; system status is in the navigation and in Settings.
+The page's toolbar (Section 6.2.2; *Target, plan steps 2b and 6*) holds the mode switch, the focal person picker, the force graph's **Find person** field, the view buttons (reset view, fullscreen; reload graph in force mode) and a summary (`162 people · 302 connections`). There is no stats panel; system status is in the navigation and in Settings.
 
 - **Visualization Mode Toggle**: Three switchable views, toggled by a segmented control: icons + labels from `md` up, icon-only (each with an accessible name) in the mobile chip row:
 
@@ -854,8 +870,9 @@ Clean reading experience for a single story.
 - **Layout**: Centered column (max 720px), wide margins. Typography: `Merriweather` serif.
 - **Header**: Title, date range, tagged places, tagged people as `PersonChip` row (from `people` frontmatter, auto-populated from @mentions on save).
 - **Body**: Rendered by `MilkdownEditor` in `readOnly` mode (same component used for edit mode — keeps view/edit parity). `@N_xxx` mentions are decorated as inline chips with person's display name and HoverCard preview, via ProseMirror `Decoration.inline` + CSS `::before`.
-- **Filmstrip**: Horizontal scrollable strip of all story assets at the bottom. Each image: square thumbnail, `object-cover`. Click → lightbox (full `object-contain`).
+- **Filmstrip**: Horizontal scrollable strip of all story assets at the bottom, marked `data-scroll-x` so it scrolls inside itself (Section 6.2.2). Each image: square thumbnail, `object-cover`. Click → lightbox (full `object-contain`).
 - **Edit Button**: "Edit Story" is the page's primary action (Section 6.2.2) → switches to editor mode (same URL, `?mode=edit`). **Delete** is a secondary action.
+- *Target, plan step 2b*: the header actions and back link below move into `PageShell`, and the filmstrip is marked `data-scroll-x` (Section 6.2.2).
 - **Back link**: `← Stories` before the title in the top bar (`PageShell` `back`) navigates back to the feed (restoring persisted filter/sort); the top bar title is the story's title, truncated. There is no second breadcrumb bar under the top bar.
 
 #### **6.9.3 Story Editor (`/stories/:id?mode=edit` or `/stories/new`)**
@@ -874,7 +891,7 @@ Rich WYSIWYG editing experience powered by **Milkdown Crepe**.
 - **When a file is still used**: an asset file counts as used when a person's `assets[]`, an event's `assets[]`, a story's frontmatter `assets`, or an inline site-relative `/assets/<name>` reference in a story body names it (`src/core/assetRefs.ts`: Markdown links and images, including `<…>` destinations and escaped parentheses, reference definitions and `<img src>`; not URLs on other hosts). Every file deletion applies this rule: story media `?permanent=true`, admin story deletion, person media `?permanent=true` and `DELETE /api/assets/:filename` (whose `force=true` also strips the inline images). Deleting a file also removes its `_meta/assets.yaml` entry; if that cleanup fails, the deletion still completes and the error is logged.
 - **Save**: `PUT /stories/:id` (or `POST /stories` for new). Auto-extracts @mentions → `people` array.
 - **Auto-save**: Debounced 3-second auto-save while editing. Every save sends `If-Match` with the editor's base version; a `409` opens the Conflict dialog and pauses auto-save (Section 5.5).
-- **Navigation**: the same back link and title as the reader. **Save** (**Create** for a new story) is the primary action; **Discard** and **Delete** are secondary actions. On mobile, Save and Discard sit in a footer that stays visible while editing, and Delete is in the "⋯" menu.
+- **Navigation** (*Target, plan step 2b; the mobile footer, step 5*): the same back link and title as the reader. **Save** (**Create** for a new story) is the primary action; **Discard** and **Delete** are secondary actions. On mobile, Save and Discard sit in a footer that stays visible while editing, and Delete is in the "⋯" menu.
 
 #### **6.9.4 Stories Feed behavior**
 
@@ -892,10 +909,10 @@ Rich WYSIWYG editing experience powered by **Milkdown Crepe**.
 
 Universal gallery of all files in the `/assets` directory.
 
-- **Layout**: Grid of 4:3 aspect ratio cards (`object-contain`), its column count set by the width: 2 columns on mobile, 3 on tablet, 4–6 on desktop (as many as fit a minimum card width). Cards never overflow their column. Virtualized via `@tanstack/react-virtual`.
+- **Layout**: Grid of 4:3 aspect ratio cards (`object-contain`), its column count set by the width: 2 columns on mobile, 3 on tablet, 4–6 on desktop (as many as fit a minimum card width). Cards never overflow their column (*Target, plan step 4*, for the column counts). Virtualized via `@tanstack/react-virtual`.
 - **Each asset card**: Thumbnail, filename overlay.
-- **AssetDetailModal** (`AssetLightbox`): Click card to open the image with its metadata panel: side by side from `md` up, stacked (image above, metadata below, scrolling) on mobile. Keyboard navigation (←/→). Description edit, date_taken edit, person tag/untag via `PersonSearchCombobox`, orphan delete.
-- **Toolbar** (the page toolbar, Section 6.2.2): Type filter (`all`/`image`/`document`), sort (name/size/date) with asc/desc toggle, backend-driven search (`?q=` searches filename, description, person names, story titles). **Upload** is the primary action.
+- **AssetDetailModal** (`AssetLightbox`): Click card to open the image with its metadata panel: side by side from `md` up, stacked (image above, metadata below, scrolling) on mobile (*Target, plan step 5*). Keyboard navigation (←/→). Description edit, date_taken edit, person tag/untag via `PersonSearchCombobox`, orphan delete.
+- **Toolbar** (the page toolbar, Section 6.2.2; *Target, plan step 2b*): Type filter (`all`/`image`/`document`), sort (name/size/date) with asc/desc toggle, backend-driven search (`?q=` searches filename, description, person names, story titles). **Upload** is the primary action.
 - **Orphan Detection**: Assets not in any `person.assets[]` or story Markdown flagged as orphaned. `DELETE /api/assets/:filename` only allowed for orphans (guard).
 - **Bulk Upload** (`BulkUploadDialog`): Drag-drop zone, image previews, shared metadata form (description, date, location via PlaceCombobox, people tagging). `POST /api/assets/upload` (multipart, multi-file, EXIF seed, dedup).
 - **API**:
@@ -1028,6 +1045,8 @@ Map state is split across three Zustand stores by lifetime, with the URL as a fo
 
 #### Mobile (< 768 px)
 
+*Target, plan steps 2b (toolbar row) and 6 (drawer height and safe areas): today the drawer is `h-[40vh]` with no safe-area padding.*
+
 - The map's toolbar (scope buttons, focal-person picker, event-type filter) is the toolbar row below the top bar (Section 6.2.2): the focal-person picker full width, then the scope buttons and the event-type filter as scrollable chips.
 - Time slider stays bottom-docked, offset from the bottom by the safe-area inset (`env(safe-area-inset-bottom)`).
 - **Event drawer is a 40 dvh bottom sheet (`h-[40dvh]`, padded by the bottom safe-area inset) with a swipe-down handle** — a small horizontal pill at the top of the drawer, draggable; pointer-down + drag-down ≥ 80 px dismisses the drawer (`DISMISS_THRESHOLD = 80` in `EventDrawer.tsx`). Implemented as a plain positioned `aside` (no Radix Dialog) using Pointer Events with `setPointerCapture` so the drag tracks past element boundaries.
@@ -1041,7 +1060,7 @@ The navigation's Map item (Globe icon) links to `/map`. The Command Palette (`/`
 ```
 client/src/features/map/
   MapView.tsx          Top-level component
-  MapToolbar.tsx       Map's page toolbar (PageShell `toolbar`, Section 6.2.2):
+  MapToolbar.tsx       Map's page toolbar (PageShell `toolbar`, Section 6.2.2; target, step 2b):
                        scope buttons (Everyone / Focal person / Focal lineage),
                        the shared FocalPersonPicker, and the collapsible
                        "Event types" filter popover that doubles as the legend.
@@ -1173,6 +1192,7 @@ A 4th tab added to the right Context Panel alongside Assets / Notebook / GEDCOM:
 - Simple `Newer` / `Older` pagination buttons (no full pagination component — panel is too narrow).
 
 #### **Sidebar Dirty Indicator** (update to Section 6.2.2)
+*Target, plan step 2a, for the labelled rail and drawer forms; the icon rail with its tooltip is built.*
 The Settings navigation entry is enhanced, in every form of the navigation (icon rail, labelled desktop rail, mobile drawer):
 - Amber dot badge on the Settings gear icon when the repository is dirty or has pending writes; the link's accessible name becomes "Settings (uncommitted changes)".
 - The current branch name (muted monospace, truncated at 16 chars, "HEAD" when detached) and "• uncommitted changes" when the dot is shown: in the tooltip on the icon rail, as muted text next to the label where labels show.

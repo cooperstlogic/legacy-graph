@@ -33,6 +33,8 @@ interface Seed {
     token: string;
     storyId: string;
     storyTitle: string;
+    /** Files of the story's photos, as the API named them. */
+    storyPhotos: string[];
     photo: string;
 }
 
@@ -164,6 +166,9 @@ async function checkLayout(page: Page, opts: { primary?: Locator } = {}) {
 
     expect.soft(await offscreenControls(page), 'interactive elements outside the viewport').toEqual([]);
     expect.soft(await sidewaysScrollers(page), 'boxes that scroll sideways outside [data-scroll-x]').toEqual([]);
+    // The document itself, for pages with no clipping frame (the login page)
+    expect.soft(await page.evaluate(() => document.documentElement.scrollWidth), 'page wider than the viewport')
+        .toBeLessThanOrEqual(page.viewportSize()!.width);
 
     // Judged before anything has had a chance to scroll the page
     if (opts.primary) await expect.soft(opts.primary, 'primary action fully on screen').toBeInViewport({ ratio: 1 });
@@ -199,6 +204,11 @@ interface RouteCase {
 }
 
 const focalPicker = (page: Page) => page.getByPlaceholder('Focal person…');
+
+const STORY_PHOTO_COUNT = 6;
+/** The seeded story's thumbnails in the filmstrip (each img's alt is its file name). */
+const filmstripPhotos = (page: Page) =>
+    page.locator(seed.storyPhotos.map(f => `img[alt="${f}"]`).join(', '));
 
 const GRAPH_FIXME = { tablet: 'plan step 6 (Graph and Map toolbar)', mobile: 'plan step 6 (Graph and Map toolbar)' };
 
@@ -272,6 +282,7 @@ const ROUTES: RouteCase[] = [
         path: () => `/stories/${seed.storyId}`,
         ready: async page => {
             await expect(page.getByText(seed.storyTitle).first()).toBeAttached();
+            await expect(filmstripPhotos(page)).toHaveCount(STORY_PHOTO_COUNT);
             await expect(page.getByRole('link', { name: seed.personName }).first()).toBeAttached();
         },
         primary: page => action(page, 'Edit Story'),
@@ -282,6 +293,7 @@ const ROUTES: RouteCase[] = [
         path: () => `/stories/${seed.storyId}?mode=edit`,
         ready: async page => {
             await expect(page.getByPlaceholder('Story title…')).toHaveValue(seed.storyTitle);
+            await expect(filmstripPhotos(page)).toHaveCount(STORY_PHOTO_COUNT);
             await expect(page.getByRole('link', { name: seed.personName }).first()).toBeAttached();
         },
         primary: page => action(page, 'Save'),
@@ -370,6 +382,17 @@ test.describe('Responsive layout: app pages', () => {
         });
         expect(story.ok(), await story.text()).toBeTruthy();
         seed.storyId = (await story.json()).id;
+
+        // Enough photos that the filmstrip (96 px thumbnails) is wider than a phone, so the
+        // pages show whether it keeps its sideways scroll to itself (data-scroll-x).
+        for (let i = 0; i < STORY_PHOTO_COUNT; i++) {
+            const res = await request.put(`/api/stories/${seed.storyId}/media`, {
+                multipart: { file: { name: `layoutcheck-story-${i}.png`, mimeType: 'image/png', buffer: PNG_BYTES } },
+            });
+            expect(res.ok(), await res.text()).toBeTruthy();
+            seed.storyPhotos = (await res.json()).metadata.assets;
+        }
+        expect(seed.storyPhotos).toHaveLength(STORY_PHOTO_COUNT);
     });
 
     test.afterAll(async ({ request }) => {

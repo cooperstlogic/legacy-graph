@@ -255,7 +255,7 @@ keyboard doesn't cover it.
      toolbar row, maxWidth); migrate Graph, Map, People, Person, Stories, Story, Assets,
      Search, Settings; remove `TopBarActions` and the `topbar` prop. The story header row
      moves into `PageShell` here (`back`, `primaryAction` Edit/Save, `secondaryActions`
-     Delete/Discard). Closes P0-1, P0-5, P2-14.
+     Delete/Discard), and the story filmstrip gets `data-scroll-x`. Closes P0-1, P0-5, P2-14.
 3. **Person detail.** `<md`: single column with tabs (Profile · Timeline · Media · Notebook ·
    More); `md–xl`: identity + timeline, context in a bottom sheet/drawer; `≥xl`: today's
    three resizable panels, now collapsible with state saved in `uiStore` (§6.5.1).
