@@ -111,7 +111,10 @@ async function focusProblems(page: Page): Promise<FocusProblem[]> {
             const overflowing: string[] = [];
             for (let a = el.parentElement; a; a = a.parentElement) {
                 const ox = getComputedStyle(a).overflowX;
-                if ((ox === 'hidden' || ox === 'clip') && a.scrollWidth > a.clientWidth) {
+                // An ellipsis box (`truncate`) reports its full text width as scrollWidth by
+                // design: the text is cut on purpose, not pushed out of the layout.
+                const ellipsis = getComputedStyle(a).textOverflow === 'ellipsis';
+                if ((ox === 'hidden' || ox === 'clip') && !ellipsis && a.scrollWidth > a.clientWidth) {
                     overflowing.push(`${describe(a)} (${a.scrollWidth} > ${a.clientWidth})`);
                 }
             }
@@ -129,6 +132,29 @@ async function focusProblems(page: Page): Promise<FocusProblem[]> {
 }
 
 /**
+ * Boxes that scroll sideways (overflow-x auto or scroll, content wider than the box) outside
+ * [data-scroll-x]. The spec allows sideways scrolling only in containers marked for it, so an
+ * overflow-auto list whose rows are wider than the screen is a failure even though nothing
+ * is cut off. Text fields scrolling their own value are not counted.
+ */
+async function sidewaysScrollers(page: Page): Promise<string[]> {
+    return page.evaluate(() => {
+        return [...document.querySelectorAll<HTMLElement>('body *')]
+            .filter(e => !e.matches('input, textarea') && !e.closest('[data-scroll-x]'))
+            .filter(e => {
+                const ox = getComputedStyle(e).overflowX;
+                return (ox === 'auto' || ox === 'scroll') && e.scrollWidth > e.clientWidth;
+            })
+            .filter(e => e.checkVisibility({ visibilityProperty: true }))
+            .map(e => {
+                const cls = typeof e.className === 'string' ? e.className : '';
+                const name = `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}${cls ? `.${cls.trim().split(/\s+/).slice(0, 6).join('.')}` : ''}`;
+                return `${name} (${e.scrollWidth} > ${e.clientWidth})`;
+            });
+    });
+}
+
+/**
  * The layout checks every page gets. Soft assertions, so one run reports every kind of
  * failure on the page.
  */
@@ -137,6 +163,7 @@ async function checkLayout(page: Page, opts: { primary?: Locator } = {}) {
     await page.evaluate(async () => { await document.fonts.ready; });
 
     expect.soft(await offscreenControls(page), 'interactive elements outside the viewport').toEqual([]);
+    expect.soft(await sidewaysScrollers(page), 'boxes that scroll sideways outside [data-scroll-x]').toEqual([]);
 
     // Judged before anything has had a chance to scroll the page
     if (opts.primary) await expect.soft(opts.primary, 'primary action fully on screen').toBeInViewport({ ratio: 1 });
@@ -261,7 +288,7 @@ const ROUTES: RouteCase[] = [
     },
     {
         name: 'Assets',
-        fixme: { tablet: 'plan step 2b (page anatomy)', mobile: 'plan step 4 (asset grid)' },
+        fixme: { tablet: 'plan step 2b (page anatomy)', mobile: 'plan step 2b (page anatomy)' },
         // Sorted by name: the seeded photo's name starts with "0", so it comes first
         path: () => '/assets',
         ready: page => expect(page.locator(`img[alt="${displayName(seed.photo)}"]`)).toBeAttached(),

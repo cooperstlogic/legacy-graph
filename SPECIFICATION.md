@@ -586,7 +586,7 @@ Desktop (≥1280)                          Tablet (768–1279)          Mobile (
 |:------|:-----|:------------|
 | `/` | Graph (Dashboard) | Visualization modes (Force Graph / Fan Chart / Pedigree), Section 6.7 |
 | `/people` | People Browse | Searchable/filterable list of all people |
-| `/people/:id` | Person Detail | "Holy Grail" 3-column layout |
+| `/people/:id` | Person Detail | "Holy Grail" layout: 3 columns on desktop (see 6.5.1) |
 | `/stories` | Stories Feed | Blog-feed view of all stories |
 | `/stories/:id` | Story Reader/Editor | Full-page reader with filmstrip; split-pane editor |
 | `/map` | Map View | Interactive world map of geocoded event locations |
@@ -663,7 +663,7 @@ Selecting a command closes the palette and clears the query first. A dialog a co
 
 ### **6.5 The "Holy Grail" Person Detail Page**
 
-A dense, 3-column layout. The most critical view in the application.
+A dense layout: three columns on desktop, fewer on narrower screens (Section 6.5.1). The most critical view in the application.
 
 ```
 ┌──────────────┬──────────────────────┬──────────────┐
