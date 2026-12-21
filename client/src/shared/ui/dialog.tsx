@@ -50,13 +50,12 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
-  onOpenAutoFocus,
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
-  const returnFocus = useReturnFocus(onOpenAutoFocus, onCloseAutoFocus)
+  const { onCloseAutoFocus: returnFocus, probe } = useReturnFocus(onCloseAutoFocus)
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
@@ -67,8 +66,9 @@ function DialogContent({
           className
         )}
         {...props}
-        {...returnFocus}
+        onCloseAutoFocus={returnFocus}
       >
+        {probe}
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close

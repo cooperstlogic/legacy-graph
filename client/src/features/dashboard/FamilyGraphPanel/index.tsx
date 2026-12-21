@@ -13,6 +13,7 @@ import { GitBranch, RefreshCw, Scan, Maximize2, Minimize2, Network, Search, X, C
 import { useUIStore } from '@/shared/store/uiStore';
 import { sexColor } from '@/shared/lib/sexColors';
 import { PageShell } from '@/shared/components/layout/PageShell';
+import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { FocalPersonPicker, type FocalPickerNode } from '@/shared/components/FocalPersonPicker';
 import FanChartPanel from '@/features/dashboard/FanChartPanel';
 import type { FanChartPanelHandle } from '@/features/dashboard/FanChartPanel';
@@ -1113,8 +1114,11 @@ export function FamilyGraphPanel() {
     const linkCount = stableGraphData?.links.length ?? 0;
     const matchCount = matchingIds?.size ?? 0;
 
-    // Find person: force mode only. In the toolbar after the mode switch and the picker (not
-    // PageShell's search, which comes first), so switching modes doesn't move the buttons.
+    // Find person: force mode only. From md up it is a toolbar item after the mode switch and
+    // the picker (not PageShell's search, which comes first), so switching modes doesn't move
+    // the buttons. On phones it is PageShell's search: the full-width row above the chip row,
+    // whose sideways scrolling would clip its results list.
+    const phone = useBreakpoint() === 'mobile';
     const findPerson = dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 ? (
         <div ref={searchRef} className="relative">
             <div className="flex items-center gap-1 h-8 rounded-md border border-input bg-background px-2 ring-offset-background focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
@@ -1131,7 +1135,7 @@ export function FamilyGraphPanel() {
                         else if (e.key === 'Escape') { setSearchFocused(false); setSearchActiveIndex(-1); }
                     }}
                     placeholder="Find person…"
-                    className="w-36 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+                    className="w-36 max-md:w-auto max-md:min-w-0 max-md:flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
                 />
                 {searchQuery && (
                     <>
@@ -1146,7 +1150,7 @@ export function FamilyGraphPanel() {
                 )}
             </div>
             {searchFocused && dropdownNodes.length > 0 && (
-                <div className="absolute right-0 top-full mt-1.5 w-56 z-50 rounded-lg border border-border bg-card shadow-xl overflow-hidden">
+                <div data-testid="find-person-results" className="absolute right-0 top-full mt-1.5 w-56 z-50 rounded-lg border border-border bg-card shadow-xl overflow-hidden">
                     {dropdownNodes.map((node, i) => (
                         <button
                             key={node.id as string}
@@ -1209,7 +1213,7 @@ export function FamilyGraphPanel() {
                 />
             )}
 
-            {findPerson}
+            {!phone && findPerson}
 
             {/* Stats — right-aligned, all modes */}
             {!isLoading && !isError && nodeCount > 0 && (
@@ -1244,7 +1248,7 @@ export function FamilyGraphPanel() {
     );
 
     return (
-        <PageShell title="Graph" toolbar={toolbar} bodyClassName="overflow-clip">
+        <PageShell title="Graph" search={phone ? findPerson : undefined} toolbar={toolbar} bodyClassName="overflow-clip">
             <div ref={panelRef} className="flex flex-col h-full">
                 {/* Canvas */}
                 <div ref={containerRef} className="relative flex-1 overflow-clip min-h-0 min-w-0">

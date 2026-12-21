@@ -143,12 +143,32 @@ test.describe('Page anatomy: toolbar', () => {
         await expect(topBar(page).getByRole('button', { name: 'Everyone' })).toBeVisible();
     });
 
+    test('Graph on a phone: Find person is the full-width search, and its results can be picked', async ({ page }) => {
+        await page.addInitScript(() => localStorage.setItem('dashboard-state-v1', JSON.stringify({ vizMode: 'force' })));
+        await open(page, MOBILE, '/');
+        const find = page.getByTestId('page-toolbar').getByPlaceholder('Find person…');
+        await expect(find).toBeVisible();
+        // In the search row, not at the end of the sideways-scrolling chip row
+        await expect(page.locator('[data-scroll-x]').getByPlaceholder('Find person…')).toHaveCount(0);
+        await find.fill('a');
+        const result = page.getByTestId('find-person-results').getByRole('button').first();
+        await expect(result).toBeVisible();
+        // Not clipped: what is drawn at the result's centre is the result
+        const hit = await result.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        });
+        expect(hit).toBe(true);
+    });
+
     for (const [name, size] of [['desktop', DESKTOP], ['tablet', TABLET]] as const) {
         test(`Graph: the mode buttons stay put when the mode changes (${name})`, async ({ page }) => {
             await page.addInitScript(() => localStorage.setItem('dashboard-state-v1', JSON.stringify({ vizMode: 'force' })));
             await open(page, size, '/');
             // Force mode has the Find person field; the other modes don't
             await expect(topBar(page).getByPlaceholder('Find person…')).toBeVisible();
+            // A web font swapping in between the two measurements would move the buttons
+            await page.evaluate(() => document.fonts.ready);
             const pedigree = topBar(page).getByRole('button', { name: 'Pedigree' });
             const before = (await pedigree.boundingBox())!;
             await topBar(page).getByRole('button', { name: 'Fan Chart' }).click();
@@ -248,5 +268,32 @@ test.describe('Page anatomy: person detail', () => {
         await moreActions(page).click();
         await page.getByRole('menuitem', { name: 'Write a story' }).click();
         await expect(page).toHaveURL(new RegExp(`/stories/new\\?person=${seed.personId}$`));
+    });
+});
+
+test.describe('Page anatomy: focus after a dialog', () => {
+    test('a dialog a palette command opens returns focus to what opened the palette', async ({ page }) => {
+        await open(page, DESKTOP, '/people');
+        const searchButton = topBar(page).getByRole('button', { name: 'Search', exact: true });
+        await searchButton.click();
+        await page.getByRole('group', { name: 'Actions' }).getByRole('option', { name: 'Create Person', exact: true }).click();
+        // Waits for the palette to finish closing: the dialog opens once it has
+        const dialog = page.getByRole('dialog');
+        await expect(dialog).toHaveAccessibleName('Create Person');
+        await expect(dialog.getByRole('textbox').first()).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+        await expect(searchButton).toBeFocused();
+    });
+
+    test('a dialog that navigates leaves focus to the new page, not on its opener', async ({ page }) => {
+        await open(page, DESKTOP, '/people');
+        const searchButton = topBar(page).getByRole('button', { name: 'Search', exact: true });
+        await searchButton.click();
+        await page.getByRole('combobox').fill(seed.personName);
+        await page.getByRole('option', { name: new RegExp(seed.personName) }).first().click();
+        await expect(page).toHaveURL(new RegExp(`/people/${seed.personId}$`));
+        await expectTitle(page, seed.personName);
+        await expect(searchButton).not.toBeFocused();
     });
 });
