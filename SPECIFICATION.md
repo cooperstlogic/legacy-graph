@@ -518,17 +518,17 @@ On a shared instance two people can open the same person or story. Saves must ne
 
 The shell is the same on every page: a left navigation, a top bar, and the page below it. How the navigation shows depends on the width (breakpoints below). Implementation status: being rebuilt in the steps of `docs/responsive-plan.md`. `tests/e2e/responsive.test.ts` checks every page at each width, and pages not yet built to this section are marked `test.fixme` with the step that builds them (see `PROGRESS.md`).
 
-Until those steps land, the responsive parts of this section and of the sections below describe the target, not today's code. Each such passage says "*Target, plan step N*". The full list:
+Until those steps land, the responsive parts of this section and of the sections below describe the target, not today's code. Sections 6.2.1 and 6.2.2 are covered by this table alone; each such passage in a later section also says "*Target, plan step N*". The full list:
 
 | Spec passage | Not built yet | Plan step |
 |---|---|---|
-| 6.2.1, 6.2.2 (frame, navigation, top bar) | `h-dvh` and safe areas, `overflow: clip`, labelled and collapsible desktop rail, mobile drawer with Theme switch, top-bar search button, status indicator, toast position | 2a |
+| 6.2.1, 6.2.2 (breakpoints, frame, navigation, top bar) | `useBreakpoint()` and the single breakpoint set (today some components also use `sm:`/`lg:` and `Sidebar.tsx` reads `window.innerWidth`), `h-dvh` and safe areas, `overflow: clip`, labelled and collapsible desktop rail, nav links named by their label (`aria-label`), mobile drawer with Theme switch, a top bar that grows (`min-h-14`; today a fixed `h-14`), top-bar search button, status indicator, toast position | 2a |
 | 6.3.2 `StatusDot` | its use in the navigation's status indicator | 2a |
 | 6.4 Command Palette | the Cmd/Ctrl+K hotkey and the top-bar search button (2a); the mobile palette anchored to the top with a 16 px input (5) | 2a, 5 |
 | 6.8.2 Settings | the Account section with Sign out | 2a |
 | 6.12 Sidebar Dirty Indicator | the branch shown as text next to the Settings label, and the indicator in the drawer | 2a |
 | 6.2.2 Page anatomy, 6.9.2, 6.9.3, 6.10 toolbar, 6.11 `MapToolbar` | `PageShell` title, back, primary and secondary actions and toolbar row on every page (today pages fill the top bar through `TopBarActions`); the story filmstrip marked `data-scroll-x` | 2b |
-| 6.5.1 Panel Behavior | tabs on mobile, two columns plus a Context drawer on tablet, collapsible columns on desktop | 3 |
+| 6.2.2 App frame (tab lists), 6.5.1 Panel Behavior | tab lists that scroll sideways (`data-scroll-x`); tabs on mobile, two columns plus a Context drawer on tablet, collapsible columns on desktop | 3 |
 | 6.6 People (Responsive), 6.10 grid | card rows on mobile, fewer columns on tablet; 2/3/4–6 asset grid columns | 4 |
 | 6.2.2 Touch rules (inputs, dialogs), 6.9.3 mobile footer, 6.10 lightbox | 16 px inputs, dialogs as bottom sheets, the story editor's Save/Discard footer on mobile, the stacked lightbox | 5 |
 | 6.7 Dashboard toolbar, 6.11 Mobile | mode switch and pickers in the toolbar row (icon-only chips on mobile); the map drawer at `40dvh` with safe-area insets (today `h-[40vh]`) and the slider's safe-area offset | 6 |
@@ -645,7 +645,7 @@ Import and customize these shadcn/ui primitives:
 
 The primary navigation and search tool. Built early — it drives all navigation and forces real search latency testing against the paginated `/api/search` endpoint.
 
-- **Trigger**: Global hotkeys `/` (ignored while typing in a text field or editor) and `Cmd+K` / `Ctrl+K` (works everywhere, including text fields; target, built in `docs/responsive-plan.md` step 2a: only `/` is bound today), or the **search button in the Top Bar**, present at every width (Section 6.2.2), and the **Search** item in the navigation. On mobile the palette opens anchored to the top of the screen, so the on-screen keyboard doesn't cover it, and its input is at least 16 px.
+- **Trigger**: Global hotkeys `/` (ignored while typing in a text field or editor) and `Cmd+K` / `Ctrl+K` (works everywhere, including text fields; *Target, plan step 2a*: only `/` is bound today), or the **search button in the Top Bar**, present at every width (Section 6.2.2; *Target, plan step 2a*), and the **Search** item in the navigation. On mobile the palette opens anchored to the top of the screen, so the on-screen keyboard doesn't cover it, and its input is at least 16 px (*Target, plan step 5*).
 - **Foundation**: shadcn/ui `Command` component (wraps `cmdk` library).
 - **Behavior**:
   1. On open: Focus input, show recent/suggested items and static Commands list.
@@ -843,7 +843,7 @@ There is no separate import page: the import is in Settings → Data, and `/impo
 - **Git Status, History Log, Snapshots**: see 6.12. Snapshots are created there ("New Snapshot" → `POST /system/snapshot`).
 - **Cache Management** (admins): "Force Rebuild" button → a confirmation dialog (an alert dialog titled "Rebuild the graph from the data files?", saying every person and story is read again, the search index is rebuilt and the app is unavailable until it finishes; buttons **Cancel**, focused, and **Rebuild**) → `POST /system/rebuild`. The server replies once the graph has been rehydrated: the button shows "Rebuilding…" and stays disabled until the request settles, then a toast says "Graph rebuilt" (or that it failed). A Force Rebuild asked for while one is running, from here or the Command Palette, is ignored. (`client/src/shared/components/ForceRebuildDialog.tsx` and `client/src/shared/lib/useForceRebuild.ts`, shared with the Command Palette, §6.4.)
 - **Data → Export GEDCOM** (every signed-in user; hidden for guests, who don't see Settings): "Download GEDCOM" fetches `GET /api/export/gedcom` and saves the file under the name in `Content-Disposition`. The note under it says the file includes private people. A failed export shows a toast (`503` while loading: "The tree is still loading. Try again in a moment."). The Command Palette's **Export GEDCOM** action does the same (`downloadGedcom`, `client/src/shared/api/gedcom.ts`).
-- **Account** (when a login is configured): the signed-in username and role, and a **Sign out** button (the same action as Sign out in the navigation, Section 6.2.2; target, built in `docs/responsive-plan.md` step 2a: Sign out is only in the navigation today). Guests have no Settings nav item and see only "Sign in to see settings" on the page (Section 6.14); they sign in from the navigation.
+- **Account** (when a login is configured): the signed-in username and role, and a **Sign out** button (the same action as Sign out in the navigation, Section 6.2.2; *Target, plan step 2a*: Sign out is only in the navigation today). Guests have no Settings nav item and see only "Sign in to see settings" on the page (Section 6.14); they sign in from the navigation.
 
 ### **6.9 Stories Pages** *(implemented — Phase 5.1)*
 
@@ -870,7 +870,7 @@ Clean reading experience for a single story.
 - **Layout**: Centered column (max 720px), wide margins. Typography: `Merriweather` serif.
 - **Header**: Title, date range, tagged places, tagged people as `PersonChip` row (from `people` frontmatter, auto-populated from @mentions on save).
 - **Body**: Rendered by `MilkdownEditor` in `readOnly` mode (same component used for edit mode — keeps view/edit parity). `@N_xxx` mentions are decorated as inline chips with person's display name and HoverCard preview, via ProseMirror `Decoration.inline` + CSS `::before`.
-- **Filmstrip**: Horizontal scrollable strip of all story assets at the bottom, marked `data-scroll-x` so it scrolls inside itself (Section 6.2.2). Each image: square thumbnail, `object-cover`. Click → lightbox (full `object-contain`).
+- **Filmstrip**: Horizontal scrollable strip of all story assets at the bottom, marked `data-scroll-x` so it scrolls inside itself (Section 6.2.2; *Target, plan step 2b*). Each image: square thumbnail, `object-cover`. Click → lightbox (full `object-contain`).
 - **Edit Button**: "Edit Story" is the page's primary action (Section 6.2.2) → switches to editor mode (same URL, `?mode=edit`). **Delete** is a secondary action.
 - *Target, plan step 2b*: the header actions and back link below move into `PageShell`, and the filmstrip is marked `data-scroll-x` (Section 6.2.2).
 - **Back link**: `← Stories` before the title in the top bar (`PageShell` `back`) navigates back to the feed (restoring persisted filter/sort); the top bar title is the story's title, truncated. There is no second breadcrumb bar under the top bar.
