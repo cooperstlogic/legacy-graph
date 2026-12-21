@@ -1,6 +1,6 @@
 # Responsive & consistent-navigation plan
 
-Status: proposal (2026-12-20), revised after an independent review. Findings come from a doc
+Status: accepted (2026-12-20), revised after an independent review; §5 decided the same day (step 1). Findings come from a doc
 audit plus hands-on passes with synthetic data (`generate:synthetic-data --count 150
 --stories 12`) at 390×844 (phone), 820×1180 (tablet) and 1920×1080 (wide desktop).
 
@@ -255,7 +255,7 @@ keyboard doesn't cover it.
      toolbar row, maxWidth); migrate Graph, Map, People, Person, Stories, Story, Assets,
      Search, Settings; remove `TopBarActions` and the `topbar` prop. The story header row
      moves into `PageShell` here (`back`, `primaryAction` Edit/Save, `secondaryActions`
-     Delete/Discard). Closes P0-1, P0-5, P2-14.
+     Delete/Discard), and the story filmstrip gets `data-scroll-x`. Closes P0-1, P0-5, P2-14.
 3. **Person detail.** `<md`: single column with tabs (Profile · Timeline · Media · Notebook ·
    More); `md–xl`: identity + timeline, context in a bottom sheet/drawer; `≥xl`: today's
    three resizable panels, now collapsible with state saved in `uiStore` (§6.5.1).
@@ -285,7 +285,7 @@ on.
 
 ---
 
-## 5. Decisions needed
+## 5. Decisions (decided 2026-12-20: every recommendation below was taken)
 
 - **Desktop sidebar:** add labels at ≥1280 (spec §6.2.2), or keep icon-only and change the
   spec (§6.12)? Recommendation: labels, collapsible.
