@@ -169,6 +169,39 @@ test.describe('App shell: navigation', () => {
         await expect(drawer(page)).toBeVisible();
     });
 
+    test('widening the window past md closes the drawer, and it stays closed back at phone width', async ({ page }) => {
+        await open(page, MOBILE, '/settings');
+        await menuButton(page).click();
+        await expect(drawer(page)).toBeVisible();
+
+        await page.setViewportSize(TABLET);
+        await expect(drawer(page)).toHaveCount(0);
+        await expect(mainNav(page)).toBeVisible();
+
+        await page.setViewportSize(MOBILE);
+        await expect(drawer(page)).toHaveCount(0);
+        // No backdrop left over the page: the menu button takes a click
+        await menuButton(page).click({ trial: true });
+        await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    test('with a larger default font size the navigation switches where the CSS does', async ({ page }) => {
+        // Tailwind's md and xl are 48rem and 80rem: at a 20 px default font size, 960 and 1600 px
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Page.setFontSizes', { fontSizes: { standard: 20 } });
+        const logo = topBar(page).getByRole('img', { name: 'LegacyGraph' });   // hidden below md
+
+        await open(page, { width: 900, height: 900 }, '/settings');
+        await expect(menuButton(page)).toBeVisible();
+        await expect(logo).toBeHidden();
+
+        await page.setViewportSize({ width: 1400, height: 900 });
+        await expect(menuButton(page)).toHaveCount(0);
+        await expect(logo).toBeVisible();
+        // Tablet (below xl): the icon rail, no labels
+        await expect(mainNav(page).getByRole('link', { name: 'People', exact: true })).not.toContainText('People');
+    });
+
     test('the window crossing a breakpoint swaps the navigation\'s form', async ({ page }) => {
         await open(page, DESKTOP, '/settings');
         await expect(mainNav(page).getByRole('link', { name: 'People', exact: true })).toContainText('People');
@@ -213,6 +246,29 @@ test.describe('App shell: status and Settings entry', () => {
         } finally {
             await request.delete(`/api/people/${id}`);
         }
+    });
+
+    test('the status indicator turns red when the server stops answering, and back when it returns', async ({ page }) => {
+        // The status is polled every 30 s once ready: the test drives the clock
+        await page.clock.install();
+        await open(page, DESKTOP, '/settings');
+        const status = mainNav(page).getByRole('status');
+        await expect(status.getByRole('img', { name: 'Ready' })).toBeVisible();
+
+        // Each failed request schedules the query's next retry (1 s, 2 s, 4 s) only once it has
+        // failed, so time is moved on in steps until the state shows
+        const stepUntil = (text: string) => expect.poll(async () => {
+            await page.clock.runFor(5_000);
+            return status.textContent();
+        }, { timeout: 30_000 }).toContain(text);
+
+        await page.route('**/api/system/status', route => route.abort('connectionrefused'));
+        await stepUntil('Offline');
+        await expect(status.locator('[data-state="error"]')).toBeVisible();
+
+        await page.unroute('**/api/system/status');
+        await stepUntil('people');
+        await expect(status.getByRole('img', { name: 'Ready' })).toBeVisible();
     });
 
     test('tablet: the status indicator is a dot whose name and tooltip give the state and count', async ({ page, request }) => {

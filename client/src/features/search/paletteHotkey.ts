@@ -12,6 +12,8 @@ function inTextField(target: HTMLElement | null): boolean {
  * editors, and Cmd+K / Ctrl+K everywhere.
  */
 export function isPaletteHotkey(e: KeyboardEvent): boolean {
+    // Autofill sends keydown events with no key
+    if (typeof e.key !== 'string') return false;
     const mod = e.metaKey || e.ctrlKey;
     if (e.key.toLowerCase() === 'k') return mod && !e.shiftKey && !e.altKey;
     if (e.key === '/') return !mod && !e.altKey && !inTextField(e.target as HTMLElement | null);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { navStatus } from './navStatus';
+import { navStatus, systemStatusPollMs } from './navStatus';
 
 describe('navStatus (SPECIFICATION.md §6.2.2 System status indicator)', () => {
     it('is ready, with the people count, once the graph has loaded', () => {
@@ -21,5 +21,13 @@ describe('navStatus (SPECIFICATION.md §6.2.2 System status indicator)', () => {
     it('is an error when the status cannot be fetched', () => {
         expect(navStatus({ isError: true }, 10)).toEqual({ state: 'error', label: 'Offline', count: null });
         expect(navStatus({ isError: true, hydrationState: 'ready' }, 10).state).toBe('error');
+    });
+});
+
+describe('systemStatusPollMs', () => {
+    it('polls every second while loading, and every 30 s once ready, so a lost server or a rebuild shows', () => {
+        expect(systemStatusPollMs(undefined)).toBe(1_000);
+        expect(systemStatusPollMs({ hydrationState: 'loading' })).toBe(1_000);
+        expect(systemStatusPollMs({ hydrationState: 'ready' })).toBe(30_000);
     });
 });

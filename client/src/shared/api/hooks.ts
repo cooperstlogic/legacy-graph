@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { systemStatusPollMs } from '@/shared/lib/navStatus';
 import { isPrivatePlaceholder } from '@/shared/lib/privacy';
 import { ApiError } from './errors';
 import { peopleApi } from './people';
@@ -131,10 +132,7 @@ export const useSystemStatus = () => {
     return useQuery({
         queryKey: ['systemStatus'],
         queryFn: () => apiFetch<SystemStatus>('/system/status'),
-        refetchInterval: (query) => {
-            const stateData = query.state.data as SystemStatus | undefined;
-            return stateData?.hydrationState === 'ready' ? false : 1000;
-        }
+        refetchInterval: (query) => systemStatusPollMs(query.state.data),
     });
 };
 

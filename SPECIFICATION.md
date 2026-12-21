@@ -546,7 +546,7 @@ Desktop (≥1280)                          Tablet (768–1279)          Mobile (
  labelled rail (collapsible)              icon rail + tooltips        ☰ opens the nav drawer
 ```
 
-- **Breakpoints** (one set for the whole client, exposed by a `useBreakpoint()` hook (`client/src/shared/lib/breakpoint.ts`, which reads the same `md` and `xl` media queries as Tailwind) and Tailwind's `md`/`xl`; no other viewport widths are used, so no `sm:`, `lg:` or `2xl:` variants and no `window.innerWidth` checks):
+- **Breakpoints** (one set for the whole client, exposed by a `useBreakpoint()` hook (`client/src/shared/lib/breakpoint.ts`, which reads the same media queries as Tailwind v4's `md` and `xl`, `48rem` and `80rem`, so the two agree at any default font size) and Tailwind's `md`/`xl`; no other viewport widths are used, so no `sm:`, `lg:` or `2xl:` variants and no breakpoints in script (`window.innerWidth` comparisons); the widths below are at the default 16 px font size):
   - **mobile** `<768px` (below `md`)
   - **tablet** `768–1279px` (`md` up to `xl`)
   - **desktop** `≥1280px` (`xl` and up)
@@ -562,7 +562,7 @@ Desktop (≥1280)                          Tablet (768–1279)          Mobile (
   - Every nav item has an accessible name equal to its label (`aria-label` on icon-only forms), so screen readers and `getByRole('link', { name })` find it.
   - **Settings entry** additionally shows an amber dot badge while the repository is dirty or has pending writes (`dirty || hasPending` from `GET /api/system/git-status`), and, once the repository has a commit, the current Git branch (muted monospace, max 16 chars): in its tooltip on the icon rail, as muted text next to the label where labels show. See Section 6.12.
   - **Sign out** shows the username next to its label where labels show, and in its tooltip on the icon rail.
-  - **System status indicator** at the foot of the navigation (`role="status"`): a `StatusDot` for `hydrationState` from `GET /api/system/status` (green "Ready"; amber "Connecting…" or "Loading"; red "Offline" when the status can't be fetched), with the people count once ready ("162 people", "1 person"; `totalPeople` from `GET /api/stats`, which leaves out what a guest may not see, so not the status's `nodeCount`, which counts stories too; refreshed after every write, like the git status). On the icon rail it shows the dot only, with the state and count in its tooltip and accessible name ("Ready, 162 people").
+  - **System status indicator** at the foot of the navigation (`role="status"`): a `StatusDot` for `hydrationState` from `GET /api/system/status`, polled every second while loading and every 30 s once ready (green "Ready"; amber "Connecting…" or "Loading"; red "Offline" when the status can't be fetched), with the people count once ready ("162 people", "1 person"; `totalPeople` from `GET /api/stats`, which leaves out what a guest may not see, so not the status's `nodeCount`, which counts stories too; refreshed after every write, like the git status). On the icon rail it shows the dot only, with the state and count in its tooltip and accessible name ("Ready, 162 people").
 - **Top Bar** (one row, `min-h-14`, grows rather than overflows):
   - Mobile menu button (mobile only), the app logo (from `md` up), then the optional **back link** and the page **title** (from `PageShell`, below; one source, so pages render no second H1 under it).
   - The page's **toolbar** (≥`md` only; on mobile it is a row of its own, below), **primary action** and **secondary actions**.
@@ -635,7 +635,7 @@ Import and customize these shadcn/ui primitives:
 | `EventCard` | Timeline item for a life event. Shows event type icon, date, location, description. Expand for details. Click to edit (inline or modal). |
 | `StoryCard` | Timeline item for a story mention. Shows title, excerpt, mentioned persons. Click → expand/navigate. |
 | `GapIndicator` | Visual break in timeline showing the year gap (e.g., "—— 15 years ——"). |
-| `StatusDot` | Colored indicator: green (ready), amber (loading), red (error), with an accessible name stating the state. Used in the navigation's system status indicator (Section 6.2.2). |
+| `StatusDot` | Colored indicator: green (ready), amber (loading), red (error), with an accessible name stating the state (decorative where text beside it already says the state). Used in the navigation's system status indicator (Section 6.2.2). |
 | `HydrationProgress` | Full-screen overlay on boot. Connects to SSE stream, shows progress bar with phase/percent/node count. Fades out when `hydrationState === "ready"`. |
 
 ### **6.4 Command Palette (`/`, Cmd+K)**

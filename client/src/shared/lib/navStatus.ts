@@ -25,3 +25,10 @@ export function navStatus(
     }
     return { state: 'loading', label: 'Loading', count: null };
 }
+
+/** How often to fetch GET /api/system/status: every second while the graph loads, every 30 s
+ *  once ready, so the indicator turns red when the server goes away and amber during a rebuild
+ *  (and the hydration overlay sees a rebuild started elsewhere). */
+export function systemStatusPollMs(status: { hydrationState?: string } | undefined): number {
+    return status?.hydrationState === 'ready' ? 30_000 : 1_000;
+}

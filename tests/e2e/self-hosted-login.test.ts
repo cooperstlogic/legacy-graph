@@ -62,5 +62,9 @@ test.describe('Self-hosted instance with login', () => {
         await context.clearCookies();
         await page.evaluate(() => document.querySelector<HTMLAnchorElement>('a[href="/people"]')?.click());
         await expect(page.getByRole('heading', { name: 'Sign in to LegacyGraph' })).toBeVisible();
+        // Whichever request met it, the gate holds: opening a page shows the login page, not the page
+        await page.goto('/people');
+        await expect(page.getByRole('heading', { name: 'Sign in to LegacyGraph' })).toBeVisible();
+        await expect(page.getByText('Graph Parent')).toHaveCount(0);
     });
 });

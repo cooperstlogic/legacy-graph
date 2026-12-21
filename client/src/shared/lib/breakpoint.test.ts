@@ -1,32 +1,14 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { BREAKPOINT_QUERIES, breakpointForWidth, currentBreakpoint, subscribeBreakpoint } from './breakpoint';
+import { BREAKPOINT_QUERIES, currentBreakpoint, subscribeBreakpoint } from './breakpoint';
 
-describe('breakpointForWidth (SPECIFICATION.md §6.2.2 Breakpoints)', () => {
-    it('is mobile below 768 px', () => {
-        expect(breakpointForWidth(0)).toBe('mobile');
-        expect(breakpointForWidth(390)).toBe('mobile');
-        expect(breakpointForWidth(767)).toBe('mobile');
-    });
-
-    it('is tablet from 768 to 1279 px', () => {
-        expect(breakpointForWidth(768)).toBe('tablet');
-        expect(breakpointForWidth(820)).toBe('tablet');
-        expect(breakpointForWidth(1279)).toBe('tablet');
-    });
-
-    it('is desktop from 1280 px', () => {
-        expect(breakpointForWidth(1280)).toBe('desktop');
-        expect(breakpointForWidth(1920)).toBe('desktop');
-    });
-});
-
-/** A matchMedia whose matches follow a width the test sets. */
-function fakeMatchMedia(width: { value: number }) {
+/** A matchMedia whose matches follow a width the test sets, with media-query rem at the
+ *  browser's default font size (16 px unless given). */
+function fakeMatchMedia(width: { value: number }, remPx = 16) {
     /** One entry per (query, listener) subscription. */
     const listeners = new Set<string>();
     const callbacks = new Map<string, () => void>();
     const matchMedia = vi.fn((query: string) => {
-        const min = Number(/min-width:\s*(\d+)px/.exec(query)?.[1]);
+        const min = Number(/min-width:\s*(\d+)rem/.exec(query)?.[1]) * remPx;
         return {
             get matches() { return width.value >= min; },
             addEventListener: (_: string, l: () => void) => { listeners.add(query); callbacks.set(query, l); },
@@ -39,19 +21,29 @@ function fakeMatchMedia(width: { value: number }) {
 describe('currentBreakpoint and subscribeBreakpoint (useBreakpoint)', () => {
     afterEach(() => vi.unstubAllGlobals());
 
-    it('uses the md and xl media queries, no other widths', () => {
-        expect(BREAKPOINT_QUERIES).toEqual({ md: '(min-width: 768px)', xl: '(min-width: 1280px)' });
+    it("uses Tailwind v4's md and xl media queries (48rem, 80rem), no other widths", () => {
+        // rem, not px: media-query rem follows the browser's default font size, as Tailwind's
+        // md and xl do, so the hook and the CSS switch at the same width
+        expect(BREAKPOINT_QUERIES).toEqual({ md: '(min-width: 48rem)', xl: '(min-width: 80rem)' });
     });
 
-    it('reads the breakpoint from the media queries', () => {
+    it('is mobile below 768 px, tablet from 768 px, desktop from 1280 px (16 px default font)', () => {
         const width = { value: 390 };
         const { matchMedia } = fakeMatchMedia(width);
         vi.stubGlobal('window', { matchMedia });
+        for (const [w, bp] of [[390, 'mobile'], [767, 'mobile'], [768, 'tablet'], [1279, 'tablet'], [1280, 'desktop'], [1920, 'desktop']] as const) {
+            width.value = w;
+            expect(currentBreakpoint(), `${w} px`).toBe(bp);
+        }
+    });
+
+    it('moves with a larger default font size, as the CSS does', () => {
+        const width = { value: 900 };
+        const { matchMedia } = fakeMatchMedia(width, 20);   // md 960 px, xl 1600 px
+        vi.stubGlobal('window', { matchMedia });
         expect(currentBreakpoint()).toBe('mobile');
-        width.value = 900;
-        expect(currentBreakpoint()).toBe('tablet');
         width.value = 1400;
-        expect(currentBreakpoint()).toBe('desktop');
+        expect(currentBreakpoint()).toBe('tablet');
     });
 
     it('is desktop where there is no window (no media queries to ask)', () => {

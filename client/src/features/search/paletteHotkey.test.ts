@@ -44,4 +44,10 @@ describe('isPaletteHotkey (SPECIFICATION.md §6.4 Trigger)', () => {
         expect(isPaletteHotkey(key({ key: '/', metaKey: true }))).toBe(false);
         expect(isPaletteHotkey(key({ key: '/', ctrlKey: true }))).toBe(false);
     });
+
+    it('ignores keydown events with no key (browser autofill sends them)', () => {
+        const autofill = key({ key: undefined as unknown as string });
+        expect(() => isPaletteHotkey(autofill)).not.toThrow();
+        expect(isPaletteHotkey(autofill)).toBe(false);
+    });
 });

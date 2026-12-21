@@ -98,6 +98,31 @@ test.describe('Guest mode', () => {
         await expect(actions.getByRole('option')).toHaveText(['Switch Theme', 'View Map', 'View Assets']);
     });
 
+    test("a guest's navigation offers Sign in and no Settings, in every form (§6.2.2)", async ({ browser, page }) => {
+        await setGuestAccess(browser, true);
+        const nav = page.getByRole('navigation', { name: 'Main' });
+
+        // Desktop's labelled rail, then the tablet's icon rail
+        for (const size of [{ width: 1440, height: 900 }, { width: 820, height: 1180 }]) {
+            await page.setViewportSize(size);
+            await page.goto('/people');
+            await expect(nav.getByRole('button', { name: 'Sign in' })).toBeVisible();
+            await expect(nav.getByRole('link', { name: /^Settings/ })).toHaveCount(0);
+            await expect(nav.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
+        }
+
+        // The phone's drawer: Sign in closes it and opens the login page
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.getByRole('button', { name: 'Open navigation' }).click();
+        const drawer = page.getByRole('dialog', { name: 'Navigation' });
+        await expect(drawer.getByRole('link', { name: /^Settings/ })).toHaveCount(0);
+        await drawer.getByRole('button', { name: 'Sign in' }).click();
+        await expect(page.getByRole('heading', { name: 'Sign in to LegacyGraph' })).toBeVisible();
+        await page.getByRole('button', { name: 'Continue as guest' }).click();
+        await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+    });
+
     test('signed-in users still see the private person, marked private', async ({ browser, page }) => {
         await setGuestAccess(browser, true);
         await setChildPrivate(browser, true);

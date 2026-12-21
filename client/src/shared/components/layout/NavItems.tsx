@@ -204,7 +204,8 @@ export function NavStatus({ form }: { form: NavForm }) {
     }
     return (
         <div role="status" className="flex min-w-0 items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
-            <StatusDot state={state} label={label} />
+            {/* Named by the state only beside a count; otherwise the text says the state */}
+            <StatusDot state={state} label={count ? label : undefined} />
             <span className="truncate">{count ?? label}</span>
         </div>
     );
