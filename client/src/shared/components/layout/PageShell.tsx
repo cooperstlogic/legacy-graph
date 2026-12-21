@@ -1,13 +1,49 @@
 import type { ReactNode, Ref } from 'react';
+import { Link } from '@tanstack/react-router';
+import { ArrowLeft, MoreHorizontal, type LucideIcon } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
-import { TopBarActions } from './TopBarSlotContext';
+import { useBreakpoint } from '@/shared/lib/breakpoint';
+import { Button } from '@/shared/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu';
+import { TopBarSlotPortal } from './TopBarSlot';
+import { TOP_BAR_TITLE_CLASS } from './topBarStyles';
+
+/** A page action: the primary action, or one of the secondary actions. */
+export interface PageAction {
+    /** The visible label, and the accessible name where only the icon shows. */
+    label: string;
+    icon: LucideIcon;
+    onClick: () => void;
+    disabled?: boolean;
+    /** Styled as destructive (Delete). */
+    destructive?: boolean;
+}
+
+/** The page body's width on wide screens: 720 px, ~1400 px, or the whole width. */
+export type PageMaxWidth = 'reading' | 'content' | 'full';
+
+const MAX_WIDTH_CLASS: Record<Exclude<PageMaxWidth, 'full'>, string> = {
+    reading: 'max-w-[720px]',
+    content: 'max-w-[1400px]',
+};
 
 interface PageShellProps {
-    /** Slotted into the app topbar via TopBarActions portal. */
-    topbar?: ReactNode;
-    /** Rendered inline above the body — for pages that need a local nav bar (e.g. a breadcrumb row). */
-    header?: ReactNode;
-    /** Applied to the scrollable body region. Defaults to "flex-1 overflow-auto". */
+    /** The top bar title: the page's one h1. */
+    title: string;
+    /** A link back to the parent page, before the title (Story → Stories, Person → People). */
+    back?: { label: string; to: '/stories' | '/people' };
+    /** One button, always visible; icon-only on phones. */
+    primaryAction?: PageAction;
+    /** Next to the primary action from md up; in a "⋯" menu on phones. */
+    secondaryActions?: PageAction[];
+    /** The page's search field. In the top bar from md up; full width in the toolbar row on phones. */
+    search?: ReactNode;
+    /** Filters, sorts, mode switches, summaries. In the top bar from md up (wrapping); a chip
+     *  row that scrolls sideways inside itself on phones. */
+    toolbar?: ReactNode;
+    /** The body's width on wide screens. Default 'full'. */
+    maxWidth?: PageMaxWidth;
+    /** Applied to the body region, which scrolls by default ("flex-1 overflow-auto"). */
     bodyClassName?: string;
     /** Forwarded to the body div — e.g. when a virtualizer needs the scroll container. */
     bodyRef?: Ref<HTMLDivElement>;
@@ -17,17 +53,105 @@ interface PageShellProps {
 }
 
 /**
- * Standard page structure: optional topbar slot, optional inline header,
- * scrollable body, and an overlay layer for modals. Keeps the boilerplate
- * wrapper div + flex/overflow classes out of individual page components.
+ * Every page's frame (SPECIFICATION.md §6.2.2 Page anatomy). It owns the page's part of the
+ * top bar (back link, title, toolbar, primary and secondary actions), the phone's toolbar row
+ * below it, and the body at its max width, with an overlay layer for modals.
  */
-export function PageShell({ topbar, header, bodyClassName, bodyRef, children, overlays }: PageShellProps) {
+export function PageShell({
+    title, back, primaryAction, secondaryActions = [], search, toolbar, maxWidth = 'full',
+    bodyClassName, bodyRef, children, overlays,
+}: PageShellProps) {
+    const mobile = useBreakpoint() === 'mobile';
+
     return (
-        <div className="flex flex-col h-full overflow-clip">
-            {topbar && <TopBarActions>{topbar}</TopBarActions>}
-            {header}
-            <div ref={bodyRef} className={cn('flex-1 overflow-auto', bodyClassName)}>
-                {children}
+        <div className="flex h-full min-h-0 flex-col overflow-clip">
+            <TopBarSlotPortal>
+                {back && (
+                    <Link
+                        to={back.to}
+                        aria-label={`Back to ${back.label}`}
+                        className="-ml-1 inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    >
+                        <ArrowLeft className="h-4 w-4" />
+                        {!mobile && back.label}
+                    </Link>
+                )}
+                <h1 className={TOP_BAR_TITLE_CLASS} title={title}>{title}</h1>
+                {!mobile && (
+                    // Also the spacer that keeps the actions at the right end
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        {search}
+                        {toolbar}
+                    </div>
+                )}
+                {!mobile && secondaryActions.map(action => (
+                    <Button
+                        key={action.label}
+                        variant="ghost"
+                        size="sm"
+                        className={cn('shrink-0 text-muted-foreground', action.destructive && 'hover:text-destructive')}
+                        onClick={action.onClick}
+                        disabled={action.disabled}
+                    >
+                        <action.icon className="h-3.5 w-3.5" />
+                        {action.label}
+                    </Button>
+                ))}
+                {primaryAction && (
+                    <Button
+                        size={mobile ? 'icon' : 'sm'}
+                        className="shrink-0"
+                        onClick={primaryAction.onClick}
+                        disabled={primaryAction.disabled}
+                        aria-label={mobile ? primaryAction.label : undefined}
+                    >
+                        <primaryAction.icon className="h-4 w-4" />
+                        {!mobile && primaryAction.label}
+                    </Button>
+                )}
+                {mobile && secondaryActions.length > 0 && (
+                    // Not modal: an action that opens a dialog would otherwise contend with the menu for focus
+                    <DropdownMenu modal={false}>
+                        <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon" className="shrink-0" aria-label="More actions">
+                                <MoreHorizontal className="h-5 w-5" />
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                            {secondaryActions.map(action => (
+                                <DropdownMenuItem
+                                    key={action.label}
+                                    variant={action.destructive ? 'destructive' : 'default'}
+                                    onSelect={action.onClick}
+                                    disabled={action.disabled}
+                                >
+                                    <action.icon />
+                                    {action.label}
+                                </DropdownMenuItem>
+                            ))}
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                )}
+            </TopBarSlotPortal>
+
+            {mobile && (search || toolbar) && (
+                <div data-testid="page-toolbar" className="flex shrink-0 flex-col gap-2 border-b border-border bg-background py-2">
+                    {/* Full width: the fields' own max widths are for the top bar */}
+                    {search && <div className="flex px-3 *:max-w-none *:flex-1">{search}</div>}
+                    {toolbar && (
+                        <div data-scroll-x className="flex items-center gap-2 overflow-x-auto px-3 *:shrink-0">
+                            {toolbar}
+                        </div>
+                    )}
+                </div>
+            )}
+
+            <div ref={bodyRef} data-testid="page-body" className={cn('min-h-0 flex-1 overflow-auto', bodyClassName)}>
+                {maxWidth === 'full' ? children : (
+                    <div data-testid="page-body-column" className={cn('mx-auto w-full', MAX_WIDTH_CLASS[maxWidth])}>
+                        {children}
+                    </div>
+                )}
             </div>
             {overlays}
         </div>

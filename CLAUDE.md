@@ -108,8 +108,10 @@ client/src/
                  from features/: index, people/, stories/, assets,
                  search, import, settings. Route-level data loading
                  and layout composition only.
-  features/      Feature-scoped pages, components, and state. Pages
-                 render into shared PageShell for consistent layout.
+  features/      Feature-scoped pages, components, and state. Every
+                 page renders through shared PageShell (title, back,
+                 primary/secondary actions, search, toolbar, maxWidth),
+                 which owns the top bar's content (SPEC §6.2.2).
     auth/        LoginPage, AuthGate (session check, 401 → login)
     assets/      AssetsPage + components/ (AssetLightbox,
                  AssetPickerDialog, AssetSearchBar, BulkUploadDialog)
@@ -131,7 +133,7 @@ client/src/
                  HydrationProgress, ErrorFallback, GlobalNotFound,
                  StatusDot, MilkdownEditor/, SmartDateInput, and
                  layout/ (Sidebar, MobileNav, NavItems, TopBar, PageShell,
-                 TopBarSlotContext)
+                 TopBarSlot: private to TopBar and PageShell)
     lib/         assets, avatarCrop, breakpoint (useBreakpoint), cn,
                  names, navStatus, places, sexColors
     store/       uiStore (Zustand, app-wide UI state)

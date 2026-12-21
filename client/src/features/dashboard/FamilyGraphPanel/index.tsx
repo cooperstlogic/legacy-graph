@@ -12,7 +12,7 @@ import { Skeleton } from '@/shared/ui/skeleton';
 import { GitBranch, RefreshCw, Scan, Maximize2, Minimize2, Network, Search, X, CircleDot } from 'lucide-react';
 import { useUIStore } from '@/shared/store/uiStore';
 import { sexColor } from '@/shared/lib/sexColors';
-import { TopBarActions } from '@/shared/components/layout/TopBarSlotContext';
+import { PageShell } from '@/shared/components/layout/PageShell';
 import { FocalPersonPicker, type FocalPickerNode } from '@/shared/components/FocalPersonPicker';
 import FanChartPanel from '@/features/dashboard/FanChartPanel';
 import type { FanChartPanelHandle } from '@/features/dashboard/FanChartPanel';
@@ -1113,307 +1113,309 @@ export function FamilyGraphPanel() {
     const linkCount = stableGraphData?.links.length ?? 0;
     const matchCount = matchingIds?.size ?? 0;
 
-    return (
-        <div ref={panelRef} className="flex flex-col h-full">
-            <TopBarActions>
-                <div className="w-px h-5 bg-border shrink-0 mx-1" />
-
-                {/* Visualization mode toggle — icons + text labels */}
-                <div className="flex gap-1 shrink-0">
-                    {(
-                        [
-                            ['force', GitBranch, 'Force Graph'],
-                            ['fan', CircleDot, 'Fan Chart'],
-                            ['pedigree', Network, 'Pedigree'],
-                        ] as const
-                    ).map(([mode, Icon, label]) => (
+    // Find person: force mode only
+    const search = dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 ? (
+        <div ref={searchRef} className="relative">
+            <div className="flex items-center gap-1 h-8 rounded-md border border-input bg-background px-2 ring-offset-background focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
+                <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => { setSearchQuery(e.target.value); setSearchActiveIndex(-1); }}
+                    onFocus={() => setSearchFocused(true)}
+                    onKeyDown={(e) => {
+                        if (e.key === 'ArrowDown') { e.preventDefault(); setSearchActiveIndex(i => Math.min(i + 1, dropdownNodes.length - 1)); }
+                        else if (e.key === 'ArrowUp') { e.preventDefault(); setSearchActiveIndex(i => Math.max(i - 1, 0)); }
+                        else if (e.key === 'Enter' && searchActiveIndex >= 0) { e.preventDefault(); focusNode(dropdownNodes[searchActiveIndex]); }
+                        else if (e.key === 'Escape') { setSearchFocused(false); setSearchActiveIndex(-1); }
+                    }}
+                    placeholder="Find person…"
+                    className="w-36 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+                />
+                {searchQuery && (
+                    <>
+                        {matchingIds && (
+                            <span className="text-[10px] font-mono text-muted-foreground">{matchCount}</span>
+                        )}
+                        <button onClick={() => { setSearchQuery(''); setSearchFocused(false); setSearchActiveIndex(-1); }}
+                            className="text-muted-foreground hover:text-foreground">
+                            <X className="h-3 w-3" />
+                        </button>
+                    </>
+                )}
+            </div>
+            {searchFocused && dropdownNodes.length > 0 && (
+                <div className="absolute right-0 top-full mt-1.5 w-56 z-50 rounded-lg border border-border bg-card shadow-xl overflow-hidden">
+                    {dropdownNodes.map((node, i) => (
                         <button
-                            key={mode}
-                            onClick={() => updateDs({ vizMode: mode })}
-                            title={label}
-                            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
-                                dsState.vizMode === mode
-                                    ? 'bg-primary text-primary-foreground'
-                                    : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                            }`}
+                            key={node.id as string}
+                            onMouseDown={(e) => { e.preventDefault(); focusNode(node); }}
+                            onMouseEnter={() => setSearchActiveIndex(i)}
+                            className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 transition-colors ${i === searchActiveIndex ? 'bg-accent text-accent-foreground' : 'hover:bg-muted/40'}`}
                         >
-                            <Icon className="h-3 w-3" />{label}
+                            <span
+                                className="inline-block w-2 h-2 rounded-full shrink-0"
+                                style={{ background: sexColor(node.sex) }}
+                            />
+                            <span className="flex-1 min-w-0 truncate">{node.label}</span>
+                            {node.birthYear && (
+                                <span className="font-mono shrink-0 opacity-60">b.&nbsp;{node.birthYear}</span>
+                            )}
                         </button>
                     ))}
-                </div>
-
-                {/* Focal person picker */}
-                {!isLoading && !isError && nodeCount > 0 && (
-                    <FocalPersonPicker
-                        nodes={focalPickerNodes}
-                        value={rootPersonId}
-                        onChange={handleSetRoot}
-                    />
-                )}
-
-                {/* Find person search — force mode only */}
-                {dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 && (
-                    <div ref={searchRef} className="relative">
-                        <div className="flex items-center gap-1 h-8 rounded-md border border-input bg-background px-2 ring-offset-background focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
-                            <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                            <input
-                                type="text"
-                                value={searchQuery}
-                                onChange={(e) => { setSearchQuery(e.target.value); setSearchActiveIndex(-1); }}
-                                onFocus={() => setSearchFocused(true)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'ArrowDown') { e.preventDefault(); setSearchActiveIndex(i => Math.min(i + 1, dropdownNodes.length - 1)); }
-                                    else if (e.key === 'ArrowUp') { e.preventDefault(); setSearchActiveIndex(i => Math.max(i - 1, 0)); }
-                                    else if (e.key === 'Enter' && searchActiveIndex >= 0) { e.preventDefault(); focusNode(dropdownNodes[searchActiveIndex]); }
-                                    else if (e.key === 'Escape') { setSearchFocused(false); setSearchActiveIndex(-1); }
-                                }}
-                                placeholder="Find person…"
-                                className="w-36 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
-                            />
-                            {searchQuery && (
-                                <>
-                                    {matchingIds && (
-                                        <span className="text-[10px] font-mono text-muted-foreground">{matchCount}</span>
-                                    )}
-                                    <button onClick={() => { setSearchQuery(''); setSearchFocused(false); setSearchActiveIndex(-1); }}
-                                        className="text-muted-foreground hover:text-foreground">
-                                        <X className="h-3 w-3" />
-                                    </button>
-                                </>
-                            )}
-                        </div>
-                        {searchFocused && dropdownNodes.length > 0 && (
-                            <div className="absolute right-0 top-full mt-1.5 w-56 z-50 rounded-lg border border-border bg-card shadow-xl overflow-hidden">
-                                {dropdownNodes.map((node, i) => (
-                                    <button
-                                        key={node.id as string}
-                                        onMouseDown={(e) => { e.preventDefault(); focusNode(node); }}
-                                        onMouseEnter={() => setSearchActiveIndex(i)}
-                                        className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 transition-colors ${i === searchActiveIndex ? 'bg-accent text-accent-foreground' : 'hover:bg-muted/40'}`}
-                                    >
-                                        <span
-                                            className="inline-block w-2 h-2 rounded-full shrink-0"
-                                            style={{ background: sexColor(node.sex) }}
-                                        />
-                                        <span className="flex-1 min-w-0 truncate">{node.label}</span>
-                                        {node.birthYear && (
-                                            <span className="font-mono shrink-0 opacity-60">b.&nbsp;{node.birthYear}</span>
-                                        )}
-                                    </button>
-                                ))}
-                                {matchCount > 8 && (
-                                    <p className="px-3 py-1.5 text-[10px] text-muted-foreground border-t border-border">
-                                        +{matchCount - 8} more — refine your search
-                                    </p>
-                                )}
-                            </div>
-                        )}
-                    </div>
-                )}
-
-                {/* Stats — right-aligned, all modes */}
-                {!isLoading && !isError && nodeCount > 0 && (
-                    <span className="ml-auto text-xs text-muted-foreground shrink-0 font-mono">
-                        {nodeCount} people · {linkCount} connections
-                    </span>
-                )}
-
-                {/* Icon controls */}
-                <div className={`flex items-center gap-1 ${nodeCount > 0 ? '' : 'ml-auto'}`}>
-                    {/* Reset graph — force mode only */}
-                    {dsState.vizMode === 'force' && (
-                        <button onClick={handleRefresh}
-                            className="h-8 w-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
-                            title="Reload graph (resets layout)">
-                            <RefreshCw className="h-3.5 w-3.5" />
-                        </button>
+                    {matchCount > 8 && (
+                        <p className="px-3 py-1.5 text-[10px] text-muted-foreground border-t border-border">
+                            +{matchCount - 8} more — refine your search
+                        </p>
                     )}
-                    {/* Reset view — all modes */}
-                    <button onClick={handleUnifiedResetView}
-                        className="h-8 w-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
-                        title="Reset view">
-                        <Scan className="h-3.5 w-3.5" />
-                    </button>
-                    <button onClick={toggleFullscreen}
-                        className="h-8 w-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
-                        title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
-                        {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                    </button>
                 </div>
-            </TopBarActions>
-
-            {/* Canvas */}
-            <div ref={containerRef} className="relative flex-1 overflow-clip min-h-0 min-w-0">
-                {isLoading && (
-                    <div className="absolute inset-0 flex items-center justify-center p-16">
-                        <div className="w-full space-y-3">
-                            <Skeleton className="h-3 w-3/4 mx-auto" />
-                            <Skeleton className="h-3 w-1/2 mx-auto" />
-                            <Skeleton className="h-3 w-2/3 mx-auto" />
-                        </div>
-                    </div>
-                )}
-
-                {isError && (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="text-center space-y-2 text-muted-foreground">
-                            <GitBranch className="h-10 w-10 mx-auto opacity-30" />
-                            <p className="text-sm">Could not load graph data</p>
-                            <button onClick={() => refetch()}
-                                className="text-xs underline underline-offset-2 hover:text-foreground transition-colors">
-                                Try again
-                            </button>
-                        </div>
-                    </div>
-                )}
-
-                {isEmpty && (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="text-center space-y-2 text-muted-foreground">
-                            <Network className="h-10 w-10 mx-auto opacity-25" />
-                            <p className="text-sm font-medium">No people yet</p>
-                            <p className="text-xs opacity-60">Add family members to see the graph</p>
-                        </div>
-                    </div>
-                )}
-
-                {/* Fan Chart — kept mounted once data is ready to preserve zoom/pan state */}
-                {!isLoading && !isError && (
-                    <div
-                        className="absolute inset-0"
-                        style={{
-                            visibility: dsState.vizMode === 'fan' ? 'visible' : 'hidden',
-                            pointerEvents: dsState.vizMode === 'fan' ? 'auto' : 'none',
-                        }}
-                    >
-                        <FanChartPanel
-                            ref={fanRef}
-                            nodes={graphData?.nodes ?? []}
-                            links={graphData?.links ?? []}
-                            rootPersonId={rootPersonId}
-                            maxGen={dsState.fanMaxGen}
-                            onMaxGenChange={(g) => updateDs({ fanMaxGen: g })}
-                            onRootChange={(id) => handleSetRoot(id)}
-                            initialView={dsState.fanView}
-                            onViewChange={(view) => updateDs({ fanView: view })}
-                        />
-                    </div>
-                )}
-
-                {/* Pedigree Chart — kept mounted once data is ready to preserve zoom/pan state */}
-                {!isLoading && !isError && (
-                    <div
-                        className="absolute inset-0"
-                        style={{
-                            visibility: dsState.vizMode === 'pedigree' ? 'visible' : 'hidden',
-                            pointerEvents: dsState.vizMode === 'pedigree' ? 'auto' : 'none',
-                        }}
-                    >
-                        <PedigreePanel
-                            ref={pedigreeRef}
-                            nodes={graphData?.nodes ?? []}
-                            links={graphData?.links ?? []}
-                            rootPersonId={rootPersonId}
-                            orientation={dsState.pedigreeOrientation}
-                            onOrientationChange={(o) => updateDs({ pedigreeOrientation: o })}
-                            onRootChange={(id) => handleSetRoot(id)}
-                            initialView={dsState.pedigreeView}
-                            onViewChange={(view) => updateDs({ pedigreeView: view })}
-                            initialExpanded={dsState.pedigreeExpanded}
-                            onExpandChange={(expanded) => updateDs({ pedigreeExpanded: expanded })}
-                        />
-                    </div>
-                )}
-
-                {/* Force Graph — kept mounted once data is ready to preserve zoom/pan state.
-                     Hidden via CSS (not unmounted) when switching to fan/pedigree so the
-                     D3 zoom transform is not lost on mode toggle. */}
-                {!isLoading && !isError && nodeCount > 0 && (
-                    <div
-                        className="absolute inset-0"
-                        style={{
-                            visibility: dsState.vizMode === 'force' ? 'visible' : 'hidden',
-                            pointerEvents: dsState.vizMode === 'force' ? 'auto' : 'none',
-                            opacity: forceGraphReady ? 1 : 0,
-                        }}
-                    >
-                        <ForceGraph2D
-                            ref={fgRef as React.RefObject<ForceGraphMethods>}
-                            width={dims.width}
-                            height={dims.height}
-                            backgroundColor="transparent"
-                            graphData={stableGraphData as unknown as { nodes: NodeObject[]; links: LinkObject[] }}
-                            nodeId="id"
-                            nodeLabel=""
-                            nodeRelSize={NODE_R}
-                            nodeCanvasObject={drawNode}
-                            nodeCanvasObjectMode={() => 'replace'}
-                            linkColor={getParentChildLinkColor}
-                            linkWidth={() => 0}
-                            linkDirectionalArrowLength={() => 0}
-                            linkDirectionalArrowRelPos={1}
-                            linkDirectionalArrowColor={getParentChildArrowColor}
-                            linkCanvasObject={drawLink}
-                            linkCanvasObjectMode={(link: LinkObject) => ((link as SimLink).type === 'spouse' || (link as SimLink).type === 'parent_child') ? 'replace' : undefined}
-                            onNodeClick={handleNodeClick}
-                            onNodeDragEnd={handleNodeDragEnd}
-                            onNodeHover={handleNodeHover}
-                            onZoom={handleZoom}
-                            onRenderFramePre={drawBackground}
-                            onRenderFramePost={handleRenderFramePost as (ctx: CanvasRenderingContext2D, globalScale: number) => void}
-                            onEngineStop={handleEngineStop}
-                            cooldownTicks={150}
-                            d3AlphaDecay={0.022}
-                            d3VelocityDecay={0.3}
-                            minZoom={0.1}
-                            maxZoom={10}
-                            enableNodeDrag
-                            enableZoomInteraction
-                            enablePanInteraction
-                        />
-                    </div>
-                )}
-
-                {/* Hover tooltip — force mode only, hidden when click card is open */}
-                {dsState.vizMode === 'force' && hoveredNodeId && !clickedNode && (
-                    <div
-                        className="pointer-events-none absolute z-50"
-                        style={{
-                            left: tooltipPos.x + 16,
-                            top: tooltipPos.y + 16,
-                            transform: tooltipPos.x > dims.width - 280 ? 'translateX(calc(-100% - 32px))' : undefined,
-                        }}
-                    >
-                        <div className="w-60 rounded-xl border border-border bg-card p-3 shadow-lg text-card-foreground">
-                            <PersonHoverCard id={hoveredNodeId} />
-                        </div>
-                    </div>
-                )}
-
-                {/* Click preview card — force mode only */}
-                {dsState.vizMode === 'force' && clickedNode && clickedNodeScreenPos && (
-                    <PersonPreviewCard
-                        personId={String(clickedNode.id)}
-                        label={clickedNode.label}
-                        sex={clickedNode.sex}
-                        primaryAsset={clickedNode.primaryAsset ?? null}
-                        birthLine={lifeLine('b. ', clickedNode.birthYear, clickedNode.birthPlace)}
-                        deathLine={lifeLine('d. ', clickedNode.deathYear, clickedNode.deathPlace)}
-                        spouseLabel={resolveSpouseLabel(String(clickedNode.id), graphData?.links ?? [], graphNodeMap)}
-                        screenX={clickedNodeScreenPos.x}
-                        screenY={clickedNodeScreenPos.y}
-                        containerWidth={dims.width}
-                        containerHeight={dims.height}
-                        isMobile={dims.width < 640}
-                        onClose={() => { setClickedNode(null); hoveredNodeIdRef.current = null; setHoveredNodeId(null); }}
-                        onMakeFocal={(id) => { handleSetRoot(id); setClickedNode(null); }}
-                        onViewProfile={(id) => navigate({ to: '/people/$id', params: { id } })}
-                    />
-                )}
-
-                {/* Legend — force mode only */}
-                {dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 && <GraphLegend />}
-            </div>
+            )}
         </div>
+    ) : undefined;
+
+    const toolbar = (
+        <>
+            {/* Visualization mode toggle — icons + text labels */}
+            <div className="flex gap-1 shrink-0">
+                {(
+                    [
+                        ['force', GitBranch, 'Force Graph'],
+                        ['fan', CircleDot, 'Fan Chart'],
+                        ['pedigree', Network, 'Pedigree'],
+                    ] as const
+                ).map(([mode, Icon, label]) => (
+                    <button
+                        key={mode}
+                        onClick={() => updateDs({ vizMode: mode })}
+                        title={label}
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                            dsState.vizMode === mode
+                                ? 'bg-primary text-primary-foreground'
+                                : 'bg-muted text-muted-foreground hover:bg-muted/80'
+                        }`}
+                    >
+                        <Icon className="h-3 w-3" />{label}
+                    </button>
+                ))}
+            </div>
+
+            {/* Focal person picker */}
+            {!isLoading && !isError && nodeCount > 0 && (
+                <FocalPersonPicker
+                    nodes={focalPickerNodes}
+                    value={rootPersonId}
+                    onChange={handleSetRoot}
+                />
+            )}
+
+            {/* Stats — right-aligned, all modes */}
+            {!isLoading && !isError && nodeCount > 0 && (
+                <span className="ml-auto text-xs text-muted-foreground shrink-0 font-mono">
+                    {nodeCount} people · {linkCount} connections
+                </span>
+            )}
+
+            {/* Icon controls */}
+            <div className={`flex items-center gap-1 ${nodeCount > 0 ? '' : 'ml-auto'}`}>
+                {/* Reset graph — force mode only */}
+                {dsState.vizMode === 'force' && (
+                    <button onClick={handleRefresh}
+                        className="h-8 w-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
+                        title="Reload graph (resets layout)">
+                        <RefreshCw className="h-3.5 w-3.5" />
+                    </button>
+                )}
+                {/* Reset view — all modes */}
+                <button onClick={handleUnifiedResetView}
+                    className="h-8 w-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
+                    title="Reset view">
+                    <Scan className="h-3.5 w-3.5" />
+                </button>
+                <button onClick={toggleFullscreen}
+                    className="h-8 w-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
+                    title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
+                    {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                </button>
+            </div>
+        </>
+    );
+
+    return (
+        <PageShell title="Graph" search={search} toolbar={toolbar} bodyClassName="overflow-clip">
+            <div ref={panelRef} className="flex flex-col h-full">
+                {/* Canvas */}
+                <div ref={containerRef} className="relative flex-1 overflow-clip min-h-0 min-w-0">
+                    {isLoading && (
+                        <div className="absolute inset-0 flex items-center justify-center p-16">
+                            <div className="w-full space-y-3">
+                                <Skeleton className="h-3 w-3/4 mx-auto" />
+                                <Skeleton className="h-3 w-1/2 mx-auto" />
+                                <Skeleton className="h-3 w-2/3 mx-auto" />
+                            </div>
+                        </div>
+                    )}
+
+                    {isError && (
+                        <div className="absolute inset-0 flex items-center justify-center">
+                            <div className="text-center space-y-2 text-muted-foreground">
+                                <GitBranch className="h-10 w-10 mx-auto opacity-30" />
+                                <p className="text-sm">Could not load graph data</p>
+                                <button onClick={() => refetch()}
+                                    className="text-xs underline underline-offset-2 hover:text-foreground transition-colors">
+                                    Try again
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {isEmpty && (
+                        <div className="absolute inset-0 flex items-center justify-center">
+                            <div className="text-center space-y-2 text-muted-foreground">
+                                <Network className="h-10 w-10 mx-auto opacity-25" />
+                                <p className="text-sm font-medium">No people yet</p>
+                                <p className="text-xs opacity-60">Add family members to see the graph</p>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Fan Chart — kept mounted once data is ready to preserve zoom/pan state */}
+                    {!isLoading && !isError && (
+                        <div
+                            className="absolute inset-0"
+                            style={{
+                                visibility: dsState.vizMode === 'fan' ? 'visible' : 'hidden',
+                                pointerEvents: dsState.vizMode === 'fan' ? 'auto' : 'none',
+                            }}
+                        >
+                            <FanChartPanel
+                                ref={fanRef}
+                                nodes={graphData?.nodes ?? []}
+                                links={graphData?.links ?? []}
+                                rootPersonId={rootPersonId}
+                                maxGen={dsState.fanMaxGen}
+                                onMaxGenChange={(g) => updateDs({ fanMaxGen: g })}
+                                onRootChange={(id) => handleSetRoot(id)}
+                                initialView={dsState.fanView}
+                                onViewChange={(view) => updateDs({ fanView: view })}
+                            />
+                        </div>
+                    )}
+
+                    {/* Pedigree Chart — kept mounted once data is ready to preserve zoom/pan state */}
+                    {!isLoading && !isError && (
+                        <div
+                            className="absolute inset-0"
+                            style={{
+                                visibility: dsState.vizMode === 'pedigree' ? 'visible' : 'hidden',
+                                pointerEvents: dsState.vizMode === 'pedigree' ? 'auto' : 'none',
+                            }}
+                        >
+                            <PedigreePanel
+                                ref={pedigreeRef}
+                                nodes={graphData?.nodes ?? []}
+                                links={graphData?.links ?? []}
+                                rootPersonId={rootPersonId}
+                                orientation={dsState.pedigreeOrientation}
+                                onOrientationChange={(o) => updateDs({ pedigreeOrientation: o })}
+                                onRootChange={(id) => handleSetRoot(id)}
+                                initialView={dsState.pedigreeView}
+                                onViewChange={(view) => updateDs({ pedigreeView: view })}
+                                initialExpanded={dsState.pedigreeExpanded}
+                                onExpandChange={(expanded) => updateDs({ pedigreeExpanded: expanded })}
+                            />
+                        </div>
+                    )}
+
+                    {/* Force Graph — kept mounted once data is ready to preserve zoom/pan state.
+                         Hidden via CSS (not unmounted) when switching to fan/pedigree so the
+                         D3 zoom transform is not lost on mode toggle. */}
+                    {!isLoading && !isError && nodeCount > 0 && (
+                        <div
+                            className="absolute inset-0"
+                            style={{
+                                visibility: dsState.vizMode === 'force' ? 'visible' : 'hidden',
+                                pointerEvents: dsState.vizMode === 'force' ? 'auto' : 'none',
+                                opacity: forceGraphReady ? 1 : 0,
+                            }}
+                        >
+                            <ForceGraph2D
+                                ref={fgRef as React.RefObject<ForceGraphMethods>}
+                                width={dims.width}
+                                height={dims.height}
+                                backgroundColor="transparent"
+                                graphData={stableGraphData as unknown as { nodes: NodeObject[]; links: LinkObject[] }}
+                                nodeId="id"
+                                nodeLabel=""
+                                nodeRelSize={NODE_R}
+                                nodeCanvasObject={drawNode}
+                                nodeCanvasObjectMode={() => 'replace'}
+                                linkColor={getParentChildLinkColor}
+                                linkWidth={() => 0}
+                                linkDirectionalArrowLength={() => 0}
+                                linkDirectionalArrowRelPos={1}
+                                linkDirectionalArrowColor={getParentChildArrowColor}
+                                linkCanvasObject={drawLink}
+                                linkCanvasObjectMode={(link: LinkObject) => ((link as SimLink).type === 'spouse' || (link as SimLink).type === 'parent_child') ? 'replace' : undefined}
+                                onNodeClick={handleNodeClick}
+                                onNodeDragEnd={handleNodeDragEnd}
+                                onNodeHover={handleNodeHover}
+                                onZoom={handleZoom}
+                                onRenderFramePre={drawBackground}
+                                onRenderFramePost={handleRenderFramePost as (ctx: CanvasRenderingContext2D, globalScale: number) => void}
+                                onEngineStop={handleEngineStop}
+                                cooldownTicks={150}
+                                d3AlphaDecay={0.022}
+                                d3VelocityDecay={0.3}
+                                minZoom={0.1}
+                                maxZoom={10}
+                                enableNodeDrag
+                                enableZoomInteraction
+                                enablePanInteraction
+                            />
+                        </div>
+                    )}
+
+                    {/* Hover tooltip — force mode only, hidden when click card is open */}
+                    {dsState.vizMode === 'force' && hoveredNodeId && !clickedNode && (
+                        <div
+                            className="pointer-events-none absolute z-50"
+                            style={{
+                                left: tooltipPos.x + 16,
+                                top: tooltipPos.y + 16,
+                                transform: tooltipPos.x > dims.width - 280 ? 'translateX(calc(-100% - 32px))' : undefined,
+                            }}
+                        >
+                            <div className="w-60 rounded-xl border border-border bg-card p-3 shadow-lg text-card-foreground">
+                                <PersonHoverCard id={hoveredNodeId} />
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Click preview card — force mode only */}
+                    {dsState.vizMode === 'force' && clickedNode && clickedNodeScreenPos && (
+                        <PersonPreviewCard
+                            personId={String(clickedNode.id)}
+                            label={clickedNode.label}
+                            sex={clickedNode.sex}
+                            primaryAsset={clickedNode.primaryAsset ?? null}
+                            birthLine={lifeLine('b. ', clickedNode.birthYear, clickedNode.birthPlace)}
+                            deathLine={lifeLine('d. ', clickedNode.deathYear, clickedNode.deathPlace)}
+                            spouseLabel={resolveSpouseLabel(String(clickedNode.id), graphData?.links ?? [], graphNodeMap)}
+                            screenX={clickedNodeScreenPos.x}
+                            screenY={clickedNodeScreenPos.y}
+                            containerWidth={dims.width}
+                            containerHeight={dims.height}
+                            isMobile={dims.width < 640}
+                            onClose={() => { setClickedNode(null); hoveredNodeIdRef.current = null; setHoveredNodeId(null); }}
+                            onMakeFocal={(id) => { handleSetRoot(id); setClickedNode(null); }}
+                            onViewProfile={(id) => navigate({ to: '/people/$id', params: { id } })}
+                        />
+                    )}
+
+                    {/* Legend — force mode only */}
+                    {dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 && <GraphLegend />}
+                </div>
+            </div>
+        </PageShell>
     );
 }

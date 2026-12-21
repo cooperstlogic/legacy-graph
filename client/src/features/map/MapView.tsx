@@ -19,7 +19,7 @@ import { useTimeStore, initWindowForExtent, seedWindowFromUrl, computeYearHistog
 import { TimeSlider } from './TimeSlider';
 import { MapToolbar } from './MapToolbar';
 import { EventDrawer } from './EventDrawer';
-import { TopBarActions } from '@/shared/components/layout/TopBarSlotContext';
+import { PageShell } from '@/shared/components/layout/PageShell';
 import type { MapEvent, MapSearch } from './types';
 import type { EventType } from './eventTypes';
 
@@ -357,10 +357,7 @@ export function MapView() {
     const hasNoEvents = !!events.data && events.data.events.length === 0;
 
     return (
-        <div className="relative h-full w-full">
-            <TopBarActions>
-                <MapToolbar />
-            </TopBarActions>
+        <PageShell title="Map" toolbar={<MapToolbar />} bodyClassName="relative overflow-clip">
             <div ref={containerRef} className="h-full w-full" />
             <TimeSlider histogram={histogram} />
             {isLoading && (
@@ -390,6 +387,6 @@ export function MapView() {
                 onBack={onBackToList}
                 onClose={onCloseDrawer}
             />
-        </div>
+        </PageShell>
     );
 }

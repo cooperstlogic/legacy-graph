@@ -23,9 +23,8 @@ const SCOPES: ReadonlyArray<readonly [MapScope, typeof Globe, string]> = [
     ['lineage', Users, 'Focal lineage'],
 ] as const;
 
-/** Map view's TopBar action cluster: scope toggle, focal-person picker,
- *  and event-type filter. Rendered into the global TopBar via the
- *  TopBarActions portal in MapView. */
+/** The map's page toolbar (PageShell `toolbar`, SPECIFICATION.md §6.11): scope toggle,
+ *  focal-person picker, and event-type filter. */
 export function MapToolbar() {
     const focalPersonId = useFocalStore((s) => s.focalPersonId);
     const setFocal = useFocalStore((s) => s.setFocal);

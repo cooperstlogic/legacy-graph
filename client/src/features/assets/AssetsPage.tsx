@@ -134,7 +134,8 @@ function AssetCard({ asset, onOpen, onDeleteRequest }: AssetCardProps) {
                 {asset.referencedBy.people.length > 0 && (
                     <div className="flex flex-wrap gap-0.5 mt-0.5">
                         {asset.referencedBy.people.slice(0, 3).map((pid) => (
-                            <PersonChip key={pid} id={pid} className="text-[8px]" />
+                            // max-w-full: a long name truncates instead of widening the card
+                            <PersonChip key={pid} id={pid} className="text-[8px] max-w-full" />
                         ))}
                         {asset.referencedBy.people.length > 3 && (
                             <span className="text-[8px] text-muted-foreground">+{asset.referencedBy.people.length - 3}</span>
@@ -240,88 +241,85 @@ export function AssetsPage() {
     const deleteTargetAsset = deleteTarget ? allAssets.find(a => a.filename === deleteTarget) ?? null : null;
     const isOrphanDelete = deleteTargetAsset?.isOrphan ?? true;
 
-    const topbar = (
+    const search = (
+            <AssetSearchBar
+                textValue={query}
+                onTextChange={setQuery}
+                selectedPeople={chips}
+                onAddPerson={(id, name) => setChips((prev) => prev.some((c) => c.id === id) ? prev : [...prev, { id, name }])}
+                onRemovePerson={(id) => setChips((prev) => prev.filter((c) => c.id !== id))}
+            />
+    );
+
+    const toolbar = (
         <>
-            <div className="w-px h-5 bg-border shrink-0 mx-1" />
-                {/* Search */}
-                <AssetSearchBar
-                    textValue={query}
-                    onTextChange={setQuery}
-                    selectedPeople={chips}
-                    onAddPerson={(id, name) => setChips((prev) => prev.some((c) => c.id === id) ? prev : [...prev, { id, name }])}
-                    onRemovePerson={(id) => setChips((prev) => prev.filter((c) => c.id !== id))}
-                />
-                {/* Type filter */}
-                <div className="flex gap-1 shrink-0">
-                    {(['all', 'image', 'document'] as const).map((t) => (
-                        <button
-                            key={t}
-                            type="button"
-                            onClick={() => setTypeFilter(t)}
-                            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
-                                typeFilter === t
-                                    ? 'bg-primary text-primary-foreground'
-                                    : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                            }`}
-                        >
-                            {t === 'all' ? 'All' : t === 'image' ? 'Images' : 'Documents'}
-                        </button>
-                    ))}
-                </div>
-                {/* Orphans toggle */}
-                <button
-                    type="button"
-                    onClick={() => setOrphansOnly((v) => !v)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors shrink-0 ${
-                        orphansOnly
-                            ? 'bg-destructive text-destructive-foreground'
-                            : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                    }`}
-                >
-                    Unlinked
-                </button>
-                {/* Sort */}
-                <div className="flex items-center gap-1 shrink-0">
-                    {(
-                        [
-                            { key: 'name', label: 'Name' },
-                            { key: 'size', label: 'Size' },
-                            { key: 'date', label: 'Date taken' },
-                            { key: 'created', label: 'Added' },
-                            { key: 'modified', label: 'Edited' },
-                        ] as const
-                    ).map(({ key: s, label }) => (
-                        <button
-                            key={s}
-                            type="button"
-                            onClick={() => {
-                                if (sort === s) setOrder(o => o === 'asc' ? 'desc' : 'asc');
-                                else { setSort(s); setOrder('asc'); }
-                            }}
-                            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 ${
-                                sort === s
-                                    ? 'bg-primary text-primary-foreground'
-                                    : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                            }`}
-                        >
-                            {label}
-                            {sort === s
-                                ? <SortIcon className="h-3 w-3" />
-                                : <ArrowUpDown className="h-3 w-3 opacity-40" />
-                            }
-                        </button>
-                    ))}
-                </div>
-                <span className="ml-auto text-xs text-muted-foreground shrink-0">
-                    {filtered.length}
-                    {filtered.length !== (data?.totalCount ?? 0)
-                        ? ` / ${data?.totalCount ?? 0} assets`
-                        : ' assets'}
-                </span>
-                {canEdit && <Button size="sm" className="shrink-0 h-8 gap-1.5" onClick={() => setUploadOpen(true)}>
-                    <Upload className="h-3.5 w-3.5" />
-                    Upload
-                </Button>}
+            {/* Type filter */}
+            <div className="flex gap-1 shrink-0">
+                {(['all', 'image', 'document'] as const).map((t) => (
+                    <button
+                        key={t}
+                        type="button"
+                        onClick={() => setTypeFilter(t)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                            typeFilter === t
+                                ? 'bg-primary text-primary-foreground'
+                                : 'bg-muted text-muted-foreground hover:bg-muted/80'
+                        }`}
+                    >
+                        {t === 'all' ? 'All' : t === 'image' ? 'Images' : 'Documents'}
+                    </button>
+                ))}
+            </div>
+            {/* Orphans toggle */}
+            <button
+                type="button"
+                onClick={() => setOrphansOnly((v) => !v)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors shrink-0 ${
+                    orphansOnly
+                        ? 'bg-destructive text-destructive-foreground'
+                        : 'bg-muted text-muted-foreground hover:bg-muted/80'
+                }`}
+            >
+                Unlinked
+            </button>
+            {/* Sort */}
+            <div className="flex items-center gap-1 shrink-0">
+                {(
+                    [
+                        { key: 'name', label: 'Name' },
+                        { key: 'size', label: 'Size' },
+                        { key: 'date', label: 'Date taken' },
+                        { key: 'created', label: 'Added' },
+                        { key: 'modified', label: 'Edited' },
+                    ] as const
+                ).map(({ key: s, label }) => (
+                    <button
+                        key={s}
+                        type="button"
+                        onClick={() => {
+                            if (sort === s) setOrder(o => o === 'asc' ? 'desc' : 'asc');
+                            else { setSort(s); setOrder('asc'); }
+                        }}
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 ${
+                            sort === s
+                                ? 'bg-primary text-primary-foreground'
+                                : 'bg-muted text-muted-foreground hover:bg-muted/80'
+                        }`}
+                    >
+                        {label}
+                        {sort === s
+                            ? <SortIcon className="h-3 w-3" />
+                            : <ArrowUpDown className="h-3 w-3 opacity-40" />
+                        }
+                    </button>
+                ))}
+            </div>
+            <span className="ml-auto text-xs text-muted-foreground shrink-0">
+                {filtered.length}
+                {filtered.length !== (data?.totalCount ?? 0)
+                    ? ` / ${data?.totalCount ?? 0} assets`
+                    : ' assets'}
+            </span>
         </>
     );
 
@@ -393,7 +391,15 @@ export function AssetsPage() {
     );
 
     return (
-        <PageShell topbar={topbar} bodyClassName="p-4" bodyRef={parentRef} overlays={overlays}>
+        <PageShell
+            title="Assets"
+            search={search}
+            toolbar={toolbar}
+            primaryAction={canEdit ? { label: 'Upload', icon: Upload, onClick: () => setUploadOpen(true) } : undefined}
+            bodyClassName="p-4"
+            bodyRef={parentRef}
+            overlays={overlays}
+        >
             {isLoading ? (
                 <div className="flex items-center justify-center h-48 text-sm text-muted-foreground">
                     Loading assets…

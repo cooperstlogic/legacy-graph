@@ -6,7 +6,7 @@ import { GlobalNotFound } from '@/shared/components/GlobalNotFound';
 import { Sidebar } from '@/shared/components/layout/Sidebar';
 import { TopBar } from '@/shared/components/layout/TopBar';
 import { CommandPalette } from '@/features/search/CommandPalette';
-import { TopBarSlotProvider } from '@/shared/components/layout/TopBarSlotContext';
+import { TopBarSlotProvider } from '@/shared/components/layout/TopBarSlot';
 import { AuthGate } from '@/features/auth/AuthGate';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { useUIStore } from '@/shared/store/uiStore';
