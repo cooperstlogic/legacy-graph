@@ -49,10 +49,10 @@ src/
 | `/stories/:id` | Story view + Milkdown Crepe editor |
 | `/map` | Interactive world map of geocoded event locations |
 | `/assets` | Universal asset gallery + orphan detection |
-| `/import` | GEDCOM import with SSE progress stream |
+| `/import` | Redirects to Settings → Data (`/settings#data`), where the GEDCOM import is |
 | `/settings` | System status, auth, cache, Git state |
 | `/search` | Full-text search across people, stories, and places |
 
 ## Dark Mode
 
-Toggled via the theme button in the top bar. The active theme (`"dark"` or `"light"`) is persisted to `localStorage.theme`. An inline script in `index.html` applies the `.dark` class to `<html>` before React mounts to prevent flash of unstyled content.
+Toggled in Settings → Appearance, with the Command Palette's **Switch Theme** action, or (on mobile) from the navigation drawer. The active theme (`"dark"` or `"light"`) is persisted to `localStorage.theme`. An inline script in `index.html` applies the `.dark` class to `<html>` before React mounts to prevent flash of unstyled content.

@@ -16,6 +16,22 @@ export default defineConfig({
         baseURL: 'http://localhost:5173',
         trace: 'on-first-retry',
     },
+    // desktop runs the whole suite (responsive.test.ts sets its own 1920×1080 viewport;
+    // every other test keeps the default). tablet and mobile run only the responsive
+    // suite, so the rest isn't run three times. Chromium supports isMobile and hasTouch.
+    projects: [
+        { name: 'desktop' },
+        {
+            name: 'tablet',
+            testMatch: /responsive\.test\.ts$/,
+            use: { viewport: { width: 820, height: 1180 } },
+        },
+        {
+            name: 'mobile',
+            testMatch: /responsive\.test\.ts$/,
+            use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+        },
+    ],
     webServer: [
         {
             // reuseExistingServer: false ensures E2E tests never accidentally run

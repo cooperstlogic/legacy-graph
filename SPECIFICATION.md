@@ -511,43 +511,80 @@ On a shared instance two people can open the same person or story. Saves must ne
 
 #### **6.2.1 Theme**
 
-- **Dark and Light Mode**: Dark mode is the default (high contrast, Slate/Zinc/Neutral base palette). A **light/dark toggle** must be present in the TopBar (or Settings page). Both themes must be visually polished and consistent — not just a color inversion. Theme preference is persisted in `localStorage`. All color tokens are CSS custom properties (e.g., `--background`, `--foreground`, `--muted`, etc.) scoped to `[data-theme="dark"]` and `[data-theme="light"]` selectors on `<html>`. Switching themes requires only toggling the `data-theme` attribute.
+- **Dark and Light Mode**: Dark mode is the default (high contrast, Slate/Zinc/Neutral base palette). The **light/dark toggle** is in Settings → Appearance, in the Command Palette (**Switch Theme**, Section 6.4) and, on mobile, in the navigation drawer (Section 6.2.2); there is none in the TopBar. Both themes must be visually polished and consistent — not just a color inversion. Theme preference is persisted in `localStorage` (`theme`); an inline script in `client/index.html` applies it before React mounts. All color tokens are CSS custom properties (e.g., `--background`, `--foreground`, `--muted`, etc.): light values on `:root`, dark values on the `.dark` class of `<html>`. Switching themes requires only toggling that class.
 - **Design Language**: Clean, professional, data-dense. Think VS Code meets Grafana — no decoration for its own sake, no heritage textures. Every pixel serves information.
 
 #### **6.2.2 App Shell**
 
+The shell is the same on every page: a left navigation, a top bar, and the page below it. How the navigation shows depends on the width (breakpoints below). Implementation status: being rebuilt in the steps of `docs/responsive-plan.md`. `tests/e2e/responsive.test.ts` checks every page at each width, and pages not yet built to this section are marked `test.fixme` with the step that builds them (see `PROGRESS.md`).
+
 ```
-┌─────────────────────────────────────────────────────┐
-│  [Sidebar]  │              [Top Bar]                │
-│             │  ┌──────────────────────────────────┐  │
-│  Dashboard  │  │                                  │  │
-│  People     │  │         [Page Content]           │  │
-│  Import     │  │                                  │  │
-│  Settings   │  │                                  │  │
-│             │  └──────────────────────────────────┘  │
-│  [Status]   │                                       │
-└─────────────────────────────────────────────────────┘
+Desktop (≥1280)                          Tablet (768–1279)          Mobile (<768)
+┌────────────┬─────────────────────────┐ ┌───┬──────────────────┐   ┌──────────────────────┐
+│ ◆ Graph    │ Title  [toolbar…] [+ New]│ │ ◆ │ Title [tool…][+] │   │ ☰ Title      🔍 [+] ⋯│
+│ ◆ Map      ├─────────────────────────┤ │ ◆ ├──────────────────┤   ├──────────────────────┤
+│ ◆ People   │                         │ │ ◆ │                  │   │ [search……………………]    │
+│ ◆ Stories  │      [Page content]     │ │ ◆ │  [Page content]  │   │ (chip)(chip)(chip)→  │
+│ ◆ Assets   │                         │ │ ◆ │                  │   ├──────────────────────┤
+│            │                         │ │   │                  │   │    [Page content]    │
+│ 🔍 Search  │                         │ │ 🔍│                  │   │                      │
+│ ⚙ Settings │                         │ │ ⚙ │                  │   │                      │
+│ ● 162 ppl  │                         │ │ ● │                  │   │                      │
+└────────────┴─────────────────────────┘ └───┴──────────────────┘   └──────────────────────┘
+ labelled rail (collapsible)              icon rail + tooltips        ☰ opens the nav drawer
 ```
 
-- **Persistent Left Sidebar** (VS Code Activity Bar pattern):
-  - Icons + labels for: **Dashboard** (Tree), **People** (Users), **Stories** (Book), **Map** (Globe), **Assets** (Image), **Import** (Upload), **Settings** (Cog).
-  - System status indicator at bottom (node count, hydration state dot — green/amber/red).
-  - **Settings entry** additionally shows an amber dot badge on the gear icon while the repository is dirty or has pending writes (`dirty || hasPending` from `GET /api/system/git-status`), and the current Git branch name (muted monospace, max 16 chars) in its tooltip. See Section 6.12.
-  - Collapsible to icon-only mode via toggle button or responsive breakpoint.
-- **Top Bar**:
-  - Breadcrumb trail (e.g., `People / John Smith`).
-  - **Cmd+K** search trigger button (magnifying glass icon + hotkey hint).
-  - User avatar / logout button (when auth is active).
-- **Responsive Behavior**:
-  - `≥1280px`: Full sidebar with labels + page content.
-  - `768px–1279px`: Icon-only sidebar (labels hidden), full page content.
-  - `<768px`: Sidebar collapses to hamburger menu overlay. Single-column page layout.
+- **Breakpoints** (one set for the whole client, exposed by a `useBreakpoint()` hook and Tailwind's `md`/`xl`; no other viewport widths are used):
+  - **mobile** `<768px` (below `md`)
+  - **tablet** `768–1279px` (`md` up to `xl`)
+  - **desktop** `≥1280px` (`xl` and up)
+  - Rules about the space a component has (not the device) are **container rules** and are named as such, e.g. the charts' compact mode (Section 6.7). They are never written as viewport breakpoints.
+- **App frame**:
+  - The root fills the dynamic viewport (`h-dvh`, not `100vh`, so the bottom isn't hidden under mobile browser toolbars) and pads for the safe areas (`env(safe-area-inset-*)`). `client/index.html`'s viewport meta includes `viewport-fit=cover`, without which the insets are 0.
+  - **No sideways overflow anywhere.** Nothing on a page may be wider than the viewport, and nothing may scroll sideways except containers meant to (below). Page-level wrappers that hide overflow (the root, `main`, `PageShell`, chart canvases) use `overflow: clip`, not `overflow: hidden`: a hidden box is still a scroll container, so focusing an off-screen control scrolls it and leaves the page stuck sideways, while a clip box cannot be scrolled. Clip only where both axes clip (`overflow-x: clip` with `overflow-y: auto` computes to hidden/auto, which can be scrolled again).
+  - Every container meant to scroll sideways (the mobile toolbar's chip row, tab lists, the story filmstrip) is marked `data-scroll-x`, and keeps the scroll inside itself.
+- **Navigation**: items **Graph** (`/`), **Map**, **People**, **Stories**, **Assets**, then at the bottom **Search** (opens the Command Palette, Section 6.4), **Settings** (hidden from guests), **Sign in** (guests) or **Sign out** (signed-in users), and the status indicator. Import is not a nav item: it lives in Settings → Data (`/import` redirects there).
+  - **Desktop**: a rail with icons **and labels**, collapsible to icons only by a toggle at its foot; the collapsed state is kept in `uiStore` (persisted to `localStorage`).
+  - **Tablet** (and the collapsed desktop rail): icon-only rail, 64 px wide, each item with a tooltip (on hover and on focus).
+  - **Mobile**: no rail. A **menu button** (hamburger, accessible name "Open navigation") at the left of the top bar opens a left **Sheet drawer** over the page with a backdrop: icon + label rows for the same items plus **Theme** (light/dark switch). The drawer closes on navigation, `Escape`, the backdrop or its close button, and returns focus to the menu button.
+  - Every nav item has an accessible name equal to its label (`aria-label` on icon-only forms), so screen readers and `getByRole('link', { name })` find it.
+  - **Settings entry** additionally shows an amber dot badge while the repository is dirty or has pending writes (`dirty || hasPending` from `GET /api/system/git-status`), and the current Git branch (muted monospace, max 16 chars): in its tooltip on the icon rail, as muted text next to the label where labels show. See Section 6.12.
+  - **System status indicator** at the foot of the navigation: a `StatusDot` (green ready, amber loading, red error) for `hydrationState` from `GET /api/system/status`, with the node count ("162 people"). On the icon rail it shows the dot only, with the count and state in its tooltip and accessible name.
+- **Top Bar** (one row, `min-h-14`, grows rather than overflows):
+  - Mobile menu button (mobile only), then the optional **back link** and the page **title** (from `PageShell`, below; one source, so pages render no second H1 under it).
+  - The page's **toolbar** (≥`md` only; on mobile it is a row of its own, below), **primary action** and **secondary actions**.
+  - A **search button** (magnifying glass, accessible name "Search") at **every width**, which opens the Command Palette. On desktop it shows the hotkey hint.
+  - No breadcrumb trail (removed; pages with a parent use the back link) and no user avatar: sign-in and sign-out are in the navigation and in Settings (Section 6.8.2).
+- **Page anatomy**: every route renders through `PageShell`, which owns the top-bar content, so no page portals into the top bar on its own:
+
+  ```
+  PageShell
+    title            → top bar title
+    back?            → back link before the title (e.g. Story → Stories, Person → People)
+    primaryAction?   → one button, always visible (New Person, New Story, Upload, Save, Edit Story, Add Event);
+                       icon-only with an accessible name on mobile
+    secondaryActions → e.g. Delete / Discard next to Save; in a "⋯" menu on mobile
+    toolbar?         → search field, filters, sorts, mode switches
+    maxWidth         → 'reading' (720 px) | 'content' (~1400 px) | 'full' (canvases, tables)
+  ```
+
+  - **≥`md`**: the toolbar renders inline in the top bar between the title and the actions, and **wraps** onto more rows when it doesn't fit (`flex-wrap`; the bar grows via `min-h-14`).
+  - **<`md`**: the toolbar renders as a **second row below the top bar**: the search field full width, then a horizontally scrollable **chip row** (`data-scroll-x`) for filters, sorts and mode switches. Rarely used controls go into the "⋯" menu. The primary action stays in the top bar.
+  - **Content width**: the page body is centred at its `maxWidth` on wide screens; `full` pages use the whole width.
+- **Touch rules** (coarse pointers, any width):
+  - Tap targets are at least **44 × 44 px** on coarse pointers (`pointer-coarse:` variant); denser sizes are for fine pointers only.
+  - **No control appears only on hover.** Anything revealed by `group-hover` on desktop is always visible on devices that can't hover (`@media (hover: none)`).
+  - Hover cards (`PersonChip`, graph previews) also open on tap, or are skipped in favour of navigating.
+  - Text inputs are at least **16 px** on mobile (the base `Input`'s `text-base md:text-sm`; no `text-sm` overrides), so iOS does not zoom on focus.
+  - Dialogs become **full-height bottom sheets** below `md`, with `max-h-dvh` and their actions in a footer that stays visible.
+- **Editing on phones**: adding and editing events, people (names, relationships, private flag) and stories has full parity on mobile. Bulk upload and GEDCOM import must work on mobile but may stay desktop-first in layout.
+- **Toasts** appear top-centre on mobile (clear of bottom-docked bars such as the map time slider), bottom-right from `md` up.
 
 #### **6.2.3 Route Structure**
 
 | Route | Page | Description |
 |:------|:-----|:------------|
-| `/` | Dashboard | Stats panel, visualization modes (Force Graph / Fan Chart / Pedigree) |
+| `/` | Graph (Dashboard) | Visualization modes (Force Graph / Fan Chart / Pedigree), Section 6.7 |
 | `/people` | People Browse | Searchable/filterable list of all people |
 | `/people/:id` | Person Detail | "Holy Grail" 3-column layout |
 | `/stories` | Stories Feed | Blog-feed view of all stories |
@@ -585,14 +622,14 @@ Import and customize these shadcn/ui primitives:
 | `EventCard` | Timeline item for a life event. Shows event type icon, date, location, description. Expand for details. Click to edit (inline or modal). |
 | `StoryCard` | Timeline item for a story mention. Shows title, excerpt, mentioned persons. Click → expand/navigate. |
 | `GapIndicator` | Visual break in timeline showing the year gap (e.g., "—— 15 years ——"). |
-| `StatusDot` | Colored indicator: green (ready), amber (loading), red (error). Used in sidebar and top bar. |
+| `StatusDot` | Colored indicator: green (ready), amber (loading), red (error), with an accessible name stating the state. Used in the navigation's system status indicator (Section 6.2.2). |
 | `HydrationProgress` | Full-screen overlay on boot. Connects to SSE stream, shows progress bar with phase/percent/node count. Fades out when `hydrationState === "ready"`. |
 
-### **6.4 Command Palette (Cmd+K)**
+### **6.4 Command Palette (`/`, Cmd+K)**
 
 The primary navigation and search tool. Built early — it drives all navigation and forces real search latency testing against the paginated `/api/search` endpoint.
 
-- **Trigger**: Global hotkey `Cmd+K` / `Ctrl+K`, or click the search button in the Top Bar.
+- **Trigger**: Global hotkeys `/` (ignored while typing in a text field or editor) and `Cmd+K` / `Ctrl+K` (works everywhere, including text fields), or the **search button in the Top Bar**, present at every width (Section 6.2.2), and the **Search** item in the navigation. On mobile the palette opens anchored to the top of the screen, so the on-screen keyboard doesn't cover it, and its input is at least 16 px.
 - **Foundation**: shadcn/ui `Command` component (wraps `cmdk` library).
 - **Behavior**:
   1. On open: Focus input, show recent/suggested items and static Commands list.
@@ -652,10 +689,12 @@ A dense, 3-column layout. The most critical view in the application.
 
 #### **6.5.1 Panel Behavior**
 
-- **All three columns are collapsible and resizable** via drag handles (shadcn/ui `Resizable` / `react-resizable-panels`).
-- Default proportions: ~20% / 50% / 30%.
-- Collapsed state saved to Zustand store (persists across navigation within session).
-- Responsive: On `<1024px`, right panel collapses to a bottom sheet. On `<768px`, single-column stacked layout with tab navigation between panels.
+The layout depends on the width (breakpoints in Section 6.2.2):
+
+- **Desktop (`≥1280px`)**: the three columns above, **resizable** via drag handles (shadcn/ui `Resizable` / `react-resizable-panels`) and each **collapsible** (to a thin strip with an expand button). Default proportions ~20% / 50% / 30%. Sizes and collapsed state are kept in `uiStore` (persist across navigation within the session).
+- **Tablet (`768–1279px`)**: two columns, Identity and Timeline. The Context Panel (Section 6.5.4) opens as a drawer (`Sheet`) from a button in the page toolbar.
+- **Mobile (`<768px`)**: one column with tabs: **Profile** (the Identity Panel), **Timeline**, **Assets**, **Notebook**, and **More** (GEDCOM, History).
+- Tab lists that can be wider than their panel (the Context Panel's, the mobile tabs) scroll sideways inside their own row (`data-scroll-x`), never the page.
 
 #### **6.5.2 Identity Panel (Left)**
 
@@ -732,14 +771,15 @@ Searchable, sortable table/list of all people in the graph. Entry point from the
 - **Click Row**: Navigate to `/people/:id`.
 - **Bulk Actions** (Phase 5+): Multi-select for tagging, exporting.
 - **Virtualization**: Table body uses `@tanstack/react-virtual` for large datasets.
+- **Responsive**: the Name column never collapses (its track has a minimum width; fixed tracks give way first). Tablet drops the Tags and # Events columns. Mobile shows one card row per person (avatar, name, birth–death) instead of the table; the search field and sort controls are in the toolbar row (Section 6.2.2).
 
 ### **6.7 Dashboard**
 
 The landing page. Overview of the family graph.
 
-- **Stats Panel**: Cards showing Total People, Total Families (derived from marriage events), Last Edited File (from git log or `last_modified`), System Status.
+The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picker, the force graph's **Find person** field, the view buttons (reset view, fullscreen; reload graph in force mode) and a summary (`162 people · 302 connections`). There is no stats panel; system status is in the navigation and in Settings.
 
-- **Visualization Mode Toggle**: Three switchable views, toggled by a segmented control (icons + labels):
+- **Visualization Mode Toggle**: Three switchable views, toggled by a segmented control: icons + labels from `md` up, icon-only (each with an accessible name) in the mobile chip row:
 
   #### Mode 1: Force Graph
   - **Library**: `react-force-graph-2d`.
@@ -761,16 +801,20 @@ The landing page. Overview of the family graph.
   - **Bidirectional adaptive tree**: shows both ancestors (negative generations) and descendants (positive generations) from the focal person.
   - **Adaptive layout**: simplified Reingold-Tilford algorithm — spacing adapts to actual subtree sizes instead of fixed 2^n slots.
   - Users can toggle between **horizontal** (ancestors left, descendants right) and **vertical** (ancestors above, descendants below) layouts with `aria-pressed` toggle buttons.
-  - **Progressive disclosure**: default 3 generations up + 3 down (2+2 on mobile). Expand chevrons on boundary cards reveal additional ancestors, descendants, or siblings per-node.
-  - **Person preview**: click a card to show a popover (desktop ≥ 640px) or bottom sheet (mobile < 640px) with name, birth year, sex badge, primary asset thumbnail, and action buttons.
+  - **Progressive disclosure**: default 3 generations up + 3 down (2+2 in compact mode). Expand chevrons on boundary cards reveal additional ancestors, descendants, or siblings per-node.
+  - **Person preview**: click a card to show a popover, or a bottom sheet in compact mode, with name, birth year, sex badge, primary asset thumbnail, and action buttons.
   - **Re-root from tree**: "Make focal person" button in preview re-roots the entire tree to the clicked person.
   - **"View profile"** button navigates to `/people/:id`.
   - **Pan/zoom**: pointer drag to pan (5px threshold to distinguish from clicks), scroll-wheel to zoom (cursor-relative), +/−/reset buttons.
-  - **Responsive**: cards scale down on narrow viewports; mobile uses bottom sheet for preview; reduced default depth on mobile.
+  - **Responsive**: cards scale down in compact mode, which also uses the bottom sheet for the preview and the reduced default depth.
+
+- **Compact mode** (all three charts) is a **container rule**, not a viewport breakpoint: a chart is compact when **its own panel** is narrower than **640 px** (measured on the chart's container, so side panels that narrow the canvas count too). Compact mode uses bottom sheets instead of popovers for person previews (force graph and pedigree), the 2+2 pedigree depth, and smaller pedigree cards and fan-chart labels.
 
 ### **6.8 Import & Settings Pages**
 
-#### **6.8.1 Import Page**
+#### **6.8.1 GEDCOM Import (Settings → Data)**
+
+There is no separate import page: the import is in Settings → Data, and `/import` redirects to `/settings#data`.
 
 - **GEDCOM Upload**: Drag-and-drop file zone. Accepts `.ged` files.
 - **Warning**: Clear destructive action warning ("This will replace all existing data. Git history is preserved.").
@@ -783,7 +827,7 @@ The landing page. Overview of the family graph.
 - **Git Status, History Log, Snapshots**: see 6.12. Snapshots are created there ("New Snapshot" → `POST /system/snapshot`).
 - **Cache Management** (admins): "Force Rebuild" button → a confirmation dialog (an alert dialog titled "Rebuild the graph from the data files?", saying every person and story is read again, the search index is rebuilt and the app is unavailable until it finishes; buttons **Cancel**, focused, and **Rebuild**) → `POST /system/rebuild`. The server replies once the graph has been rehydrated: the button shows "Rebuilding…" and stays disabled until the request settles, then a toast says "Graph rebuilt" (or that it failed). A Force Rebuild asked for while one is running, from here or the Command Palette, is ignored. (`client/src/shared/components/ForceRebuildDialog.tsx` and `client/src/shared/lib/useForceRebuild.ts`, shared with the Command Palette, §6.4.)
 - **Data → Export GEDCOM** (every signed-in user; hidden for guests, who don't see Settings): "Download GEDCOM" fetches `GET /api/export/gedcom` and saves the file under the name in `Content-Disposition`. The note under it says the file includes private people. A failed export shows a toast (`503` while loading: "The tree is still loading. Try again in a moment."). The Command Palette's **Export GEDCOM** action does the same (`downloadGedcom`, `client/src/shared/api/gedcom.ts`).
-- **Authentication** (when active): Current user display, logout button.
+- **Account** (when a login is configured): the signed-in username and role, and a **Sign out** button (the same action as Sign out in the navigation, Section 6.2.2). Guests have no Settings nav item and see only "Sign in to see settings" on the page (Section 6.14); they sign in from the navigation.
 
 ### **6.9 Stories Pages** *(implemented — Phase 5.1)*
 
@@ -811,8 +855,8 @@ Clean reading experience for a single story.
 - **Header**: Title, date range, tagged places, tagged people as `PersonChip` row (from `people` frontmatter, auto-populated from @mentions on save).
 - **Body**: Rendered by `MilkdownEditor` in `readOnly` mode (same component used for edit mode — keeps view/edit parity). `@N_xxx` mentions are decorated as inline chips with person's display name and HoverCard preview, via ProseMirror `Decoration.inline` + CSS `::before`.
 - **Filmstrip**: Horizontal scrollable strip of all story assets at the bottom. Each image: square thumbnail, `object-cover`. Click → lightbox (full `object-contain`).
-- **Edit Button**: "Edit Story" in top-right → switches to editor mode (same URL, `?mode=edit`).
-- **Breadcrumb**: `← Stories / [Title]` — "Stories" link navigates back to feed (restoring persisted filter/sort). The top-bar static "Home > Current Page" breadcrumb has been removed from `TopBar.tsx`.
+- **Edit Button**: "Edit Story" is the page's primary action (Section 6.2.2) → switches to editor mode (same URL, `?mode=edit`). **Delete** is a secondary action.
+- **Back link**: `← Stories` before the title in the top bar (`PageShell` `back`) navigates back to the feed (restoring persisted filter/sort); the top bar title is the story's title, truncated. There is no second breadcrumb bar under the top bar.
 
 #### **6.9.3 Story Editor (`/stories/:id?mode=edit` or `/stories/new`)**
 
@@ -830,7 +874,7 @@ Rich WYSIWYG editing experience powered by **Milkdown Crepe**.
 - **When a file is still used**: an asset file counts as used when a person's `assets[]`, an event's `assets[]`, a story's frontmatter `assets`, or an inline site-relative `/assets/<name>` reference in a story body names it (`src/core/assetRefs.ts`: Markdown links and images, including `<…>` destinations and escaped parentheses, reference definitions and `<img src>`; not URLs on other hosts). Every file deletion applies this rule: story media `?permanent=true`, admin story deletion, person media `?permanent=true` and `DELETE /api/assets/:filename` (whose `force=true` also strips the inline images). Deleting a file also removes its `_meta/assets.yaml` entry; if that cleanup fails, the deletion still completes and the error is logged.
 - **Save**: `PUT /stories/:id` (or `POST /stories` for new). Auto-extracts @mentions → `people` array.
 - **Auto-save**: Debounced 3-second auto-save while editing. Every save sends `If-Match` with the editor's base version; a `409` opens the Conflict dialog and pauses auto-save (Section 5.5).
-- **Navigation**: Breadcrumb `Stories / [Title]` in story header — "Stories" is a clickable link back to the feed.
+- **Navigation**: the same back link and title as the reader. **Save** (**Create** for a new story) is the primary action; **Discard** and **Delete** are secondary actions. On mobile, Save and Discard sit in a footer that stays visible while editing, and Delete is in the "⋯" menu.
 
 #### **6.9.4 Stories Feed behavior**
 
@@ -848,10 +892,10 @@ Rich WYSIWYG editing experience powered by **Milkdown Crepe**.
 
 Universal gallery of all files in the `/assets` directory.
 
-- **Layout**: Fixed 3-column grid of 4:3 aspect ratio cards (`object-contain`). Virtualized via `@tanstack/react-virtual`.
+- **Layout**: Grid of 4:3 aspect ratio cards (`object-contain`), its column count set by the width: 2 columns on mobile, 3 on tablet, 4–6 on desktop (as many as fit a minimum card width). Cards never overflow their column. Virtualized via `@tanstack/react-virtual`.
 - **Each asset card**: Thumbnail, filename overlay.
-- **AssetDetailModal**: Click card to open left image + right metadata panel. Keyboard navigation (←/→). Description edit, date_taken edit, person tag/untag via `PersonSearchCombobox`, orphan delete.
-- **Toolbar**: Type filter (`all`/`image`/`document`), sort (name/size/date) with asc/desc toggle, backend-driven search (`?q=` searches filename, description, person names, story titles).
+- **AssetDetailModal** (`AssetLightbox`): Click card to open the image with its metadata panel: side by side from `md` up, stacked (image above, metadata below, scrolling) on mobile. Keyboard navigation (←/→). Description edit, date_taken edit, person tag/untag via `PersonSearchCombobox`, orphan delete.
+- **Toolbar** (the page toolbar, Section 6.2.2): Type filter (`all`/`image`/`document`), sort (name/size/date) with asc/desc toggle, backend-driven search (`?q=` searches filename, description, person names, story titles). **Upload** is the primary action.
 - **Orphan Detection**: Assets not in any `person.assets[]` or story Markdown flagged as orphaned. `DELETE /api/assets/:filename` only allowed for orphans (guard).
 - **Bulk Upload** (`BulkUploadDialog`): Drag-drop zone, image previews, shared metadata form (description, date, location via PlaceCombobox, people tagging). `POST /api/assets/upload` (multipart, multi-file, EXIF seed, dedup).
 - **API**:
@@ -943,7 +987,7 @@ Bottom-docked, mobile-expandable.
 
 - **Scope control**: `Everyone` / `Focal person` / `Focal lineage`. Shares `useFocalStore` with the Graph page so focal state round-trips bidirectionally. `Focal lineage` = direct ancestors + direct descendants + spouses of every lineage member (siblings/cousins excluded). Lineage walks the `child_of` edge regardless of the relationship's `type` — so adopted-in / adopted-out chains and step-relations *are* included if the underlying `child_of` edge exists. (Granular filtering by relationship subtype is out of scope for v1.)
 - **Scope persists across focal changes.** Switching the focal person on the Graph page does not wrench the user's selected scope on the Map page out from under them — `useMapPrefsStore.scope` is independent of `useFocalStore.focalPersonId`.
-- **Event-type filter**: lives in `MapToolbar` as a collapsible **"Event types" popover in the global TopBar** (the map's action cluster is portaled into the TopBar via `TopBarActions`; there is no separate `MapLegend` overlay). This popover doubles as the map's legend: one row per `EVENT_TYPES` member with a color swatch (from `TYPE_COLORS`) and a checkbox, plus `All` / `None` quick buttons at the top. The trigger button shows a `<count>/<total>` badge when a filter is active. Backed by `useMapPrefsStore.eventTypes` (`null` = all types visible, an array = explicit filter set; empty array = nothing visible). Toggle semantics:
+- **Event-type filter**: lives in `MapToolbar` as a collapsible **"Event types" popover in the page toolbar** (`MapToolbar` is the map's `PageShell` toolbar, Section 6.2.2; there is no separate `MapLegend` overlay). This popover doubles as the map's legend: one row per `EVENT_TYPES` member with a color swatch (from `TYPE_COLORS`) and a checkbox, plus `All` / `None` quick buttons at the top. The trigger button shows a `<count>/<total>` badge when a filter is active. Backed by `useMapPrefsStore.eventTypes` (`null` = all types visible, an array = explicit filter set; empty array = nothing visible). Toggle semantics:
   - Clicking a type when `eventTypes === null` switches to "all types except clicked".
   - Clicking otherwise toggles set membership.
   - When toggling produces a set equal to all event types, `eventTypes` collapses back to `null` (keeps the URL/store shorter and means the heatmap is unfiltered).
@@ -984,26 +1028,26 @@ Map state is split across three Zustand stores by lifetime, with the URL as a fo
 
 #### Mobile (< 768 px)
 
-- The map's TopBar action cluster (scope buttons, focal-person picker, event-type filter) stays in the global TopBar and **wraps onto additional rows** when it doesn't fit: the shared TopBar action slot uses `flex-wrap` and the bar grows via `min-h` (not a fixed height), so the controls reflow to a new line rather than overflow the viewport on narrow screens.
-- Time slider stays bottom-docked.
-- **Event drawer is a 40 vh bottom sheet (`h-[40vh]`) with a swipe-down handle** — a small horizontal pill at the top of the drawer, draggable; pointer-down + drag-down ≥ 80 px dismisses the drawer (`DISMISS_THRESHOLD = 80` in `EventDrawer.tsx`). Implemented as a plain positioned `aside` (no Radix Dialog) using Pointer Events with `setPointerCapture` so the drag tracks past element boundaries.
+- The map's toolbar (scope buttons, focal-person picker, event-type filter) is the toolbar row below the top bar (Section 6.2.2): the focal-person picker full width, then the scope buttons and the event-type filter as scrollable chips.
+- Time slider stays bottom-docked, offset from the bottom by the safe-area inset (`env(safe-area-inset-bottom)`).
+- **Event drawer is a 40 dvh bottom sheet (`h-[40dvh]`, padded by the bottom safe-area inset) with a swipe-down handle** — a small horizontal pill at the top of the drawer, draggable; pointer-down + drag-down ≥ 80 px dismisses the drawer (`DISMISS_THRESHOLD = 80` in `EventDrawer.tsx`). Implemented as a plain positioned `aside` (no Radix Dialog) using Pointer Events with `setPointerCapture` so the drag tracks past element boundaries.
 
 #### Nav + palette
 
-Sidebar Globe icon links to `/map`. Command palette (`/` hotkey) includes "View Map" and (when a focal is set) "Show focal lineage on Map".
+The navigation's Map item (Globe icon) links to `/map`. The Command Palette (`/` or Cmd+K) includes "View Map" and (when a focal is set) "Show focal lineage on Map".
 
 #### File layout
 
 ```
 client/src/features/map/
   MapView.tsx          Top-level component
-  MapToolbar.tsx       Map's TopBar action cluster (portaled via TopBarActions):
+  MapToolbar.tsx       Map's page toolbar (PageShell `toolbar`, Section 6.2.2):
                        scope buttons (Everyone / Focal person / Focal lineage),
                        the shared FocalPersonPicker, and the collapsible
                        "Event types" filter popover that doubles as the legend.
                        (No separate MapLegend component — superseded by this popover.)
   TimeSlider.tsx       Dual-handle Radix slider + playback controls
-  EventDrawer.tsx      Side drawer (desktop) / 40 vh bottom sheet (mobile);
+  EventDrawer.tsx      Side drawer (desktop) / 40 dvh bottom sheet (mobile);
                        list mode for co-located events + single-event card
   api.ts               useMapEvents React Query hook
   constants.ts         BASEMAP_MAX_ZOOM (single source of truth for ctor + fitBounds caps)
@@ -1129,9 +1173,9 @@ A 4th tab added to the right Context Panel alongside Assets / Notebook / GEDCOM:
 - Simple `Newer` / `Older` pagination buttons (no full pagination component — panel is too narrow).
 
 #### **Sidebar Dirty Indicator** (update to Section 6.2.2)
-The Settings sidebar entry is enhanced (the sidebar is icon-only):
+The Settings navigation entry is enhanced, in every form of the navigation (icon rail, labelled desktop rail, mobile drawer):
 - Amber dot badge on the Settings gear icon when the repository is dirty or has pending writes; the link's accessible name becomes "Settings (uncommitted changes)".
-- The tooltip shows the current branch name (muted monospace, truncated at 16 chars, "HEAD" when detached) and "• uncommitted changes" when the dot is shown.
+- The current branch name (muted monospace, truncated at 16 chars, "HEAD" when detached) and "• uncommitted changes" when the dot is shown: in the tooltip on the icon rail, as muted text next to the label where labels show.
 - Data sourced from the shared `useGitStatus()` TanStack Query cache — no extra API calls, no prop drilling.
 
 ---
@@ -1198,7 +1242,7 @@ These constraints are non-negotiable for any data-dense genealogy UI:
 2.  **Optimistic UI with TanStack Query**: Because the backend uses a debounced Git queue (Section 7.1), writes have slight latency. The React UI must use optimistic updates: update local React Query cache immediately on user action, send the `PUT`/`POST`, and only roll back if the API returns an error. Toast notifications (Sonner) confirm success or show rollback errors.
 3.  **Hydration-Aware Shell**: The app shell must handle the 503 loading gate gracefully. On boot, connect to `GET /system/hydration/stream` (SSE) and display `HydrationProgress` overlay. Do not render data-dependent views until `hydrationState === "ready"`.
 4.  **Typed API Client**: A shared `client/src/shared/api/` layer with typed fetch wrappers for every backend endpoint. Types shared or mirrored from the backend Zod schemas to ensure compile-time safety.
-5.  **Responsive Design**: All pages must function on desktop (≥1280px), tablet (768px–1279px), and mobile (<768px) viewports. The sidebar, Holy Grail panels, and tables adapt as specified in 6.2.2 and 6.5.1.
+5.  **Responsive Design**: All pages must function on desktop (≥1280px), tablet (768px–1279px), and mobile (<768px) viewports: every control reachable on screen, no sideways overflow, touch rules met. The shell, page anatomy and touch rules are in 6.2.2; the Holy Grail panels in 6.5.1, the People table in 6.6, the charts in 6.7, the asset grid in 6.10 and the map in 6.11. Checked by `tests/e2e/responsive.test.ts` at all three widths.
 
 ### **6.17 API Additions Required for Frontend (Original)**
 
@@ -1428,8 +1472,8 @@ This spec defines _what_ to build. `PROGRESS.md` tracks _how far_ and _what's ne
 
 *   **CUJ: Import Flow**: Upload GEDCOM -> Wait for Hydration -> Verify Node Count. ✅ Complete.
 *   **CUJ: Holy Grail (Import → View → Edit → Persist)**: Upload GEDCOM → navigate to person → edit name → reload → assert persisted. ✅ Complete.
-*   **CUJ: Search Navigation**: Cmd+K → type query → click result → assert navigation. ✅ Complete.
-*   **CUJ: Responsive Layout**: Mobile viewport → hamburger → expand sidebar. Desktop → sidebar visible. ✅ Complete.
+*   **CUJ: Search Navigation**: search button → type query → click result → assert navigation (`search-navigation.test.ts`; the `/` hotkey is covered by `command-palette.test.ts`). ✅ Complete.
+*   **CUJ: Responsive Layout**: `tests/e2e/responsive.test.ts`, in the `desktop` (1920×1080), `tablet` (820×1180) and `mobile` (390×844, touch) Playwright projects: on every route (with content only the test seeds), no interactive element outside the viewport, focusing each control scrolls nothing sideways and overflows no clipping container, and the primary action is on screen and clickable; plus the login page and the hydration overlay. ⏳ In progress: pages not yet built to Section 6.2.2 are marked `test.fixme` with the `docs/responsive-plan.md` step that builds them (see `PROGRESS.md`).
 
 ### **9.4 New Unit Tests Required (Phases 3.11–3.15)**
 
