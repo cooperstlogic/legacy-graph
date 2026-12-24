@@ -59,6 +59,18 @@ export function advanceBase(base: string | null, event: WriteEvent): string | nu
     return event.previous === base || base === '*' ? event.version : base;
 }
 
+/**
+ * A base version for one save. It is read when the request starts, which can be after other
+ * writes to the same entity, and after its editor is gone: it follows them until `stop()`.
+ */
+export function followWrites(kind: EntityKind, id: string, base: string | null): { get: () => string | null; stop: () => void } {
+    let current = base;
+    const stop = onWrite((event) => {
+        if (event.kind === kind && event.id === id) current = advanceBase(current, event);
+    });
+    return { get: () => current, stop };
+}
+
 // ── Requests ─────────────────────────────────────────────────────────────────
 
 /** A version from an `ETag` / `X-Previous-Version` header, without quotes or `W/`. */

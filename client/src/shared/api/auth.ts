@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { throwApiError } from './errors';
+import { resetNotebookSaves } from '@/shared/store/notebookSaves';
 
 export type Role = 'viewer' | 'editor' | 'admin';
 
@@ -111,6 +112,7 @@ export function useLogout() {
             // Not queryClient.clear(): that would detach the gate from the session query.
             queryClient.setQueryData<Session>(SESSION_QUERY_KEY, { authEnabled: true, username: null, role: null });
             queryClient.removeQueries({ predicate: q => q.queryKey[0] !== SESSION_QUERY_KEY[0] });
+            resetNotebookSaves();
             // With guest access on, the app comes back as a guest's (on a fresh cache)
             void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
         },

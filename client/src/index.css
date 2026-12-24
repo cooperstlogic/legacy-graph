@@ -197,3 +197,9 @@
     cursor: pointer;
     text-decoration: none;
 }
+
+/* A modal dialog turns off pointer events on the body; toasts over it can still be used
+   (the dialogs ignore those clicks: shared/lib/toastEvents.ts) */
+[data-sonner-toast][data-visible='true'] {
+    pointer-events: auto;
+}

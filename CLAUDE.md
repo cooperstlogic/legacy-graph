@@ -119,9 +119,11 @@ client/src/
                  PedigreePanel, pedigreeLayout, dashboardState,
                  useDashboardState
     people/      PeopleListPage, PersonDetailPage, eventTypeConfig,
+                 personPanels (desktop column layout rules),
                  components/ (CreatePersonDialog, EventEditorDialog,
                  RelationshipEditorDialog, RelationshipSection,
-                 AvatarCropDialog, PersonTimeline)
+                 AvatarCropDialog, PersonPanels (layout per width),
+                 PersonTimeline, NotebookPane, PersonHistoryTab)
     search/      SearchPage, CommandPalette
     settings/    SettingsPage, BatchGeocodePanel, geocodeStore
     stories/     StoriesListPage, StoryDetailPage
@@ -136,7 +138,8 @@ client/src/
                  TopBarSlot: private to TopBar and PageShell)
     lib/         assets, avatarCrop, breakpoint (useBreakpoint), cn,
                  names, navStatus, places, sexColors
-    store/       uiStore (Zustand, app-wide UI state)
+    store/       uiStore (Zustand, app-wide UI state), notebookSaves
+                 (notebook text being saved or left by a failed save)
     ui/          shadcn/ui primitives (button, dialog, input, …)
 ```
 

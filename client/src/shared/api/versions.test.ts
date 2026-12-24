@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-    advanceBase, cacheConflictCurrent, conflictOf, describeConflict, onWrite, overwriteVersion,
+    advanceBase, cacheConflictCurrent, conflictOf, describeConflict, followWrites, noteWriteFromResponse, onWrite, overwriteVersion,
     parseVersionHeader, serializeWrites, versionedFetch, type WriteEvent,
 } from './versions';
 import { QueryClient } from '@tanstack/react-query';
@@ -15,6 +15,22 @@ describe('parseVersionHeader', () => {
         expect(parseVersionHeader('"abc"')).toBe('abc');
         expect(parseVersionHeader('W/"abc"')).toBe('abc');
         expect(parseVersionHeader(null)).toBeNull();
+    });
+});
+
+describe('followWrites', () => {
+    const write = (id: string, previous: string, version: string) =>
+        noteWriteFromResponse('person', id, new Response(null, { headers: { ETag: `"${version}"`, 'X-Previous-Version': `"${previous}"` } }));
+
+    it("follows this tab's writes to its own entity until stopped", () => {
+        const base = followWrites('person', 'a', 'v1');
+        write('b', 'v1', 'x');
+        expect(base.get()).toBe('v1');
+        write('a', 'v1', 'v2');
+        expect(base.get()).toBe('v2');
+        base.stop();
+        write('a', 'v2', 'v3');
+        expect(base.get()).toBe('v2');
     });
 });
 

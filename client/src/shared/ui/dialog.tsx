@@ -3,6 +3,7 @@ import { XIcon } from "lucide-react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { cn } from "@/shared/lib/cn"
+import { ignoreToastInteraction } from "@/shared/lib/toastEvents"
 import { useReturnFocus } from "@/shared/lib/returnFocus"
 import { Button } from "@/shared/ui/button"
 
@@ -51,6 +52,7 @@ function DialogContent({
   children,
   showCloseButton = true,
   onCloseAutoFocus,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -67,6 +69,7 @@ function DialogContent({
         )}
         {...props}
         onCloseAutoFocus={returnFocus}
+        onInteractOutside={(event) => { ignoreToastInteraction(event); onInteractOutside?.(event) }}
       >
         {probe}
         {children}
