@@ -20,6 +20,8 @@ export function PersonTimeline({
         getScrollElement: () => scrollRef.current,
         estimateSize: () => 80,
         overscan: 5,
+        // Rows have their gap above them: the last one needs one below
+        paddingEnd: 12,
     });
 
     if (timeline.length === 0) {

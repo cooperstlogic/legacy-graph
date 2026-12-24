@@ -245,6 +245,56 @@ test.describe('desktop: three collapsible columns', () => {
         await expect(context(page).getByText(notes.scrapbook_md)).toHaveCount(0);
     });
 
+    test('a notebook edit left open never reaches the next person', async ({ page, request }) => {
+        const saved = 'Barnaby kept geese';
+        const res = await request.put(`/api/people/${seed.childId}`, { data: { scrapbook_md: saved } });
+        expect(res.ok(), await res.text()).toBeTruthy();
+        // From the child, so they are cached when the page comes back to them
+        await open(page, DESKTOP, seed.childId, seed.childName);
+        await tab(page, 'Notebook').click();
+        await expect(context(page).getByText(saved)).toBeVisible();
+        await profile(page).getByRole('link', { name: seed.parentName }).click();
+        await expect(page.getByRole('heading', { level: 1, name: seed.parentName })).toBeVisible();
+        await button(page, 'Edit').click();
+        await page.locator('[contenteditable="true"]').first().click();
+        await page.keyboard.type('Only about Leopoldine');
+        // The editor reports its text late; leaving its tab hands it to the page at once
+        await tab(page, 'Assets').click();
+        await tab(page, 'Notebook').click();
+        await expect(context(page).getByText('Only about Leopoldine')).toBeVisible();
+
+        await page.goBack();
+        await expect(page.getByRole('heading', { level: 1, name: seed.childName })).toBeVisible();
+        await expect(context(page).getByText(saved)).toBeVisible();
+        await expect(page.getByText('Only about Leopoldine')).toHaveCount(0);
+        await button(page, 'Edit').click();
+        await button(page, 'Save').click();
+        await expect(page.getByText('Notebook saved.')).toBeVisible();
+        const child = await (await request.get(`/api/people/${seed.childId}`)).json();
+        expect(child.scrapbook_md.trim()).toBe(saved);
+    });
+
+    test('a slow notebook save does not close the next person\'s edit', async ({ page }) => {
+        await open(page, DESKTOP, seed.childId, seed.childName);
+        await tab(page, 'Notebook').click();
+        await profile(page).getByRole('link', { name: seed.parentName }).click();
+        await expect(page.getByRole('heading', { level: 1, name: seed.parentName })).toBeVisible();
+        let release = () => {};
+        const held = new Promise<void>(resolve => { release = resolve; });
+        await page.route(`**/api/people/${seed.parentId}`, async (route) => {
+            if (route.request().method() === 'PUT') await held;
+            await route.continue();
+        });
+        await button(page, 'Edit').click();
+        await button(page, 'Save').click();
+        await page.goBack();
+        await expect(page.getByRole('heading', { level: 1, name: seed.childName })).toBeVisible();
+        await button(page, 'Edit').click();
+        release();
+        await expect(page.getByText('Notebook saved.')).toBeVisible();
+        await expect(button(page, 'Save')).toBeVisible();
+    });
+
     test('text typed in the notebook survives a collapse', async ({ page }) => {
         await open(page, DESKTOP);
         await tab(page, 'Notebook').click();

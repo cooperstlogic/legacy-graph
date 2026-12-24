@@ -91,7 +91,11 @@ export function PersonDetailPage({ id }: { id: string }) {
     const [relationshipDialogOpen, setRelationshipDialogOpen] = useState(false);
 
     // Notebook editing state
-    const [editingNotebook, setEditingNotebook] = useState(false);
+    // Whose notebook is being edited: this page is reused when moving to a relative, and a draft
+    // must not be theirs for even one render (the editor reads its text when it is created)
+    const [notebookEditId, setNotebookEditId] = useState<string | null>(null);
+    const editingNotebook = notebookEditId === id;
+    const currentId = useRef(id);
     const [notebookContent, setNotebookContent] = useState('');
     const [notebookDraftVersion, setNotebookDraftVersion] = useState(0);
     const notebookEditorRef = useRef<MilkdownEditorHandle>(null);
@@ -125,7 +129,8 @@ export function PersonDetailPage({ id }: { id: string }) {
         setEditingEventIndex(undefined);
         setEventInitialType(undefined);
         setRelationshipDialogOpen(false);
-        setEditingNotebook(false);
+        currentId.current = id;
+        setNotebookEditId(null);
         setNotebookConflict(null);
         setLightboxAsset(null);
         setShowCropDialog(false);
@@ -247,7 +252,7 @@ export function PersonDetailPage({ id }: { id: string }) {
     const startEditNotebook = () => {
         setNotebookContent(person.scrapbook_md ?? '');
         notebookBase.reset(person._version);
-        setEditingNotebook(true);
+        setNotebookEditId(id);
     };
 
     // The editor stays open until the save succeeds, so a failed save never loses the text
@@ -260,12 +265,14 @@ export function PersonDetailPage({ id }: { id: string }) {
             {
                 onSuccess: () => {
                     toast.success('Notebook saved.');
+                    // A slow save can end after moving to someone else: leave their edit alone
+                    if (currentId.current !== id) return;
                     setNotebookConflict(null);
-                    setEditingNotebook(false);
+                    setNotebookEditId(null);
                 },
                 onError: (error) => {
                     const body = conflictOf<PersonDetail>(error);
-                    if (body) setNotebookConflict({ body, mine: latest });
+                    if (body && currentId.current === id) setNotebookConflict({ body, mine: latest });
                     else toastFailure('Failed to save notebook.', error);
                 },
             }
@@ -279,7 +286,7 @@ export function PersonDetailPage({ id }: { id: string }) {
     };
 
     const discardNotebookEdit = () => {
-        setEditingNotebook(false);
+        setNotebookEditId(null);
         // A new editor, showing the saved text
         setNotebookDraftVersion(v => v + 1);
     };
