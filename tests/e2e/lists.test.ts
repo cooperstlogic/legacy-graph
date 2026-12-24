@@ -466,6 +466,21 @@ test.describe('Assets', () => {
         }
     });
 
+    test('a loaded gallery stays when a later refresh fails', async ({ page }) => {
+        await fakeAssets(page);
+        await openAssets(page, DESKTOP);
+        let failed = 0;
+        await page.route(url => url.pathname === '/api/assets', route => { failed++; return route.fulfill({ status: 400, json: { error: 'no', code: 'VALIDATION_ERROR' } }); });
+        // Going offline and back refetches what is stale; the gallery is stale after 30 s
+        await page.clock.install();
+        await page.clock.fastForward(31_000);
+        await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); });
+        await expect.poll(async () => { await page.clock.fastForward(5_000); return failed; }).toBeGreaterThanOrEqual(4);
+        await page.clock.fastForward(5_000);
+        await expect(page.getByText('Failed to load assets. Is the backend running?')).toHaveCount(0);
+        await expect(body(page).locator('img').first()).toBeVisible();
+    });
+
     test('a failed list says so', async ({ page }) => {
         await page.route(url => url.pathname === '/api/assets', route => route.fulfill({ status: 400, json: { error: 'no', code: 'VALIDATION_ERROR' } }));
         await page.setViewportSize(PHONE);

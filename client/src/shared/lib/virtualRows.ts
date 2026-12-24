@@ -32,7 +32,7 @@ interface VirtualRowsOptions {
 }
 
 /**
- * A virtualizer for such a list. Rows must be keyed by their virtual row's `key` and measured
+ * A virtualizer for such a list. Rows must have their virtual row's `key` in their React key, and be measured
  * (`ref={measureElement}`, `data-index`). When the layout or the items per row change, every row
  * is measured afresh and the item that was on top stays there.
  */

@@ -253,7 +253,8 @@ export function PeopleListPage() {
 
                             return (
                                 <div
-                                    key={virtualRow.key}
+                                    // By layout, to be measured again in another, and by person
+                                    key={`${virtualRow.key}:${person.id}`}
                                     data-index={virtualRow.index}
                                     ref={rowVirtualizer.measureElement}
                                     style={{

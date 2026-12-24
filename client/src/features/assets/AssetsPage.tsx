@@ -408,7 +408,8 @@ export function AssetsPage() {
                 <div className="flex items-center justify-center h-48 text-sm text-muted-foreground">
                     Loading assets…
                 </div>
-            ) : isError ? (
+            ) : isError && !data ? (
+                // Not when a later refresh fails: the gallery already loaded stays
                 <div className="flex items-center justify-center h-48 text-sm text-muted-foreground">
                     Failed to load assets. Is the backend running?
                 </div>
