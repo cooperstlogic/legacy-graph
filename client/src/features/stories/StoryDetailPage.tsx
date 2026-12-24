@@ -1,7 +1,7 @@
 import {
     useState, useEffect, useEffectEvent, useRef, useCallback,
 } from 'react';
-import { useNavigate, useSearch as useRouterSearch, Link, useBlocker } from '@tanstack/react-router';
+import { useNavigate, useSearch as useRouterSearch, useBlocker } from '@tanstack/react-router';
 import { useStory, useCreateStory, useUpdateStory, useUploadStoryMedia, useDeleteStoryMedia, useDeleteStory, cachedStoryVersion } from '@/shared/api/hooks';
 import { usePermissions, useSession } from '@/shared/api/auth';
 import { conflictOf, describeConflict, overwriteVersion, type ConflictBody } from '@/shared/api/versions';
@@ -22,7 +22,7 @@ import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
 import { Skeleton } from '@/shared/ui/skeleton';
 import {
-    Pencil, Save, ArrowLeft, MapPin, CalendarDays,
+    Pencil, Save, MapPin, CalendarDays,
     X, Lock, Unlock, ChevronLeft, ChevronRight, Star, Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -31,7 +31,7 @@ import type { UpdateStoryInput, FullStory } from '@/shared/api/stories';
 import type { Place } from '@/shared/api/people';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
 import { PlaceSearchCombobox as PlaceSearchComboboxBase } from '@/shared/components/PlaceSearchCombobox';
-import { PageShell } from '@/shared/components/layout/PageShell';
+import { PageShell, type PageAction } from '@/shared/components/layout/PageShell';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -43,6 +43,8 @@ interface FrontmatterState {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+const STORIES_BACK = { label: 'Stories', to: '/stories' } as const;
 
 /** A story as text for the Conflict dialog: title, then body. */
 function storyAsText(title: string | undefined, content: string | undefined): string {
@@ -164,8 +166,17 @@ export function StoryDetailPage({ id }: { id: string }) {
     }, [deleteAssetTarget, deleteStoryMedia, updateStory, queryClient, id, lightboxAsset, me]);
 
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+    // Delete and Discard leave the page, but only after a request, which can outlast the
+    // confirmation's exit: so its close must not return focus to what opened it (§6.2.2)
+    const leavingRef = useRef(false);
+    const keepFocusIfLeaving = useCallback((event: Event) => {
+        if (!leavingRef.current) return;
+        leavingRef.current = false;
+        event.preventDefault();
+    }, []);
 
     const handleDelete = useCallback(async () => {
+        leavingRef.current = true;
         setShowDeleteConfirm(false);
         try {
             await deleteStory.mutateAsync(id);
@@ -414,6 +425,7 @@ export function StoryDetailPage({ id }: { id: string }) {
     // ── Discard ───────────────────────────────────────────────────────────────
 
     const handleDiscard = async () => {
+        leavingRef.current = true;
         setShowDiscardConfirm(false);
         if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
 
@@ -586,23 +598,27 @@ export function StoryDetailPage({ id }: { id: string }) {
 
     if (!isNew && isLoading) {
         return (
-            <div className="p-8 space-y-4 max-w-[720px] mx-auto">
-                <Skeleton className="h-8 w-64" />
-                <Skeleton className="h-4 w-32" />
-                <Skeleton className="h-64 w-full" />
-            </div>
+            <PageShell title="Story" back={STORIES_BACK} maxWidth="reading">
+                <div className="p-8 space-y-4">
+                    <Skeleton className="h-8 w-64" />
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-64 w-full" />
+                </div>
+            </PageShell>
         );
     }
 
     // Viewers cannot create stories: /stories/new has nothing to show them.
     if ((isNew && !canEdit) || (!isNew && (isError || !story))) {
         return (
-            <div className="p-8 text-center text-muted-foreground">
-                Story not found.{' '}
-                <Button variant="link" onClick={() => navigate({ to: '/stories' })}>
-                    Back to Stories
-                </Button>
-            </div>
+            <PageShell title="Story not found" back={STORIES_BACK}>
+                <div className="p-8 text-center text-muted-foreground">
+                    Story not found.{' '}
+                    <Button variant="link" onClick={() => navigate({ to: '/stories' })}>
+                        Back to Stories
+                    </Button>
+                </div>
+            </PageShell>
         );
     }
 
@@ -612,82 +628,31 @@ export function StoryDetailPage({ id }: { id: string }) {
         ...(story?.mentions ?? []),
     ]));
 
-    // ── Shared header ─────────────────────────────────────────────────────────
+    // ── Top bar: back link, title, actions (PageShell) ───────────────────────
 
-    const header = (
-        <div className="flex items-center gap-3 px-4 py-2 border-b border-border shrink-0 bg-card">
-            <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => navigate({ to: '/stories' })}
-                aria-label="Back to Stories"
-            >
-                <ArrowLeft className="h-4 w-4" />
-            </Button>
-            <nav className="text-sm text-muted-foreground flex items-center gap-1">
-                <Link to="/stories" className="hover:text-foreground transition-colors">
-                    Stories
-                </Link>
-                <span>/</span>
-                <span className="text-foreground font-medium truncate max-w-[260px]">
-                    {fm.title || (isNew ? 'New Story' : story?.metadata.title)}
-                </span>
-            </nav>
-
-            <div className="ml-auto flex items-center gap-2">
-                {!isNew && canEdit && (
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                        onClick={() => setShowDeleteConfirm(true)}
-                        aria-label="Delete story"
-                    >
-                        <Trash2 className="h-4 w-4" />
-                    </Button>
-                )}
-                {isEditMode && (
-                    <span className="text-xs text-muted-foreground italic">
-                        {isSaving ? 'Saving…' : isDirty ? 'Unsaved' : 'Saved'}
-                    </span>
-                )}
-                {isEditMode ? (
-                    <>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-8 text-muted-foreground"
-                            onClick={() => setShowDiscardConfirm(true)}
-                            disabled={isSaving}
-                        >
-                            Discard
-                        </Button>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-8"
-                            onClick={() => doSave(true)}
-                            disabled={isSaving || (isNew && !fm.title.trim())}
-                        >
-                            <Save className="h-3.5 w-3.5 mr-1.5" />
-                            {isNew ? 'Create' : 'Save'}
-                        </Button>
-                    </>
-                ) : canEdit && (
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-8"
-                        onClick={() => navigate({ to: '/stories/$id', params: { id }, search: { mode: 'edit' } })}
-                    >
-                        <Pencil className="h-3.5 w-3.5 mr-1.5" />
-                        Edit Story
-                    </Button>
-                )}
-            </div>
-        </div>
-    );
+    const title = fm.title || (isNew ? 'New Story' : story?.metadata.title) || 'Story';
+    const deleteAction: PageAction | undefined = !isNew && canEdit
+        ? { label: 'Delete', icon: Trash2, destructive: true, onClick: () => setShowDeleteConfirm(true) }
+        : undefined;
+    const primaryAction: PageAction | undefined = isEditMode
+        ? {
+            label: isNew ? 'Create' : 'Save',
+            icon: Save,
+            onClick: () => doSave(true),
+            disabled: isSaving || (isNew && !fm.title.trim()),
+        }
+        : canEdit
+            ? { label: 'Edit Story', icon: Pencil, onClick: () => navigate({ to: '/stories/$id', params: { id }, search: { mode: 'edit' } }) }
+            : undefined;
+    const secondaryActions: PageAction[] = [
+        ...(isEditMode ? [{ label: 'Discard', icon: X, onClick: () => setShowDiscardConfirm(true), disabled: isSaving }] : []),
+        ...(deleteAction ? [deleteAction] : []),
+    ];
+    const saveStatus = isEditMode ? (
+        <span className="text-xs text-muted-foreground italic">
+            {isSaving ? 'Saving…' : isDirty ? 'Unsaved' : 'Saved'}
+        </span>
+    ) : undefined;
 
     // ── Filmstrip ─────────────────────────────────────────────────────────────
 
@@ -696,7 +661,8 @@ export function StoryDetailPage({ id }: { id: string }) {
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3">
                 Photos & Attachments
             </h3>
-            <div className="flex gap-2 overflow-x-auto pb-2">
+            {/* Scrolls sideways inside itself (SPECIFICATION.md §6.2.2) */}
+            <div data-scroll-x className="flex gap-2 overflow-x-auto pb-2">
                 {assets.map((asset, i) => {
                     const isCover = i === 0;
                     return (
@@ -784,7 +750,7 @@ export function StoryDetailPage({ id }: { id: string }) {
 
             {/* Delete confirmation */}
             <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-                <DialogContent className="max-w-sm">
+                <DialogContent className="max-w-sm" onCloseAutoFocus={keepFocusIfLeaving}>
                     <DialogHeader>
                         <DialogTitle>Delete story?</DialogTitle>
                         <DialogDescription>
@@ -817,7 +783,7 @@ export function StoryDetailPage({ id }: { id: string }) {
 
             {/* Discard confirmation */}
             <Dialog open={showDiscardConfirm} onOpenChange={setShowDiscardConfirm}>
-                <DialogContent className="max-w-sm">
+                <DialogContent className="max-w-sm" onCloseAutoFocus={keepFocusIfLeaving}>
                     <DialogHeader>
                         <DialogTitle>Discard changes?</DialogTitle>
                         <DialogDescription>
@@ -927,8 +893,16 @@ export function StoryDetailPage({ id }: { id: string }) {
     );
 
     return (
-        <PageShell header={header} bodyClassName="overflow-y-auto" overlays={overlays}>
-            <div className="max-w-[720px] mx-auto px-6 py-8">
+        <PageShell
+            title={title}
+            back={STORIES_BACK}
+            primaryAction={primaryAction}
+            secondaryActions={secondaryActions}
+            toolbar={saveStatus}
+            maxWidth="reading"
+            overlays={overlays}
+        >
+            <div className="px-6 py-8">
                     {/* Title — same visual styles in both modes */}
                     {isEditMode ? (
                         <input
@@ -940,12 +914,13 @@ export function StoryDetailPage({ id }: { id: string }) {
                             style={{ fontFamily: 'Merriweather, Georgia, serif', lineHeight: '1.3', fontSize: '1.875rem' }}
                         />
                     ) : (
-                        <h1
+                        // The article's heading; the page's h1 is the title in the top bar
+                        <h2
                             className="font-serif text-3xl font-bold mb-3"
                             style={{ fontFamily: 'Merriweather, Georgia, serif', lineHeight: '1.3' }}
                         >
                             {fm.title || story?.metadata.title}
-                        </h1>
+                        </h2>
                     )}
 
                     {/* Meta row */}

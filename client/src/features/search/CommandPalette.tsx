@@ -174,11 +174,12 @@ export function CommandPalette() {
                 description="Search for people, stories, and places"
                 showCloseButton={false}
                 shouldFilter={false}
-                onCloseAutoFocus={(event) => {
+                onCloseAutoFocus={() => {
                     const open = afterClose.current;
                     if (!open) return;
                     afterClose.current = null;
-                    event.preventDefault();   // the next dialog takes focus
+                    // Focus still goes back to what opened the palette (the dialog primitive does
+                    // that), so the next dialog, which opens on a later render, returns it there too
                     open();
                 }}
             >

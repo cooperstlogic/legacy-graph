@@ -5,7 +5,7 @@ import type { StoryFeedItem } from '@/shared/api/stories';
 import { PersonChip } from '@/shared/components/PersonChip';
 import { AssetSearchBar } from '@/features/assets/components/AssetSearchBar';
 import type { PersonChipData } from '@/features/assets/components/AssetSearchBar';
-import { TopBarActions } from '@/shared/components/layout/TopBarSlotContext';
+import { PageShell } from '@/shared/components/layout/PageShell';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
 import { Skeleton } from '@/shared/ui/skeleton';
@@ -103,63 +103,91 @@ export function StoriesListPage() {
         }
     }, [deleteTarget, deleteStory]);
 
+    // Delete confirmation
+    const overlays = (
+        <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>Delete Story</DialogTitle>
+                    <DialogDescription>
+                        Are you sure you want to delete "{deleteTarget?.title}"? This cannot be
+                        undone.
+                    </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                    <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+                        Cancel
+                    </Button>
+                    <Button
+                        variant="destructive"
+                        onClick={handleDelete}
+                        disabled={deleteStory.isPending}
+                    >
+                        {deleteStory.isPending ? 'Deleting…' : 'Delete'}
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    );
+
+    const newStory = () => navigate({ to: '/stories/$id', params: { id: 'new' } });
+
     return (
-        <div className="flex flex-col h-full">
-            <TopBarActions>
-                <div className="w-px h-5 bg-border shrink-0 mx-1" />
+        <PageShell
+            title="Stories"
+            search={
                 <AssetSearchBar
                     textValue={filter}
                     onTextChange={setFilter}
                     selectedPeople={chips}
                     onAddPerson={(id, name) => setChips((prev) => prev.some((c) => c.id === id) ? prev : [...prev, { id, name }])}
                     onRemovePerson={(id) => setChips((prev) => prev.filter((c) => c.id !== id))}
-                />
-                {/* Sort */}
-                {!isSearchMode && (
-                    <div className="flex items-center gap-1 shrink-0">
-                        {SORT_OPTIONS.map(({ key, label }) => {
-                            const isActive = sortKey === key;
-                            const SortIcon = isActive
-                                ? order === 'asc' ? ArrowUp : ArrowDown
-                                : ArrowUpDown;
-                            return (
-                                <button
-                                    key={key}
-                                    type="button"
-                                    onClick={() => {
-                                        if (isActive) {
-                                            setOrder(o => o === 'asc' ? 'desc' : 'asc');
-                                        } else {
-                                            setSortKey(key);
-                                            setOrder(key === 'alpha' ? 'asc' : 'desc');
-                                        }
-                                    }}
-                                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 ${
-                                        isActive
-                                            ? 'bg-primary text-primary-foreground'
-                                            : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                                    }`}
-                                >
-                                    {label}
-                                    <SortIcon className={`h-3 w-3 ${isActive ? '' : 'opacity-40'}`} />
-                                </button>
-                            );
-                        })}
-                    </div>
-                )}
-                <span className="text-xs text-muted-foreground ml-auto shrink-0">
-                    {totalCount} {totalCount === 1 ? 'story' : 'stories'}
-                </span>
-                {canEdit && <Button
-                    size="sm"
-                    className="h-8 gap-1.5 shrink-0"
-                    onClick={() => navigate({ to: '/stories/$id', params: { id: 'new' } })}
-                >
-                    <Plus className="h-4 w-4" />
-                    New Story
-                </Button>}
-            </TopBarActions>
-
+                    />
+            }
+            toolbar={
+                <>
+                    {/* Sort */}
+                    {!isSearchMode && (
+                        <div className="flex items-center gap-1 shrink-0">
+                            {SORT_OPTIONS.map(({ key, label }) => {
+                                const isActive = sortKey === key;
+                                const SortIcon = isActive
+                                    ? order === 'asc' ? ArrowUp : ArrowDown
+                                    : ArrowUpDown;
+                                return (
+                                    <button
+                                        key={key}
+                                        type="button"
+                                        onClick={() => {
+                                            if (isActive) {
+                                                setOrder(o => o === 'asc' ? 'desc' : 'asc');
+                                            } else {
+                                                setSortKey(key);
+                                                setOrder(key === 'alpha' ? 'asc' : 'desc');
+                                            }
+                                        }}
+                                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1 ${
+                                            isActive
+                                                ? 'bg-primary text-primary-foreground'
+                                                : 'bg-muted text-muted-foreground hover:bg-muted/80'
+                                        }`}
+                                    >
+                                        {label}
+                                        <SortIcon className={`h-3 w-3 ${isActive ? '' : 'opacity-40'}`} />
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
+                    <span className="text-xs text-muted-foreground ml-auto shrink-0">
+                        {totalCount} {totalCount === 1 ? 'story' : 'stories'}
+                    </span>
+                </>
+            }
+            primaryAction={canEdit ? { label: 'New Story', icon: Plus, onClick: newStory } : undefined}
+            bodyClassName="flex flex-col overflow-clip"
+            overlays={overlays}
+        >
             {/* Feed */}
             {isLoading ? (
                 <div className="flex-1 overflow-y-auto">
@@ -183,7 +211,7 @@ export function StoriesListPage() {
                         <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => navigate({ to: '/stories/$id', params: { id: 'new' } })}
+                            onClick={newStory}
                         >
                             <Plus className="h-4 w-4 mr-1.5" />
                             Write your first story
@@ -197,32 +225,7 @@ export function StoriesListPage() {
                     onDelete={canEdit ? setDeleteTarget : undefined}
                 />
             )}
-
-            {/* Delete confirmation */}
-            <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>Delete Story</DialogTitle>
-                        <DialogDescription>
-                            Are you sure you want to delete "{deleteTarget?.title}"? This cannot be
-                            undone.
-                        </DialogDescription>
-                    </DialogHeader>
-                    <DialogFooter>
-                        <Button variant="outline" onClick={() => setDeleteTarget(null)}>
-                            Cancel
-                        </Button>
-                        <Button
-                            variant="destructive"
-                            onClick={handleDelete}
-                            disabled={deleteStory.isPending}
-                        >
-                            {deleteStory.isPending ? 'Deleting…' : 'Delete'}
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
-        </div>
+        </PageShell>
     );
 }
 

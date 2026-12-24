@@ -6,7 +6,7 @@ import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { loadAvatarCrop } from '@/shared/lib/avatarCrop';
 import { CreatePersonDialog } from '@/features/people/components/CreatePersonDialog';
 import { usePermissions } from '@/shared/api/auth';
-import { TopBarActions } from '@/shared/components/layout/TopBarSlotContext';
+import { PageShell } from '@/shared/components/layout/PageShell';
 import { SearchBar } from '@/shared/components/SearchBar';
 import { Badge } from '@/shared/ui/badge';
 import { Skeleton } from '@/shared/ui/skeleton';
@@ -95,30 +95,32 @@ export function PeopleListPage() {
     const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
 
     return (
-        <div className="flex flex-col h-full">
-            <TopBarActions>
-                <div className="w-px h-5 bg-border shrink-0 mx-1" />
+        <PageShell
+            title="People"
+            search={
                 <SearchBar
                     value={filter}
                     onChange={setFilter}
                     placeholder="Search all people…"
                 />
+            }
+            toolbar={
                 <span className="text-xs text-muted-foreground shrink-0">
                     {isSearchMode
                         ? `${totalCount} result${totalCount === 1 ? '' : 's'}`
                         : `${totalCount} people`}
                 </span>
-                {canEdit && <Button size="sm" className="gap-1.5 shrink-0 ml-auto" onClick={() => setCreateOpen(true)}>
-                    <UserPlus className="h-4 w-4" /> New Person
-                </Button>}
-            </TopBarActions>
-
-            <CreatePersonDialog
-                isOpen={createOpen}
-                onClose={() => setCreateOpen(false)}
-                onCreated={(id) => navigate({ to: '/people/$id', params: { id } })}
-            />
-
+            }
+            primaryAction={canEdit ? { label: 'New Person', icon: UserPlus, onClick: () => setCreateOpen(true) } : undefined}
+            bodyClassName="flex flex-col overflow-clip"
+            overlays={
+                <CreatePersonDialog
+                    isOpen={createOpen}
+                    onClose={() => setCreateOpen(false)}
+                    onCreated={(id) => navigate({ to: '/people/$id', params: { id } })}
+                />
+            }
+        >
             <div className="px-4 xl:px-6 pt-2">
                 <div className="grid grid-cols-[48px_1fr_100px_100px_1fr_60px] gap-3 px-3 py-2 text-xs font-medium text-muted-foreground uppercase tracking-wider border-b border-border">
                     <div></div>
@@ -233,6 +235,6 @@ export function PeopleListPage() {
                     </div>
                 </div>
             )}
-        </div>
+        </PageShell>
     );
 }

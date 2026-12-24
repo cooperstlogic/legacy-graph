@@ -30,4 +30,19 @@ export default defineConfig([
       'react-hooks/immutability': 'off',
     },
   },
+  {
+    // Pages fill the top bar only through PageShell's props (SPECIFICATION.md §6.2.2 Page
+    // anatomy): the top bar's slot is private to the layout (and the root route, which
+    // mounts its provider).
+    files: ['**/*.{ts,tsx}'],
+    ignores: ['src/shared/components/layout/**', 'src/routes/__root.tsx'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          group: ['**/layout/TopBarSlot', '**/layout/TopBarSlot.tsx'],
+          message: 'Only TopBar and PageShell use the top bar slot. Pass title, back, toolbar and actions to PageShell instead.',
+        }],
+      }],
+    },
+  },
 ])

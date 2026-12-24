@@ -518,12 +518,11 @@ On a shared instance two people can open the same person or story. Saves must ne
 
 The shell is the same on every page: a left navigation, a top bar, and the page below it. How the navigation shows depends on the width (breakpoints below). Implementation status: being rebuilt in the steps of `docs/responsive-plan.md`. `tests/e2e/responsive.test.ts` checks every page at each width, and pages not yet built to this section are marked `test.fixme` with the step that builds them (see `PROGRESS.md`).
 
-Until those steps land, the responsive parts of this section and of the sections below describe the target, not today's code. Step 2a (breakpoints, app frame, navigation, top bar, toasts) is built. Sections 6.2.1 and 6.2.2 are covered by this table alone; each such passage in a later section also says "*Target, plan step N*". The full list:
+Until those steps land, the responsive parts of this section and of the sections below describe the target, not today's code. Steps 2a (breakpoints, app frame, navigation, top bar, toasts) and 2b (page anatomy: `PageShell` on every page, the toolbar row, the story header) are built. Sections 6.2.1 and 6.2.2 are covered by this table alone; each such passage in a later section also says "*Target, plan step N*". The full list:
 
 | Spec passage | Not built yet | Plan step |
 |---|---|---|
 | 6.4 Command Palette | the mobile palette anchored to the top with a 16 px input | 5 |
-| 6.2.2 Page anatomy, 6.9.2, 6.9.3, 6.10 toolbar, 6.11 `MapToolbar` | `PageShell` title, back, primary and secondary actions and toolbar row on every page (today pages fill the top bar through `TopBarActions`); the story filmstrip marked `data-scroll-x` | 2b |
 | 6.2.2 App frame (tab lists), 6.5.1 Panel Behavior | tab lists that scroll sideways (`data-scroll-x`); tabs on mobile, two columns plus a Context drawer on tablet, collapsible columns on desktop | 3 |
 | 6.6 People (Responsive), 6.10 grid | card rows on mobile, fewer columns on tablet; 2/3/4–6 asset grid columns | 4 |
 | 6.2.2 Touch rules (inputs, dialogs), 6.9.3 mobile footer, 6.10 lightbox | 16 px inputs, dialogs as bottom sheets, the story editor's Save/Discard footer on mobile, the stacked lightbox | 5 |
@@ -533,7 +532,7 @@ Until those steps land, the responsive parts of this section and of the sections
 ```
 Desktop (≥1280)                          Tablet (768–1279)          Mobile (<768)
 ┌────────────┬─────────────────────────┐ ┌───┬──────────────────┐   ┌──────────────────────┐
-│ ◆ Graph    │ Title  [toolbar…] [+ New]│ │ ◆ │ Title [tool…][+] │   │ ☰ Title      🔍 [+] ⋯│
+│ ◆ Graph    │ Title  [toolbar…] [+ New]│ │ ◆ │ Title [tool…][+] │   │ ☰ ← Title    [+] ⋯ 🔍│
 │ ◆ Map      ├─────────────────────────┤ │ ◆ ├──────────────────┤   ├──────────────────────┤
 │ ◆ People   │                         │ │ ◆ │                  │   │ [search……………………]    │
 │ ◆ Stories  │      [Page content]     │ │ ◆ │  [Page content]  │   │ (chip)(chip)(chip)→  │
@@ -564,25 +563,30 @@ Desktop (≥1280)                          Tablet (768–1279)          Mobile (
   - **Sign out** shows the username next to its label where labels show, and in its tooltip on the icon rail.
   - **System status indicator** at the foot of the navigation (`role="status"`): a `StatusDot` for `hydrationState` from `GET /api/system/status`, polled every second while loading and every 30 s once ready (green "Ready"; amber "Connecting…" or "Loading"; red "Offline" when the status can't be fetched), with the people count once ready ("162 people", "1 person"; `totalPeople` from `GET /api/stats`, which leaves out what a guest may not see, so not the status's `nodeCount`, which counts stories too; refreshed after every write, like the git status). On the icon rail it shows the dot only, with the state and count in its tooltip, its accessible name and its screen-reader-only text ("Ready, 162 people"; a live region announces its text, not its name).
 - **Top Bar** (one row, `min-h-14`, grows rather than overflows):
-  - Mobile menu button (mobile only), the app logo (from `md` up), then the optional **back link** and the page **title** (from `PageShell`, below; one source, so pages render no second H1 under it).
+  - Mobile menu button (mobile only), the app logo (from `md` up), then the optional **back link** and the page **title** (from `PageShell`, below). The title is the page's only `h1` (truncated when long, its full text in a tooltip); pages render no second `h1` under it (a story's own title in the reader is an `h2`). Before a lazily loaded page has mounted its `PageShell`, the top bar shows a title from the route.
   - The page's **toolbar** (≥`md` only; on mobile it is a row of its own, below), **primary action** and **secondary actions**.
   - A **search button** (magnifying glass, accessible name "Search") at **every width**, at the right end, which opens the Command Palette. On desktop it shows the hotkey hint (`⌘K` on Apple platforms, `Ctrl K` elsewhere).
   - No breadcrumb trail (removed; pages with a parent use the back link) and no user avatar: sign-in and sign-out are in the navigation and in Settings (Section 6.8.2).
-- **Page anatomy**: every route renders through `PageShell`, which owns the top-bar content, so no page portals into the top bar on its own:
+- **Page anatomy**: every route renders through `PageShell` (`client/src/shared/components/layout/PageShell.tsx`), including its loading and not-found states, the 404 page and the guest's "Sign in to see settings". `PageShell` owns the top-bar content: it renders into a slot of the top bar that only it and `TopBar` may use (`TopBarSlot.tsx`; the client's ESLint config forbids importing it anywhere else), so no page portals into the top bar on its own:
 
   ```
   PageShell
-    title            → top bar title
-    back?            → back link before the title (e.g. Story → Stories, Person → People)
-    primaryAction?   → one button, always visible (New Person, New Story, Upload, Save, Edit Story, Add Event);
-                       icon-only with an accessible name on mobile
-    secondaryActions → e.g. Delete / Discard next to Save; in a "⋯" menu on mobile
-    toolbar?         → search field, filters, sorts, mode switches
-    maxWidth         → 'reading' (720 px) | 'content' (~1400 px) | 'full' (canvases, tables)
+    title             → top bar title (the page's h1)
+    back?             → back link before the title (e.g. Story → Stories, Person → People): an arrow and the
+                        parent's name ("← Stories"), the arrow only on mobile; accessible name "Back to Stories"
+    primaryAction?    → one button, always visible (New Person, New Story, Upload, Save, Edit Story, Add Event);
+                        icon-only with an accessible name on mobile
+    secondaryActions? → e.g. Delete / Discard next to Save (ghost buttons before the primary action from md up);
+                        on mobile in a "⋯" menu (a button named "More actions" opening a menu of menuitems)
+    search?           → the page's search field
+    toolbar?          → filters, sorts, mode switches, summaries ("12 stories")
+    maxWidth?         → 'reading' (720 px) | 'content' (~1400 px) | 'full' (canvases, tables; the default)
   ```
 
-  - **≥`md`**: the toolbar renders inline in the top bar between the title and the actions, and **wraps** onto more rows when it doesn't fit (`flex-wrap`; the bar grows via `min-h-14`).
-  - **<`md`**: the toolbar renders as a **second row below the top bar**: the search field full width, then a horizontally scrollable **chip row** (`data-scroll-x`) for filters, sorts and mode switches. Rarely used controls go into the "⋯" menu. The primary action stays in the top bar, unless the page's own section puts it in a footer that stays visible (the story editor's Save, Section 6.9.3).
+  Actions are data (`PageAction`: label, icon, `onClick`, optional `disabled` and `destructive`), not markup, so `PageShell` can render each as a button or a menu item. A menu item's action runs once the "⋯" menu has closed, so a dialog it opens returns focus to the "More actions" button.
+
+  - **≥`md`**: the search field and the toolbar render inline in the top bar between the title and the actions, and **wrap** onto more rows when they don't fit (`flex-wrap`; the bar grows via `min-h-14`).
+  - **<`md`**: the toolbar renders as a **second row below the top bar**: the search field full width, then a horizontally scrollable **chip row** (`data-scroll-x`) holding the `toolbar` (filters, sorts, mode switches). Rarely used controls go into the "⋯" menu. The primary action stays in the top bar, unless the page's own section puts it in a footer that stays visible (the story editor's Save, Section 6.9.3).
   - **Content width**: the page body is centred at its `maxWidth` on wide screens; `full` pages use the whole width.
 - **Touch rules** (coarse pointers, any width):
   - Tap targets are at least **44 × 44 px** on coarse pointers (`pointer-coarse:` variant); denser sizes are for fine pointers only.
@@ -590,6 +594,7 @@ Desktop (≥1280)                          Tablet (768–1279)          Mobile (
   - Hover cards (`PersonChip`, graph previews) also open on tap, or are skipped in favour of navigating.
   - Text inputs are at least **16 px** on mobile (the base `Input`'s `text-base md:text-sm`; no `text-sm` overrides), so iOS does not zoom on focus.
   - Dialogs become **full-height bottom sheets** below `md`, with `max-h-dvh` and their actions in a footer that stays visible.
+- **Focus after a dialog** (any width): closing a dialog returns focus to what had it when the dialog opened (the shared `DialogContent` and `AlertDialogContent` do this, since most dialogs open without a Radix `Trigger`), so a dialog that a Command Palette command opens returns it to what opened the palette. If the dialog navigated, focus is left to the new page. A confirmation that leaves the page only after a request (the story's Delete and Discard, which can close before the page changes) says so with its own `onCloseAutoFocus`, so focus is left alone there too.
 - **Editing on phones**: adding and editing events, people (names, relationships, private flag) and stories has full parity on mobile. Bulk upload and GEDCOM import must work on mobile but may stay desktop-first in layout.
 - **Toasts** appear top-centre on mobile (clear of bottom-docked bars such as the map time slider), bottom-right from `md` up, offset by the safe areas.
 
@@ -676,7 +681,7 @@ Selecting a command closes the palette and clears the query first. A dialog a co
 
 ### **6.5 The "Holy Grail" Person Detail Page**
 
-A dense layout: three columns on desktop, fewer on narrower screens (Section 6.5.1). The most critical view in the application.
+A dense layout: three columns on desktop, fewer on narrower screens (Section 6.5.1). The most critical view in the application. The top bar (Section 6.2.2) has the back link `← People`, the person's primary name as the title, and the actions (Section 6.5.3); the Identity Panel's click-to-edit name is not a heading.
 
 ```
 ┌──────────────┬──────────────────────┬──────────────┐
@@ -738,7 +743,7 @@ The integrated feed of life events, stories, and gaps. **Virtualized** — only 
   - `EventCard`: Displays event type icon, date (fuzzy `date` + sort-date), location, description excerpt. Expandable for full detail. **If the event has a geocoded `location` (lat/lng populated)**, renders a small static **map snippet** below the location text — a thumbnail tile showing the pinned location. Clicking the map snippet opens the `/map` view filtered to that place.
   - `StoryCard`: Title, excerpt, mentioned persons as `PersonChip` links. **If the story has attached assets**, shows a **thumbnail of the first asset** as a leading image (aspect-ratio 16/9, `object-cover`). Clicking the card navigates to `/stories/:id`.
   - `GapIndicator`: Visual break showing year gap.
-- **Add Event**: Floating action button or "+" button at bottom of timeline. Opens the Event Editor modal.
+- **Add Event**: the page's primary action (Section 6.2.2), editors only. Opens the Event Editor modal. **Write a story** (a new story mentioning this person, `/stories/new?person=<id>`) is a secondary action.
 - **Edit Event**: Click an `EventCard` to open the Event Editor modal pre-filled with that event's data.
 
 #### **6.5.4 Context Panel (Right)**
@@ -790,7 +795,7 @@ Searchable, sortable table/list of all people in the graph. Entry point from the
 
 The landing page. Overview of the family graph.
 
-The page's toolbar (Section 6.2.2; *Target, plan steps 2b and 6*) holds the mode switch, the focal person picker, the force graph's **Find person** field, the view buttons (reset view, fullscreen; reload graph in force mode) and a summary (`162 people · 302 connections`). There is no stats panel; system status is in the navigation and in Settings.
+The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picker, the force graph's **Find person** field, the view buttons (reset view, fullscreen; reload graph in force mode) and a summary (`162 people · 302 connections`). From `md` up, Find person is a toolbar item after the mode switch and the picker, not the page's search field (which comes first), so switching modes doesn't move the mode buttons; on phones it is the page's search field, full width above the chip row (whose sideways scrolling would clip its results). *Target, plan step 6*: their arrangement on mobile (today the whole toolbar is one chip row). There is no stats panel; system status is in the navigation and in Settings.
 
 - **Visualization Mode Toggle**: Three switchable views, toggled by a segmented control: icons + labels from `md` up, icon-only (each with an accessible name) in the mobile chip row:
 
@@ -865,11 +870,10 @@ Blog-feed view of all story Markdown files. Entry point from sidebar.
 Clean reading experience for a single story.
 
 - **Layout**: Centered column (max 720px), wide margins. Typography: `Merriweather` serif.
-- **Header**: Title, date range, tagged places, tagged people as `PersonChip` row (from `people` frontmatter, auto-populated from @mentions on save).
+- **Header**: Title (an `h2`; the page's `h1` is the title in the top bar), date range, tagged places, tagged people as `PersonChip` row (from `people` frontmatter, auto-populated from @mentions on save).
 - **Body**: Rendered by `MilkdownEditor` in `readOnly` mode (same component used for edit mode — keeps view/edit parity). `@N_xxx` mentions are decorated as inline chips with person's display name and HoverCard preview, via ProseMirror `Decoration.inline` + CSS `::before`.
-- **Filmstrip**: Horizontal scrollable strip of all story assets at the bottom, marked `data-scroll-x` so it scrolls inside itself (Section 6.2.2; *Target, plan step 2b*). Each image: square thumbnail, `object-cover`. Click → lightbox (full `object-contain`).
+- **Filmstrip**: Horizontal scrollable strip of all story assets at the bottom, marked `data-scroll-x` so it scrolls inside itself (Section 6.2.2). Each image: square thumbnail, `object-cover`. Click → lightbox (full `object-contain`).
 - **Edit Button**: "Edit Story" is the page's primary action (Section 6.2.2) → switches to editor mode (same URL, `?mode=edit`). **Delete** is a secondary action.
-- *Target, plan step 2b*: the header actions and back link below move into `PageShell`, and the filmstrip is marked `data-scroll-x` (Section 6.2.2).
 - **Back link**: `← Stories` before the title in the top bar (`PageShell` `back`) navigates back to the feed (restoring persisted filter/sort); the top bar title is the story's title, truncated. There is no second breadcrumb bar under the top bar.
 
 #### **6.9.3 Story Editor (`/stories/:id?mode=edit` or `/stories/new`)**
@@ -888,7 +892,7 @@ Rich WYSIWYG editing experience powered by **Milkdown Crepe**.
 - **When a file is still used**: an asset file counts as used when a person's `assets[]`, an event's `assets[]`, a story's frontmatter `assets`, or an inline site-relative `/assets/<name>` reference in a story body names it (`src/core/assetRefs.ts`: Markdown links and images, including `<…>` destinations and escaped parentheses, reference definitions and `<img src>`; not URLs on other hosts). Every file deletion applies this rule: story media `?permanent=true`, admin story deletion, person media `?permanent=true` and `DELETE /api/assets/:filename` (whose `force=true` also strips the inline images). Deleting a file also removes its `_meta/assets.yaml` entry; if that cleanup fails, the deletion still completes and the error is logged.
 - **Save**: `PUT /stories/:id` (or `POST /stories` for new). Auto-extracts @mentions → `people` array.
 - **Auto-save**: Debounced 3-second auto-save while editing. Every save sends `If-Match` with the editor's base version; a `409` opens the Conflict dialog and pauses auto-save (Section 5.5).
-- **Navigation** (*Target, plan step 2b; the mobile footer, step 5*): the same back link and title as the reader. **Save** (**Create** for a new story) is the primary action; **Discard** and **Delete** are secondary actions. On mobile, Save and Discard sit in a footer that stays visible while editing, and Delete is in the "⋯" menu.
+- **Navigation**: the same back link and title as the reader (the title follows the title field as it is typed). **Save** (**Create** for a new story) is the primary action; **Discard** and **Delete** are secondary actions; the save state (`Saving…`, `Unsaved`, `Saved`) is the toolbar. *Target, plan step 5*: on mobile, Save and Discard sit in a footer that stays visible while editing, and Delete is in the "⋯" menu (today Save is the top bar's icon button and Discard and Delete are both in the "⋯" menu).
 
 #### **6.9.4 Stories Feed behavior**
 
@@ -909,7 +913,7 @@ Universal gallery of all files in the `/assets` directory.
 - **Layout**: Grid of 4:3 aspect ratio cards (`object-contain`), its column count set by the width: 2 columns on mobile, 3 on tablet, 4–6 on desktop (as many as fit a minimum card width). Cards never overflow their column (*Target, plan step 4*, for the column counts). Virtualized via `@tanstack/react-virtual`.
 - **Each asset card**: Thumbnail, filename overlay.
 - **AssetDetailModal** (`AssetLightbox`): Click card to open the image with its metadata panel: side by side from `md` up, stacked (image above, metadata below, scrolling) on mobile (*Target, plan step 5*). Keyboard navigation (←/→). Description edit, date_taken edit, person tag/untag via `PersonSearchCombobox`, orphan delete.
-- **Toolbar** (the page toolbar, Section 6.2.2; *Target, plan step 2b*): Type filter (`all`/`image`/`document`), sort (name/size/date) with asc/desc toggle, backend-driven search (`?q=` searches filename, description, person names, story titles). **Upload** is the primary action.
+- **Toolbar** (the page toolbar, Section 6.2.2): Type filter (`all`/`image`/`document`), sort (name/size/date) with asc/desc toggle, backend-driven search (`?q=` searches filename, description, person names, story titles; the page's search field). **Upload** is the primary action.
 - **Orphan Detection**: Assets not in any `person.assets[]` or story Markdown flagged as orphaned. `DELETE /api/assets/:filename` only allowed for orphans (guard).
 - **Bulk Upload** (`BulkUploadDialog`): Drag-drop zone, image previews, shared metadata form (description, date, location via PlaceCombobox, people tagging). `POST /api/assets/upload` (multipart, multi-file, EXIF seed, dedup).
 - **API**:
@@ -1042,7 +1046,7 @@ Map state is split across three Zustand stores by lifetime, with the URL as a fo
 
 #### Mobile (< 768 px)
 
-*Target, plan steps 2b (toolbar row) and 6 (drawer height and safe areas): today the drawer is `h-[40vh]` with no safe-area padding.*
+*Target, plan step 6 (the toolbar row's arrangement, drawer height and safe areas): today the whole `MapToolbar` is the toolbar row's chip row, picker included, and the drawer is `h-[40vh]` with no safe-area padding.*
 
 - The map's toolbar (scope buttons, focal-person picker, event-type filter) is the toolbar row below the top bar (Section 6.2.2): the focal-person picker full width, then the scope buttons and the event-type filter as scrollable chips.
 - Time slider stays bottom-docked, offset from the bottom by the safe-area inset (`env(safe-area-inset-bottom)`).
@@ -1057,7 +1061,7 @@ The navigation's Map item (Globe icon) links to `/map`. The Command Palette (`/`
 ```
 client/src/features/map/
   MapView.tsx          Top-level component
-  MapToolbar.tsx       Map's page toolbar (PageShell `toolbar`, Section 6.2.2; target, step 2b):
+  MapToolbar.tsx       Map's page toolbar (PageShell `toolbar`, Section 6.2.2):
                        scope buttons (Everyone / Focal person / Focal lineage),
                        the shared FocalPersonPicker, and the collapsible
                        "Event types" filter popover that doubles as the legend.
@@ -1490,6 +1494,7 @@ This spec defines _what_ to build. `PROGRESS.md` tracks _how far_ and _what's ne
 *   **CUJ: Holy Grail (Import → View → Edit → Persist)**: Upload GEDCOM → navigate to person → edit name → reload → assert persisted. ✅ Complete.
 *   **CUJ: Search Navigation**: search button → type query → click result → assert navigation (`search-navigation.test.ts`; the `/` hotkey is covered by `command-palette.test.ts`, `/` and Cmd/Ctrl+K in and out of text fields by `app-shell.test.ts`). ✅ Complete.
 *   **CUJ: App Shell**: `tests/e2e/app-shell.test.ts` (Section 6.2.2): at desktop, tablet and phone widths, the frame (`h-dvh`, `overflow: clip`, `viewport-fit=cover`), the labelled desktop rail and its remembered collapse, the tablet icon rail with tooltips, the phone drawer (labels, Dark mode switch, closing on Escape, the backdrop and navigation with focus back on the menu button, Search), the navigation swapping form as the window crosses a breakpoint, the status indicator and the Settings entry's branch, the top-bar search button, the palette hotkeys, the toast position, and Sign out from Settings → Account and from the drawer. ✅ Complete.
+*   **CUJ: Page Anatomy**: `tests/e2e/page-anatomy.test.ts` (Section 6.2.2): every page's title is its only `h1`, in the top bar (the 404 page too, with the phone's menu button); the toolbar inline in the top bar from `md` up and, on phones, a row below it (the search field full width, then a `data-scroll-x` chip row) that still works; the primary action in the top bar, icon-only on phones; the story reader's and editor's back link, Edit Story / Save, and Delete / Discard as buttons from `md` up and in the "⋯" menu on phones; the reader's 720 px column; the person page's back link, name as title and Add Event, and on phones "Write a story" in the "⋯" menu; the Graph's mode buttons staying put when the mode changes, and on phones Find person as the search field with results that can be picked; focus returning to what opened a dialog (Delete, Discard, a dialog a palette command opens) and staying on the new page after one that navigates, even when it navigates after a slow request. ✅ Complete.
 *   **CUJ: Responsive Layout**: `tests/e2e/responsive.test.ts`, in the `desktop` (1920×1080), `tablet` (820×1180) and `mobile` (390×844, touch) Playwright projects: on every route (with content only the test seeds), no interactive element outside the viewport, focusing each control scrolls nothing sideways and overflows no clipping container, and the primary action is on screen and clickable; plus the login page and the hydration overlay. ⏳ In progress: pages not yet built to Section 6.2.2 are marked `test.fixme` with the `docs/responsive-plan.md` step that builds them (see `PROGRESS.md`).
 
 ### **9.4 New Unit Tests Required (Phases 3.11–3.15)**

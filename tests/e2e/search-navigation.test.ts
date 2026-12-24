@@ -32,10 +32,8 @@ test.describe('CUJ 2: Search Navigation', () => {
         // 5. Assert navigation to /people/:id
         await page.waitForURL(/\/people\/N_/, { timeout: 10_000 });
 
-        // 6. Assert person detail page shows correct name (h2.text-xl is the person name, not dialog title)
-        await expect(page.locator('h2.text-xl')).toBeVisible({ timeout: 5_000 });
-        const heading = await page.locator('h2.text-xl').innerText();
-        expect(heading.toLowerCase()).toContain('bach');
+        // 6. Assert person detail page shows correct name (the page title, the top bar's h1)
+        await expect(page.getByRole('banner').getByRole('heading', { level: 1 })).toContainText(/bach/i, { timeout: 5_000 });
     });
 
     test('search button in top bar opens command palette', async ({ page }) => {

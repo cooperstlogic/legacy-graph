@@ -34,6 +34,7 @@ import {
     Sun, Moon, Palette, Upload, Download, AlertTriangle, CheckCircle2,
 } from 'lucide-react';
 import { useUIStore } from '@/shared/store/uiStore';
+import { PageShell } from '@/shared/components/layout/PageShell';
 
 const IMPORT_MODE_DESCRIPTIONS = {
     replace: 'All existing people will be permanently deleted and replaced with records from this file. Git history is preserved, so you can revert if needed.',
@@ -140,218 +141,215 @@ export function SettingsPage() {
     }, []);
 
     return (
-        <div className="h-full overflow-auto p-6 max-w-2xl mx-auto space-y-8">
-            <div>
-                <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
-                <p className="text-sm text-muted-foreground mt-1">System status and configuration</p>
-            </div>
-
-            <SettingsSection id="system-status" title="System Status" icon={Activity} first>
-                {isLoading ? (
-                    <div className="space-y-3">
-                        {Array.from({ length: 4 }).map((_, i) => (
-                            <Skeleton key={i} className="h-10 w-full" />
-                        ))}
-                    </div>
-                ) : (
-                    <div className="grid grid-cols-2 gap-4">
-                        <StatusCard icon={Server} label="Hydration State" value={status?.hydrationState ?? 'unknown'} />
-                        <StatusCard icon={Database} label="Nodes" value={String(status?.nodeCount ?? '—')} />
-                        <StatusCard icon={Database} label="Edges" value={String(status?.edgeCount ?? '—')} />
-                        <StatusCard icon={Clock} label="Cache Written" value={status?.cacheAge ? new Date(status.cacheAge).toLocaleString() : '—'} />
-                    </div>
-                )}
-                {status && <RuntimeStats status={status} />}
-            </SettingsSection>
-
-            <GitStatusPanel />
-            <HistoryLogPanel />
-            <SnapshotsPanel />
-
-            {/* Appearance */}
-            <div className="space-y-4 border-t border-border pt-6">
-                <h2 className="text-lg font-semibold flex items-center gap-2">
-                    <Palette className="h-5 w-5" /> Appearance
-                </h2>
-                <div className="flex items-center justify-between p-3 rounded-lg border border-border bg-card">
-                    <div>
-                        <div className="text-sm font-medium">Theme</div>
-                        <div className="text-xs text-muted-foreground mt-0.5">{theme === 'dark' ? 'Dark mode' : 'Light mode'}</div>
-                    </div>
-                    <Button
-                        variant="outline"
-                        size="icon"
-                        onClick={toggleTheme}
-                        aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                    >
-                        {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                    </Button>
-                </div>
-            </div>
-
-            {/* Account and user management (signed-in instances only) */}
-            <AccountPanel />
-            <UsersPanel />
-
-            {/* Cache Management */}
-            {isAdmin && <div className="space-y-4 border-t border-border pt-6">
-                <h2 className="text-lg font-semibold flex items-center gap-2">
-                    <RefreshCw className="h-5 w-5" /> Cache Management
-                </h2>
-                <div className="flex gap-3">
-                    <Button variant="outline" disabled={rebuilding} onClick={() => setRebuildConfirmOpen(true)}>
-                        {rebuilding ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Rebuilding...</> : <><RefreshCw className="h-4 w-4 mr-2" /> Force Rebuild</>}
-                    </Button>
-                </div>
-                <ForceRebuildDialog open={rebuildConfirmOpen} onOpenChange={setRebuildConfirmOpen} />
-            </div>}
-
-            {/* Data */}
-            <div id="data" className="space-y-6 border-t border-border pt-6 scroll-mt-6">
-                <h2 className="text-lg font-semibold flex items-center gap-2">
-                    <Database className="h-5 w-5" /> Data
-                </h2>
-
-                {/* Import GEDCOM */}
-                {canEdit && <div className="space-y-4">
-                    <div>
-                        <h3 className="text-sm font-semibold">Import GEDCOM</h3>
-                        <p className="text-xs text-muted-foreground mt-0.5">Upload a GEDCOM (.ged) file to populate the graph.</p>
-                    </div>
-
-                    <label
-                        htmlFor="gedcom-upload"
-                        className="flex flex-col items-center justify-center gap-3 p-6 border-2 border-dashed border-border rounded-xl cursor-pointer hover:bg-muted/30 hover:border-muted-foreground/30 transition-colors"
-                    >
-                        <Upload className="h-8 w-8 text-muted-foreground" />
-                        <div className="text-center">
-                            <p className="text-sm font-medium">{importFile ? importFile.name : 'Click to select a .ged file'}</p>
-                            {importFile && (
-                                <p className="text-xs text-muted-foreground mt-1">{(importFile.size / 1024).toFixed(1)} KB</p>
-                            )}
+        <PageShell title="Settings" maxWidth="reading">
+            <div className="p-6 space-y-8">
+                <SettingsSection id="system-status" title="System Status" icon={Activity} first>
+                    {isLoading ? (
+                        <div className="space-y-3">
+                            {Array.from({ length: 4 }).map((_, i) => (
+                                <Skeleton key={i} className="h-10 w-full" />
+                            ))}
                         </div>
-                        <Input
-                            id="gedcom-upload"
-                            type="file"
-                            accept=".ged"
-                            className="hidden"
-                            onChange={handleFileChange}
-                        />
-                    </label>
-
-                    <div className="space-y-3">
-                        <p id="import-mode-label" className="text-sm font-medium">Import mode</p>
-                        <RadioGroup
-                            value={importMode}
-                            onValueChange={(v) => { if (v === 'replace' || v === 'additive') setImportMode(v); }}
-                            aria-labelledby="import-mode-label"
-                            className="space-y-2"
-                        >
-                            <div className="flex items-center space-x-2">
-                                <RadioGroupItem value="replace" id="mode-replace" disabled={!isAdmin} />
-                                <Label htmlFor="mode-replace" className={isAdmin ? 'cursor-pointer' : 'opacity-50'}>
-                                    Replace existing people{!isAdmin && ' (admins only)'}
-                                </Label>
-                            </div>
-                            <div className="flex items-center space-x-2">
-                                <RadioGroupItem value="additive" id="mode-additive" />
-                                <Label htmlFor="mode-additive" className="cursor-pointer">Add to existing people</Label>
-                            </div>
-                        </RadioGroup>
-                        <p className="text-xs text-muted-foreground">{IMPORT_MODE_DESCRIPTIONS[importMode]}</p>
-                    </div>
-
-                    {importError && (
-                        <Badge variant="destructive" className="w-full justify-center py-2">{importError}</Badge>
-                    )}
-
-                    {importResult && (
-                        <div className="flex items-start gap-3 rounded-lg border border-border bg-muted/40 p-4">
-                            <CheckCircle2 className="h-5 w-5 text-green-500 mt-0.5 shrink-0" />
-                            <div className="space-y-1">
-                                <p className="text-sm font-medium">Import complete</p>
-                                <p className="text-xs text-muted-foreground">
-                                    {importResult.imported} {importResult.imported === 1 ? 'person' : 'people'} added
-                                    {importResult.skipped != null && importResult.skipped > 0
-                                        ? `, ${importResult.skipped} duplicate${importResult.skipped === 1 ? '' : 's'} skipped`
-                                        : ''}
-                                </p>
-                            </div>
-                            <Button variant="outline" size="sm" className="ml-auto shrink-0" onClick={() => navigate({ to: '/' })}>
-                                Go to graph
-                            </Button>
+                    ) : (
+                        <div className="grid grid-cols-2 gap-4">
+                            <StatusCard icon={Server} label="Hydration State" value={status?.hydrationState ?? 'unknown'} />
+                            <StatusCard icon={Database} label="Nodes" value={String(status?.nodeCount ?? '—')} />
+                            <StatusCard icon={Database} label="Edges" value={String(status?.edgeCount ?? '—')} />
+                            <StatusCard icon={Clock} label="Cache Written" value={status?.cacheAge ? new Date(status.cacheAge).toLocaleString() : '—'} />
                         </div>
                     )}
+                    {status && <RuntimeStats status={status} />}
+                </SettingsSection>
 
-                    {importing && importProgress && (
-                        <div className="space-y-2">
-                            <div className="flex justify-between text-sm text-muted-foreground">
-                                <span>{importProgress.phase || 'Processing...'}</span>
-                                {importProgress.percent !== undefined && <span>{Math.round(importProgress.percent)}%</span>}
-                            </div>
-                            <div className="h-2 w-full bg-secondary rounded-full overflow-hidden">
-                                <div
-                                    className="h-full bg-primary transition-all duration-300"
-                                    style={{ width: `${importProgress.percent || 0}%` }}
-                                />
-                            </div>
+                <GitStatusPanel />
+                <HistoryLogPanel />
+                <SnapshotsPanel />
+
+                {/* Appearance */}
+                <div className="space-y-4 border-t border-border pt-6">
+                    <h2 className="text-lg font-semibold flex items-center gap-2">
+                        <Palette className="h-5 w-5" /> Appearance
+                    </h2>
+                    <div className="flex items-center justify-between p-3 rounded-lg border border-border bg-card">
+                        <div>
+                            <div className="text-sm font-medium">Theme</div>
+                            <div className="text-xs text-muted-foreground mt-0.5">{theme === 'dark' ? 'Dark mode' : 'Light mode'}</div>
                         </div>
-                    )}
-
-                    <Button
-                        disabled={!importFile || importing || !!importResult}
-                        onClick={() => setImportConfirmOpen(true)}
-                    >
-                        {importing ? (
-                            <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Importing...</>
-                        ) : (
-                            <><Upload className="h-4 w-4 mr-2" /> Import File</>
-                        )}
-                    </Button>
-                </div>}
-
-                {/* Geocode Locations */}
-                {canEdit && <BatchGeocodePanel />}
-
-                {/* Export GEDCOM */}
-                {canExport && <div className="space-y-3 border-t border-border/50 pt-4">
-                    <div>
-                        <h3 className="text-sm font-semibold">Export GEDCOM</h3>
-                        <p className="text-xs text-muted-foreground mt-0.5">Download your entire family tree as a standard GEDCOM 5.5.1 file.</p>
-                    </div>
-                    <Button variant="outline" disabled={exporting} onClick={exportGedcom}>
-                        {exporting
-                            ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Exporting...</>
-                            : <><Download className="h-4 w-4 mr-2" /> Download GEDCOM</>}
-                    </Button>
-                    <p className="text-xs text-muted-foreground">
-                        Includes private people (marked as restricted in the file). Stories and media files are not included.
-                    </p>
-                </div>}
-            </div>
-
-            {/* Import confirmation dialog */}
-            <Dialog open={importConfirmOpen} onOpenChange={setImportConfirmOpen}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle className="flex items-center gap-2">
-                            {importMode === 'replace' && <AlertTriangle className="h-5 w-5 text-amber-500" />}
-                            {importMode === 'replace' ? 'Destructive Action' : 'Add to Existing Data'}
-                        </DialogTitle>
-                        <DialogDescription>{IMPORT_MODE_DESCRIPTIONS[importMode]}</DialogDescription>
-                    </DialogHeader>
-                    <div className="flex justify-end gap-3 pt-4">
-                        <Button variant="outline" onClick={() => setImportConfirmOpen(false)}>Cancel</Button>
                         <Button
-                            variant={importMode === 'replace' ? 'destructive' : 'default'}
-                            onClick={handleImport}
+                            variant="outline"
+                            size="icon"
+                            onClick={toggleTheme}
+                            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
                         >
-                            {importMode === 'replace' ? 'Yes, Replace All' : 'Yes, Import'}
+                            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
                         </Button>
                     </div>
-                </DialogContent>
-            </Dialog>
-        </div>
+                </div>
+
+                {/* Account and user management (signed-in instances only) */}
+                <AccountPanel />
+                <UsersPanel />
+
+                {/* Cache Management */}
+                {isAdmin && <div className="space-y-4 border-t border-border pt-6">
+                    <h2 className="text-lg font-semibold flex items-center gap-2">
+                        <RefreshCw className="h-5 w-5" /> Cache Management
+                    </h2>
+                    <div className="flex gap-3">
+                        <Button variant="outline" disabled={rebuilding} onClick={() => setRebuildConfirmOpen(true)}>
+                            {rebuilding ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Rebuilding...</> : <><RefreshCw className="h-4 w-4 mr-2" /> Force Rebuild</>}
+                        </Button>
+                    </div>
+                    <ForceRebuildDialog open={rebuildConfirmOpen} onOpenChange={setRebuildConfirmOpen} />
+                </div>}
+
+                {/* Data */}
+                <div id="data" className="space-y-6 border-t border-border pt-6 scroll-mt-6">
+                    <h2 className="text-lg font-semibold flex items-center gap-2">
+                        <Database className="h-5 w-5" /> Data
+                    </h2>
+
+                    {/* Import GEDCOM */}
+                    {canEdit && <div className="space-y-4">
+                        <div>
+                            <h3 className="text-sm font-semibold">Import GEDCOM</h3>
+                            <p className="text-xs text-muted-foreground mt-0.5">Upload a GEDCOM (.ged) file to populate the graph.</p>
+                        </div>
+
+                        <label
+                            htmlFor="gedcom-upload"
+                            className="flex flex-col items-center justify-center gap-3 p-6 border-2 border-dashed border-border rounded-xl cursor-pointer hover:bg-muted/30 hover:border-muted-foreground/30 transition-colors"
+                        >
+                            <Upload className="h-8 w-8 text-muted-foreground" />
+                            <div className="text-center">
+                                <p className="text-sm font-medium">{importFile ? importFile.name : 'Click to select a .ged file'}</p>
+                                {importFile && (
+                                    <p className="text-xs text-muted-foreground mt-1">{(importFile.size / 1024).toFixed(1)} KB</p>
+                                )}
+                            </div>
+                            <Input
+                                id="gedcom-upload"
+                                type="file"
+                                accept=".ged"
+                                className="hidden"
+                                onChange={handleFileChange}
+                            />
+                        </label>
+
+                        <div className="space-y-3">
+                            <p id="import-mode-label" className="text-sm font-medium">Import mode</p>
+                            <RadioGroup
+                                value={importMode}
+                                onValueChange={(v) => { if (v === 'replace' || v === 'additive') setImportMode(v); }}
+                                aria-labelledby="import-mode-label"
+                                className="space-y-2"
+                            >
+                                <div className="flex items-center space-x-2">
+                                    <RadioGroupItem value="replace" id="mode-replace" disabled={!isAdmin} />
+                                    <Label htmlFor="mode-replace" className={isAdmin ? 'cursor-pointer' : 'opacity-50'}>
+                                        Replace existing people{!isAdmin && ' (admins only)'}
+                                    </Label>
+                                </div>
+                                <div className="flex items-center space-x-2">
+                                    <RadioGroupItem value="additive" id="mode-additive" />
+                                    <Label htmlFor="mode-additive" className="cursor-pointer">Add to existing people</Label>
+                                </div>
+                            </RadioGroup>
+                            <p className="text-xs text-muted-foreground">{IMPORT_MODE_DESCRIPTIONS[importMode]}</p>
+                        </div>
+
+                        {importError && (
+                            <Badge variant="destructive" className="w-full justify-center py-2">{importError}</Badge>
+                        )}
+
+                        {importResult && (
+                            <div className="flex items-start gap-3 rounded-lg border border-border bg-muted/40 p-4">
+                                <CheckCircle2 className="h-5 w-5 text-green-500 mt-0.5 shrink-0" />
+                                <div className="space-y-1">
+                                    <p className="text-sm font-medium">Import complete</p>
+                                    <p className="text-xs text-muted-foreground">
+                                        {importResult.imported} {importResult.imported === 1 ? 'person' : 'people'} added
+                                        {importResult.skipped != null && importResult.skipped > 0
+                                            ? `, ${importResult.skipped} duplicate${importResult.skipped === 1 ? '' : 's'} skipped`
+                                            : ''}
+                                    </p>
+                                </div>
+                                <Button variant="outline" size="sm" className="ml-auto shrink-0" onClick={() => navigate({ to: '/' })}>
+                                    Go to graph
+                                </Button>
+                            </div>
+                        )}
+
+                        {importing && importProgress && (
+                            <div className="space-y-2">
+                                <div className="flex justify-between text-sm text-muted-foreground">
+                                    <span>{importProgress.phase || 'Processing...'}</span>
+                                    {importProgress.percent !== undefined && <span>{Math.round(importProgress.percent)}%</span>}
+                                </div>
+                                <div className="h-2 w-full bg-secondary rounded-full overflow-hidden">
+                                    <div
+                                        className="h-full bg-primary transition-all duration-300"
+                                        style={{ width: `${importProgress.percent || 0}%` }}
+                                    />
+                                </div>
+                            </div>
+                        )}
+
+                        <Button
+                            disabled={!importFile || importing || !!importResult}
+                            onClick={() => setImportConfirmOpen(true)}
+                        >
+                            {importing ? (
+                                <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Importing...</>
+                            ) : (
+                                <><Upload className="h-4 w-4 mr-2" /> Import File</>
+                            )}
+                        </Button>
+                    </div>}
+
+                    {/* Geocode Locations */}
+                    {canEdit && <BatchGeocodePanel />}
+
+                    {/* Export GEDCOM */}
+                    {canExport && <div className="space-y-3 border-t border-border/50 pt-4">
+                        <div>
+                            <h3 className="text-sm font-semibold">Export GEDCOM</h3>
+                            <p className="text-xs text-muted-foreground mt-0.5">Download your entire family tree as a standard GEDCOM 5.5.1 file.</p>
+                        </div>
+                        <Button variant="outline" disabled={exporting} onClick={exportGedcom}>
+                            {exporting
+                                ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Exporting...</>
+                                : <><Download className="h-4 w-4 mr-2" /> Download GEDCOM</>}
+                        </Button>
+                        <p className="text-xs text-muted-foreground">
+                            Includes private people (marked as restricted in the file). Stories and media files are not included.
+                        </p>
+                    </div>}
+                </div>
+
+                {/* Import confirmation dialog */}
+                <Dialog open={importConfirmOpen} onOpenChange={setImportConfirmOpen}>
+                    <DialogContent>
+                        <DialogHeader>
+                            <DialogTitle className="flex items-center gap-2">
+                                {importMode === 'replace' && <AlertTriangle className="h-5 w-5 text-amber-500" />}
+                                {importMode === 'replace' ? 'Destructive Action' : 'Add to Existing Data'}
+                            </DialogTitle>
+                            <DialogDescription>{IMPORT_MODE_DESCRIPTIONS[importMode]}</DialogDescription>
+                        </DialogHeader>
+                        <div className="flex justify-end gap-3 pt-4">
+                            <Button variant="outline" onClick={() => setImportConfirmOpen(false)}>Cancel</Button>
+                            <Button
+                                variant={importMode === 'replace' ? 'destructive' : 'default'}
+                                onClick={handleImport}
+                            >
+                                {importMode === 'replace' ? 'Yes, Replace All' : 'Yes, Import'}
+                            </Button>
+                        </div>
+                    </DialogContent>
+                </Dialog>
+            </div>
+        </PageShell>
     );
 }
 

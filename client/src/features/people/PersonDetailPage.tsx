@@ -24,6 +24,7 @@ import {
 } from '@/shared/ui/dialog';
 import { Badge } from '@/shared/ui/badge';
 import { cn } from '@/shared/lib/cn';
+import { PageShell } from '@/shared/components/layout/PageShell';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import { PersonHistoryTab } from '@/features/people/components/PersonHistoryTab';
@@ -51,6 +52,8 @@ import { RelationshipSection } from './components/RelationshipSection';
 
 const SEX_OPTIONS = ['M', 'F', 'I', 'U'] as const;
 const SEX_LABELS: Record<string, string> = { M: 'Male', F: 'Female', I: 'Intersex', U: 'Unknown' };
+/** The person page's back link (PageShell `back`). */
+const PEOPLE_BACK = { label: 'People', to: '/people' } as const;
 
 type CropArea = { x: number; y: number; width: number; height: number };
 
@@ -125,23 +128,28 @@ export function PersonDetailPage({ id }: { id: string }) {
 
     if (isLoading) {
         return (
-            <div className="p-6 space-y-4">
-                <div className="flex items-center gap-4">
-                    <Skeleton className="h-20 w-20 rounded-full" />
-                    <div className="space-y-2">
-                        <Skeleton className="h-6 w-48" />
-                        <Skeleton className="h-4 w-32" />
+            <PageShell title="Person" back={PEOPLE_BACK}>
+                <div className="p-6 space-y-4">
+                    <div className="flex items-center gap-4">
+                        <Skeleton className="h-20 w-20 rounded-full" />
+                        <div className="space-y-2">
+                            <Skeleton className="h-6 w-48" />
+                            <Skeleton className="h-4 w-32" />
+                        </div>
                     </div>
                 </div>
-            </div>
+            </PageShell>
         );
     }
 
     if (isError || !person) {
+        const notFound = error instanceof ApiError && error.status === 404;
         return (
-            <div className="p-8 text-center text-muted-foreground">
-                {error instanceof ApiError && error.status === 404 ? 'Person not found.' : 'Failed to load person data.'}
-            </div>
+            <PageShell title={notFound ? 'Person not found' : 'Person'} back={PEOPLE_BACK}>
+                <div className="p-8 text-center text-muted-foreground">
+                    {notFound ? 'Person not found.' : 'Failed to load person data.'}
+                </div>
+            </PageShell>
         );
     }
 
@@ -389,8 +397,141 @@ export function PersonDetailPage({ id }: { id: string }) {
 
     const existingEvent = editingEventIndex !== undefined ? events[editingEventIndex] : undefined;
 
-    return (
+    const overlays = (
         <>
+        {/* Link existing assets picker */}
+        <AssetPickerDialog
+            open={assetPickerOpen}
+            onOpenChange={setAssetPickerOpen}
+            onConfirm={(filenames) => {
+                Promise.all(
+                    filenames.map(fn => linkAsset.mutateAsync({ personId: id, filename: fn }))
+                ).then(() => {
+                    toast.success(filenames.length === 1 ? '1 asset linked.' : `${filenames.length} assets linked.`);
+                }).catch((error) => {
+                    toastFailure('Some assets could not be linked.', error);
+                });
+            }}
+            excludeFilenames={person?.assets as string[] ?? []}
+            title="Link Existing Assets"
+        />
+
+        {/* Asset Lightbox */}
+        {lightboxAsset && (() => {
+            const lbAssets = (person.assets as string[]);
+            const lbAssetData = assetMetaMap.get(lightboxAsset);
+            return (
+                <AssetLightbox
+                    filename={lightboxAsset}
+                    allFilenames={lbAssets}
+                    assetData={lbAssetData}
+                    onClose={() => setLightboxAsset(null)}
+                    onNavigate={(fn) => setLightboxAsset(fn)}
+                    onDeleteRequest={canEdit ? (fn) => handleDeleteAsset(fn) : undefined}
+                    overlayContent={lightboxAsset === primaryPhoto && canEdit ? (
+                        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-black/60 backdrop-blur-sm rounded-full px-4 py-2">
+                            <div className="flex items-center gap-1.5 text-white text-xs">
+                                <Star className="h-3.5 w-3.5 text-yellow-400 fill-yellow-400" />
+                                <span>Primary photo</span>
+                            </div>
+                            <div className="w-px h-4 bg-white/30" />
+                            <button type="button"
+                                onClick={() => { setLightboxAsset(null); setShowCropDialog(true); }}
+                                className="flex items-center gap-1.5 text-white/80 text-xs hover:text-white transition-colors">
+                                <Crop className="h-3.5 w-3.5" />
+                                <span>Crop avatar</span>
+                            </button>
+                        </div>
+                    ) : undefined}
+                />
+            );
+        })()}
+
+        {/* Dialogs */}
+        <EventEditorDialog
+            isOpen={eventDialogOpen}
+            onClose={() => { setEventDialogOpen(false); setEditingEventIndex(undefined); setEventInitialType(undefined); }}
+            personId={id}
+            personChip={{ id, name: displayName }}
+            existingEvent={existingEvent}
+            existingEventIndex={editingEventIndex}
+            currentEvents={events}
+            initialEventType={eventInitialType as Parameters<typeof EventEditorDialog>[0]['initialEventType']}
+        />
+        <RelationshipEditorDialog
+            isOpen={relationshipDialogOpen}
+            onClose={() => setRelationshipDialogOpen(false)}
+            personId={id}
+            currentParents={person.relationships?.parents ?? []}
+            currentChildIds={childIds}
+            allSpouses={computed.allSpouses ?? []}
+            currentEvents={events}
+            siblings={computed.siblings ?? []}
+        />
+
+        {/* Avatar crop dialog — triggered from lightbox on primary image */}
+        {showCropDialog && !!primaryPhoto && (
+            <AvatarCropDialog
+                imageSrc={`/assets/${primaryPhoto}`}
+                onConfirm={(area) => {
+                    saveAvatarCrop(id, area);
+                    setAvatarCrop(area);
+                    setShowCropDialog(false);
+                }}
+                onCancel={() => setShowCropDialog(false)}
+            />
+        )}
+
+        {/* Asset remove confirmation */}
+        <ConfirmDialog open={!!deleteConfirmAsset} onOpenChange={(o) => !o && setDeleteConfirmAsset(null)}>
+            <ConfirmDialogContent className="max-w-sm">
+                <ConfirmDialogHeader>
+                    <ConfirmDialogTitle>Remove Asset</ConfirmDialogTitle>
+                    <ConfirmDialogDescription>
+                        What would you like to do with <span className="font-mono text-xs">{deleteConfirmAsset}</span>?
+                    </ConfirmDialogDescription>
+                </ConfirmDialogHeader>
+                <div className="px-6 pb-2 space-y-2 text-sm text-muted-foreground">
+                    <p><strong className="text-foreground">Remove from profile</strong> — unlinks the file from this person. It stays in the asset gallery.</p>
+                    {isAdmin && <p><strong className="text-foreground">Delete asset</strong> — permanently removes the file from disk.</p>}
+                </div>
+                <ConfirmDialogFooter className="flex-col md:flex-row gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setDeleteConfirmAsset(null)}>Cancel</Button>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleConfirmDeleteAsset}
+                        disabled={deleteAssetMutation.isPending || deleteAssetPermanentlyMutation.isPending}
+                    >
+                        {deleteAssetMutation.isPending ? 'Removing…' : 'Remove from profile'}
+                    </Button>
+                    {isAdmin && <Button
+                        variant="destructive"
+                        size="sm"
+                        onClick={handleDeleteFileEntirely}
+                        disabled={deleteAssetMutation.isPending || deleteAssetPermanentlyMutation.isPending}
+                    >
+                        {deleteAssetPermanentlyMutation.isPending ? 'Deleting…' : 'Delete asset'}
+                    </Button>}
+                </ConfirmDialogFooter>
+            </ConfirmDialogContent>
+        </ConfirmDialog>
+        </>
+    );
+
+    return (
+        <PageShell
+            title={displayName}
+            back={PEOPLE_BACK}
+            primaryAction={canEdit ? { label: 'Add Event', icon: Plus, onClick: openAddEvent } : undefined}
+            secondaryActions={canEdit ? [{
+                label: 'Write a story',
+                icon: BookOpen,
+                onClick: () => navigate({ to: '/stories/$id', params: { id: 'new' }, search: { person: id } }),
+            }] : undefined}
+            bodyClassName="overflow-clip"
+            overlays={overlays}
+        >
             <ResizablePanelGroup orientation="horizontal" className="h-full">
                 {/* Identity Panel */}
                 <ResizablePanel defaultSize="22%" minSize="15%" maxSize="35%">
@@ -457,7 +598,8 @@ export function PersonDetailPage({ id }: { id: string }) {
                                         className="group flex items-center justify-center gap-1 w-full"
                                         title="Click to edit name"
                                     >
-                                        <h2 className="text-xl font-bold tracking-tight">{displayName}</h2>
+                                        {/* Not a heading: the name is the page's h1, in the top bar */}
+                                        <span className="text-xl font-bold tracking-tight">{displayName}</span>
                                         <Pencil className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
                                     </button>
                                 )}
@@ -646,17 +788,6 @@ export function PersonDetailPage({ id }: { id: string }) {
                     <div className="h-full flex flex-col">
                         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
                             <h3 className="text-sm font-semibold">Timeline</h3>
-                            {canEdit && <div className="flex flex-col items-end gap-1">
-                                <Button variant="outline" size="sm" className="gap-1" onClick={openAddEvent}>
-                                    <Plus className="h-3 w-3" /> Add Event
-                                </Button>
-                                <button
-                                    className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
-                                    onClick={() => navigate({ to: '/stories/$id', params: { id: 'new' }, search: { person: id } })}
-                                >
-                                    <BookOpen className="h-3 w-3" /> Write a story
-                                </button>
-                            </div>}
                         </div>
                         <PersonTimeline
                             key={id}
@@ -868,124 +999,6 @@ export function PersonDetailPage({ id }: { id: string }) {
                     </Tabs>
                 </ResizablePanel>
             </ResizablePanelGroup>
-
-            {/* Link existing assets picker */}
-            <AssetPickerDialog
-                open={assetPickerOpen}
-                onOpenChange={setAssetPickerOpen}
-                onConfirm={(filenames) => {
-                    Promise.all(
-                        filenames.map(fn => linkAsset.mutateAsync({ personId: id, filename: fn }))
-                    ).then(() => {
-                        toast.success(filenames.length === 1 ? '1 asset linked.' : `${filenames.length} assets linked.`);
-                    }).catch((error) => {
-                        toastFailure('Some assets could not be linked.', error);
-                    });
-                }}
-                excludeFilenames={person?.assets as string[] ?? []}
-                title="Link Existing Assets"
-            />
-
-            {/* Asset Lightbox */}
-            {lightboxAsset && (() => {
-                const lbAssets = (person.assets as string[]);
-                const lbAssetData = assetMetaMap.get(lightboxAsset);
-                return (
-                    <AssetLightbox
-                        filename={lightboxAsset}
-                        allFilenames={lbAssets}
-                        assetData={lbAssetData}
-                        onClose={() => setLightboxAsset(null)}
-                        onNavigate={(fn) => setLightboxAsset(fn)}
-                        onDeleteRequest={canEdit ? (fn) => handleDeleteAsset(fn) : undefined}
-                        overlayContent={lightboxAsset === primaryPhoto && canEdit ? (
-                            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-black/60 backdrop-blur-sm rounded-full px-4 py-2">
-                                <div className="flex items-center gap-1.5 text-white text-xs">
-                                    <Star className="h-3.5 w-3.5 text-yellow-400 fill-yellow-400" />
-                                    <span>Primary photo</span>
-                                </div>
-                                <div className="w-px h-4 bg-white/30" />
-                                <button type="button"
-                                    onClick={() => { setLightboxAsset(null); setShowCropDialog(true); }}
-                                    className="flex items-center gap-1.5 text-white/80 text-xs hover:text-white transition-colors">
-                                    <Crop className="h-3.5 w-3.5" />
-                                    <span>Crop avatar</span>
-                                </button>
-                            </div>
-                        ) : undefined}
-                    />
-                );
-            })()}
-
-            {/* Dialogs */}
-            <EventEditorDialog
-                isOpen={eventDialogOpen}
-                onClose={() => { setEventDialogOpen(false); setEditingEventIndex(undefined); setEventInitialType(undefined); }}
-                personId={id}
-                personChip={{ id, name: displayName }}
-                existingEvent={existingEvent}
-                existingEventIndex={editingEventIndex}
-                currentEvents={events}
-                initialEventType={eventInitialType as Parameters<typeof EventEditorDialog>[0]['initialEventType']}
-            />
-            <RelationshipEditorDialog
-                isOpen={relationshipDialogOpen}
-                onClose={() => setRelationshipDialogOpen(false)}
-                personId={id}
-                currentParents={person.relationships?.parents ?? []}
-                currentChildIds={childIds}
-                allSpouses={computed.allSpouses ?? []}
-                currentEvents={events}
-                siblings={computed.siblings ?? []}
-            />
-
-            {/* Avatar crop dialog — triggered from lightbox on primary image */}
-            {showCropDialog && !!primaryPhoto && (
-                <AvatarCropDialog
-                    imageSrc={`/assets/${primaryPhoto}`}
-                    onConfirm={(area) => {
-                        saveAvatarCrop(id, area);
-                        setAvatarCrop(area);
-                        setShowCropDialog(false);
-                    }}
-                    onCancel={() => setShowCropDialog(false)}
-                />
-            )}
-
-            {/* Asset remove confirmation */}
-            <ConfirmDialog open={!!deleteConfirmAsset} onOpenChange={(o) => !o && setDeleteConfirmAsset(null)}>
-                <ConfirmDialogContent className="max-w-sm">
-                    <ConfirmDialogHeader>
-                        <ConfirmDialogTitle>Remove Asset</ConfirmDialogTitle>
-                        <ConfirmDialogDescription>
-                            What would you like to do with <span className="font-mono text-xs">{deleteConfirmAsset}</span>?
-                        </ConfirmDialogDescription>
-                    </ConfirmDialogHeader>
-                    <div className="px-6 pb-2 space-y-2 text-sm text-muted-foreground">
-                        <p><strong className="text-foreground">Remove from profile</strong> — unlinks the file from this person. It stays in the asset gallery.</p>
-                        {isAdmin && <p><strong className="text-foreground">Delete asset</strong> — permanently removes the file from disk.</p>}
-                    </div>
-                    <ConfirmDialogFooter className="flex-col md:flex-row gap-2">
-                        <Button variant="outline" size="sm" onClick={() => setDeleteConfirmAsset(null)}>Cancel</Button>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={handleConfirmDeleteAsset}
-                            disabled={deleteAssetMutation.isPending || deleteAssetPermanentlyMutation.isPending}
-                        >
-                            {deleteAssetMutation.isPending ? 'Removing…' : 'Remove from profile'}
-                        </Button>
-                        {isAdmin && <Button
-                            variant="destructive"
-                            size="sm"
-                            onClick={handleDeleteFileEntirely}
-                            disabled={deleteAssetMutation.isPending || deleteAssetPermanentlyMutation.isPending}
-                        >
-                            {deleteAssetPermanentlyMutation.isPending ? 'Deleting…' : 'Delete asset'}
-                        </Button>}
-                    </ConfirmDialogFooter>
-                </ConfirmDialogContent>
-            </ConfirmDialog>
-        </>
+        </PageShell>
     );
 }

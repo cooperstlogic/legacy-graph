@@ -38,7 +38,7 @@ test.describe('CUJ 1: Import → View → Edit → Persist', () => {
         await page.waitForURL(/\/people\/N_/, { timeout: 10_000 });
 
         // 8. Click the name to enter edit mode
-        const nameButton = page.locator('button:has(h2)').first();
+        const nameButton = page.getByTitle('Click to edit name');
         await nameButton.click();
 
         // First name input should appear
@@ -51,14 +51,15 @@ test.describe('CUJ 1: Import → View → Edit → Persist', () => {
         // Press Enter to save
         await firstNameInput.press('Enter');
 
-        // Name should update (target the person name h2, not the dialog title h2)
-        await expect(page.locator('h2.text-xl')).toContainText('EditedJohann', { timeout: 5_000 });
+        // Name should update: the page title (the top bar's h1) and the click-to-edit name
+        await expect(page.getByRole('banner').getByRole('heading', { level: 1 })).toContainText('EditedJohann', { timeout: 5_000 });
+        await expect(nameButton).toContainText('EditedJohann');
 
         // 9. Hard reload
         await page.reload();
         await page.waitForURL(/\/people\/N_/);
 
         // 10. Name should still be updated after reload
-        await expect(page.locator('h2.text-xl')).toContainText('EditedJohann', { timeout: 10_000 });
+        await expect(page.getByRole('banner').getByRole('heading', { level: 1 })).toContainText('EditedJohann', { timeout: 10_000 });
     });
 });
