@@ -119,9 +119,11 @@ client/src/
                  PedigreePanel, pedigreeLayout, dashboardState,
                  useDashboardState
     people/      PeopleListPage, PersonDetailPage, eventTypeConfig,
+                 personPanels (desktop column layout rules),
                  components/ (CreatePersonDialog, EventEditorDialog,
                  RelationshipEditorDialog, RelationshipSection,
-                 AvatarCropDialog, PersonTimeline)
+                 AvatarCropDialog, PersonPanels (layout per width),
+                 PersonTimeline, NotebookPane, PersonHistoryTab)
     search/      SearchPage, CommandPalette
     settings/    SettingsPage, BatchGeocodePanel, geocodeStore
     stories/     StoriesListPage, StoryDetailPage

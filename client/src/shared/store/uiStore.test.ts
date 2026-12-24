@@ -50,3 +50,23 @@ describe('uiStore navCollapsed (SPECIFICATION.md §6.2.2 desktop rail)', () => {
         expect(store.getState().navCollapsed).toBe(true);
     });
 });
+
+describe('uiStore personPanels (SPECIFICATION.md §6.5.1 Desktop)', () => {
+    beforeEach(() => vi.stubGlobal('document', undefined));
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('keeps the person page columns for the session only', async () => {
+        const storage = fakeStorage();
+        vi.stubGlobal('localStorage', storage);
+        const store = await loadStore();
+        expect(store.getState().personPanels.collapsed).toEqual({ identity: false, timeline: false, context: false });
+
+        const next = {
+            sizes: { identity: 30, timeline: 40, context: 30 },
+            collapsed: { identity: true, timeline: false, context: false },
+        };
+        store.getState().setPersonPanels(next);
+        expect(store.getState().personPanels).toEqual(next);
+        expect(storage.map.size).toBe(0);
+    });
+});

@@ -518,12 +518,11 @@ On a shared instance two people can open the same person or story. Saves must ne
 
 The shell is the same on every page: a left navigation, a top bar, and the page below it. How the navigation shows depends on the width (breakpoints below). Implementation status: being rebuilt in the steps of `docs/responsive-plan.md`. `tests/e2e/responsive.test.ts` checks every page at each width, and pages not yet built to this section are marked `test.fixme` with the step that builds them (see `PROGRESS.md`).
 
-Until those steps land, the responsive parts of this section and of the sections below describe the target, not today's code. Steps 2a (breakpoints, app frame, navigation, top bar, toasts) and 2b (page anatomy: `PageShell` on every page, the toolbar row, the story header) are built. Sections 6.2.1 and 6.2.2 are covered by this table alone; each such passage in a later section also says "*Target, plan step N*". The full list:
+Until those steps land, the responsive parts of this section and of the sections below describe the target, not today's code. Steps 2a (breakpoints, app frame, navigation, top bar, toasts), 2b (page anatomy: `PageShell` on every page, the toolbar row, the story header) and 3 (the person page by width, Section 6.5.1) are built. Sections 6.2.1 and 6.2.2 are covered by this table alone; each such passage in a later section also says "*Target, plan step N*". The full list:
 
 | Spec passage | Not built yet | Plan step |
 |---|---|---|
 | 6.4 Command Palette | the mobile palette anchored to the top with a 16 px input | 5 |
-| 6.2.2 App frame (tab lists), 6.5.1 Panel Behavior | tab lists that scroll sideways (`data-scroll-x`); tabs on mobile, two columns plus a Context drawer on tablet, collapsible columns on desktop | 3 |
 | 6.6 People (Responsive), 6.10 grid | card rows on mobile, fewer columns on tablet; 2/3/4–6 asset grid columns | 4 |
 | 6.2.2 Touch rules (inputs, dialogs), 6.9.3 mobile footer, 6.10 lightbox | 16 px inputs, dialogs as bottom sheets, the story editor's Save/Discard footer on mobile, the stacked lightbox | 5 |
 | 6.7 Dashboard toolbar, 6.11 Mobile | mode switch and pickers in the toolbar row (icon-only chips on mobile); the map drawer at `40dvh` with safe-area insets (today `h-[40vh]`) and the slider's safe-area offset | 6 |
@@ -604,7 +603,7 @@ Desktop (≥1280)                          Tablet (768–1279)          Mobile (
 |:------|:-----|:------------|
 | `/` | Graph (Dashboard) | Visualization modes (Force Graph / Fan Chart / Pedigree), Section 6.7 |
 | `/people` | People Browse | Searchable/filterable list of all people |
-| `/people/:id` | Person Detail | "Holy Grail" layout: 3 columns on desktop (see 6.5.1) |
+| `/people/:id` | Person Detail | "Holy Grail" layout: 3 columns on desktop, 2 and a drawer on tablet, tabs on mobile (see 6.5.1) |
 | `/stories` | Stories Feed | Blog-feed view of all stories |
 | `/stories/:id` | Story Reader/Editor | Full-page reader with filmstrip; split-pane editor |
 | `/map` | Map View | Interactive world map of geocoded event locations |
@@ -707,11 +706,19 @@ A dense layout: three columns on desktop, fewer on narrower screens (Section 6.5
 
 #### **6.5.1 Panel Behavior**
 
-The layout depends on the width (breakpoints in Section 6.2.2). *Target, plan step 3*: today the three resizable columns show at every width.
+The layout depends on the width (breakpoints in Section 6.2.2). The same panels show at every width (`features/people/components/PersonPanels.tsx`):
 
-- **Desktop (`≥1280px`)**: the three columns above, **resizable** via drag handles (shadcn/ui `Resizable` / `react-resizable-panels`) and each **collapsible** (to a thin strip with an expand button). Default proportions ~20% / 50% / 30%. Sizes and collapsed state are kept in `uiStore` (persist across navigation within the session).
-- **Tablet (`768–1279px`)**: two columns, Identity and Timeline. The Context Panel (Section 6.5.4) opens as a drawer (`Sheet`) from a button in the page toolbar.
-- **Mobile (`<768px`)**: one column with tabs: **Profile** (the Identity Panel), **Timeline**, **Assets**, **Notebook**, and **More** (GEDCOM, History).
+- **Desktop (`≥1280px`)**: the three columns above, headed **Profile**, **Timeline** and the Context Panel's tabs, **resizable** via drag handles (shadcn/ui `Resizable` / `react-resizable-panels`) and each **collapsible**.
+  - Default proportions 22% / 50% / 28%; minimums 15% / 30% / 15%.
+  - A button in each column's header ("Collapse Profile" / "Collapse Timeline" / "Collapse Context") collapses it to a 40 px strip, which is itself the button that expands it again ("Expand …") to the size it had. Focus moves from the one button to the other. Dragging a handle well past a column's minimum collapses it too, and dragging a strip outwards expands it. The other columns share a collapsed column's room in proportion.
+  - One column is always open: the last open one's collapse button is disabled.
+  - A collapsed column stays mounted, so its scroll position and an open notebook editor are kept.
+  - Sizes and collapsed state are kept in `uiStore` (`personPanels`), so they persist while moving between people and pages. They are for the session only: a reload starts from the defaults.
+- **Tablet (`768–1279px`)**: two fixed columns, Profile (the Identity Panel) and Timeline. The Context Panel (Section 6.5.4) opens in a drawer from the right (a `Sheet`, a dialog named "Context") from the **Context** button in the page toolbar. It closes with `Escape`, the backdrop or its close button, and returns focus to the Context button. The asset lightbox opened from the drawer shows over the whole page, and `Escape` closes the lightbox first.
+- **Mobile (`<768px`)**: one column with tabs: **Profile** (the Identity Panel), **Timeline**, **Media** (the Context Panel's Assets), **Notebook**, and **More** (tabs GEDCOM and History; absent for guests, who get neither).
+- **Moving between people** opens a person on their Profile, scrolled to the top, with the drawer closed. The Context Panel keeps its tab.
+- **Crossing a breakpoint** (turning a phone, whose long side can count as a tablet) keeps what was open: a phone's Media, Notebook or More tab becomes the open drawer on the same tab, and back. On desktop the drawer's state is dropped, since the Context Panel always shows.
+- Notebook text being edited is never lost to a tab switch, a closed drawer, a collapsed column or a breakpoint: it is still there, unsaved, when the notebook shows again.
 - Tab lists that can be wider than their panel (the Context Panel's, the mobile tabs) scroll sideways inside their own row (`data-scroll-x`), never the page.
 
 #### **6.5.2 Identity Panel (Left)**
@@ -748,7 +755,7 @@ The integrated feed of life events, stories, and gaps. **Virtualized** — only 
 
 #### **6.5.4 Context Panel (Right)**
 
-Tabbed panel with three tabs:
+Tabbed panel with four tabs, the fourth being **History** (Section 6.12). Guests see only Assets and Notebook (Section 6.14). A column on desktop, a drawer on tablets, and tabs of the page on mobile (Section 6.5.1).
 
 1. **Assets**: Grid of thumbnails (from `/assets/` static delivery). Click to expand/lightbox. Drag-and-drop upload via `PUT /people/:id/media`. Each thumbnail uses `object-cover` within a square aspect-ratio container (crops to square). Lightbox/full-size view uses `object-contain` to show the full image without cropping. Each thumbnail has a **delete button (×)** — clicking opens a confirmation dialog ("Delete this file permanently? This cannot be undone."). On confirm, calls `DELETE /api/people/:id/media/:filename`; asset removed from YAML and binary deleted from disk. **Optimistic update**: on confirm, immediately remove the asset from the local React Query cache before the API response (reverts on error). If the deleted asset was the primary photo, the avatar in the Identity Panel must immediately fall back to generated initials — no page reload required.
 2. **Notebook**: `scrapbook_md` (lazy-loaded per spec 2.3B) in a Milkdown Crepe editor (see 6.9.5), readonly until "Edit" is clicked; Save/Cancel while editing. Save reads the editor's current Markdown (not the debounced `onChange` state) and sends it via `PUT /people/:id` with `If-Match` (the person's version when Edit was clicked), then refetches the person. The editor stays open until the save succeeds; a failed save keeps the text. A `409` opens the Conflict dialog (Section 5.5). Content safety: see 7.3.
@@ -1495,6 +1502,7 @@ This spec defines _what_ to build. `PROGRESS.md` tracks _how far_ and _what's ne
 *   **CUJ: Search Navigation**: search button → type query → click result → assert navigation (`search-navigation.test.ts`; the `/` hotkey is covered by `command-palette.test.ts`, `/` and Cmd/Ctrl+K in and out of text fields by `app-shell.test.ts`). ✅ Complete.
 *   **CUJ: App Shell**: `tests/e2e/app-shell.test.ts` (Section 6.2.2): at desktop, tablet and phone widths, the frame (`h-dvh`, `overflow: clip`, `viewport-fit=cover`), the labelled desktop rail and its remembered collapse, the tablet icon rail with tooltips, the phone drawer (labels, Dark mode switch, closing on Escape, the backdrop and navigation with focus back on the menu button, Search), the navigation swapping form as the window crosses a breakpoint, the status indicator and the Settings entry's branch, the top-bar search button, the palette hotkeys, the toast position, and Sign out from Settings → Account and from the drawer. ✅ Complete.
 *   **CUJ: Page Anatomy**: `tests/e2e/page-anatomy.test.ts` (Section 6.2.2): every page's title is its only `h1`, in the top bar (the 404 page too, with the phone's menu button); the toolbar inline in the top bar from `md` up and, on phones, a row below it (the search field full width, then a `data-scroll-x` chip row) that still works; the primary action in the top bar, icon-only on phones; the story reader's and editor's back link, Edit Story / Save, and Delete / Discard as buttons from `md` up and in the "⋯" menu on phones; the reader's 720 px column; the person page's back link, name as title and Add Event, and on phones "Write a story" in the "⋯" menu; the Graph's mode buttons staying put when the mode changes, and on phones Find person as the search field with results that can be picked; focus returning to what opened a dialog (Delete, Discard, a dialog a palette command opens) and staying on the new page after one that navigates, even when it navigates after a slow request. ✅ Complete.
+*   **CUJ: Person Page Layout**: `tests/e2e/person-layout.test.ts` (Section 6.5.1): on desktop, each column collapsing to its strip and expanding to its old size with focus following, the last open column staying open, collapse by dragging, the strip's width when the window is resized, and sizes and collapsed columns kept between people but not after a reload; on tablets, the Context drawer (focus back on its button, its tab remembered, the lightbox usable inside it, Escape closing the lightbox first) and the avatar's upload with the drawer closed; on phones, the tabs, their sideways scrolling, a relative opening on their Profile from the top, and the open pane kept when the phone is turned; and notebook text surviving a collapse, a closed drawer and a turn. ✅ Complete.
 *   **CUJ: Responsive Layout**: `tests/e2e/responsive.test.ts`, in the `desktop` (1920×1080), `tablet` (820×1180) and `mobile` (390×844, touch) Playwright projects: on every route (with content only the test seeds), no interactive element outside the viewport, focusing each control scrolls nothing sideways and overflows no clipping container, and the primary action is on screen and clickable; plus the login page and the hydration overlay. ⏳ In progress: pages not yet built to Section 6.2.2 are marked `test.fixme` with the `docs/responsive-plan.md` step that builds them (see `PROGRESS.md`).
 
 ### **9.4 New Unit Tests Required (Phases 3.11–3.15)**

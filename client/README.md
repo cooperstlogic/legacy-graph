@@ -12,7 +12,7 @@ React 19 + Vite 7 + TypeScript client for the LegacyGraph genealogy platform.
 - **Icons**: Lucide React
 - **Toasts**: Sonner
 - **Virtualization**: `@tanstack/react-virtual` (Timeline, People table, Stories feed, Search results, Asset gallery)
-- **Resizable panels**: `react-resizable-panels` (Holy Grail 3-column layout)
+- **Resizable panels**: `react-resizable-panels` (the person page's three desktop columns)
 - **Rich text editor**: Milkdown Crepe (`@milkdown/crepe`) with `@mention` support
 - **Map**: `react-leaflet` + OpenStreetMap
 - **Graph viz**: `react-force-graph-2d` (Force Graph); D3 (Fan Chart, Pedigree)
@@ -35,7 +35,7 @@ src/
   components/    Shared UI components (PersonChip, EventEditorDialog, MilkdownEditor, ...)
   components/ui/ shadcn/ui primitives (Button, Dialog, Command, Tabs, ...)
   routes/        File-based TanStack Router pages
-  store/         uiStore.ts — navigation (rail collapsed, phone drawer), search, theme, Stories feed state
+  store/         uiStore.ts — navigation (rail collapsed, phone drawer), search, theme, Stories feed state, person page columns
 ```
 
 ## Key Routes
@@ -44,7 +44,7 @@ src/
 |:-----|:------------|
 | `/` | Dashboard — stats, Force Graph / Fan Chart / Pedigree |
 | `/people` | Virtualised searchable table of all people |
-| `/people/:id` | Person detail — Holy Grail 3-column layout |
+| `/people/:id` | Person detail — three resizable, collapsible columns on desktop; two and a Context drawer on tablet; tabs on phones |
 | `/stories` | Blog-style story feed |
 | `/stories/:id` | Story view + Milkdown Crepe editor |
 | `/map` | Interactive world map of geocoded event locations |

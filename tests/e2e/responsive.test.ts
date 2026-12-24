@@ -82,11 +82,12 @@ interface FocusProblem {
  * element into view first, which is the bug, so it would hide it), and after each one checks
  * that nothing was scrolled sideways and that no overflow-hidden/clip ancestor of the control
  * has content wider than itself. Scroll positions are put back after each control, so each
- * is judged on its own.
+ * is judged on its own. `within` limits it to a part of the page (a tab's panel, a drawer).
  */
-async function focusProblems(page: Page): Promise<FocusProblem[]> {
-    const count = await page.evaluate((selector) => {
-        const els = [...document.querySelectorAll<HTMLElement>(selector)]
+async function focusProblems(page: Page, within: Locator = page.locator('body')): Promise<FocusProblem[]> {
+    const count = await within.evaluate((root, selector) => {
+        document.querySelectorAll('[data-responsive-probe]').forEach(e => e.removeAttribute('data-responsive-probe'));
+        const els = [...root.querySelectorAll<HTMLElement>(selector)]
             .filter(e => e.checkVisibility({ visibilityProperty: true }));
         els.forEach((e, i) => e.setAttribute('data-responsive-probe', String(i)));
         return els.length;
@@ -260,11 +261,11 @@ const ROUTES: RouteCase[] = [
     },
     {
         name: 'Person detail',
-        fixme: { tablet: 'plan step 3 (person detail)', mobile: 'plan step 3 (person detail)' },
         path: () => `/people/${seed.personId}`,
         ready: async page => {
             await expect(page.getByRole('heading', { name: seed.personName })).toBeAttached();
-            await expect(page.getByText('Springfield').first()).toBeAttached();
+            // In the Identity Panel, which shows at every width (the phone's first tab)
+            await expect(page.getByText('b. 3 MAR 1901')).toBeVisible();
         },
         primary: page => action(page, 'Add Event'),
     },
@@ -416,6 +417,55 @@ test.describe('Responsive layout: app pages', () => {
             await checkLayout(page, { primary: route.primary?.(page) });
         });
     }
+
+    // The person page's tabs (SPECIFICATION.md §6.5.1): the route test above sees only the pane
+    // that is open first, so each one is checked here, on phones (tabs) and tablets (drawer).
+    test('Person detail panes', async ({ page }, testInfo) => {
+        const width = widthOf(testInfo);
+        test.skip(width === 'desktop', 'the desktop shows every column at once');
+        await page.goto(`/people/${seed.personId}`);
+        await expect(page.getByRole('heading', { name: seed.personName })).toBeAttached();
+
+        const checkPane = async (name: string, pane: Locator) => {
+            await page.evaluate(async () => { await document.fonts.ready; });
+            expect.soft(await offscreenControls(page), `${name}: controls outside the viewport`).toEqual([]);
+            expect.soft(await sidewaysScrollers(page), `${name}: boxes that scroll sideways`).toEqual([]);
+            expect.soft(await focusProblems(page, pane), `${name}: focusing a control`).toEqual([]);
+        };
+        const photo = page.locator(`img[alt="${displayName(seed.photo)}"]`);
+        const openTab = (scope: Page | Locator, name: string) => scope.getByRole('tab', { name, exact: true }).click();
+
+        if (width === 'mobile') {
+            // The open tab's own panel (More holds a second tab list, so take the outer one)
+            const panel = page.getByRole('tabpanel').first();
+            await expect(page.getByRole('tab')).toHaveText(['Profile', 'Timeline', 'Media', 'Notebook', 'More']);
+            await openTab(page, 'Timeline');
+            await expect(panel.getByText('Springfield')).toBeVisible();
+            await checkPane('Timeline', panel);
+            await openTab(page, 'Media');
+            await expect(panel.locator(photo)).toBeVisible();
+            await checkPane('Media', panel);
+            await openTab(page, 'Notebook');
+            await expect(panel.getByRole('button', { name: 'Edit' })).toBeVisible();
+            await checkPane('Notebook', panel);
+            await openTab(page, 'More');
+            await expect(panel.getByText('No GEDCOM data available')).toBeVisible();
+            await checkPane('More', panel);
+        } else {
+            await page.getByRole('button', { name: 'Context', exact: true }).click();
+            const drawer = page.getByRole('dialog', { name: 'Context' });
+            await expect(drawer.locator(photo)).toBeVisible();
+            // Measured once the drawer has slid in
+            await expect(drawer).toBeInViewport({ ratio: 1 });
+            await checkPane('Assets', drawer.getByRole('tabpanel'));
+            await openTab(drawer, 'Notebook');
+            await expect(drawer.getByRole('button', { name: 'Edit' })).toBeVisible();
+            await checkPane('Notebook', drawer.getByRole('tabpanel'));
+            await openTab(drawer, 'GEDCOM');
+            await expect(drawer.getByText('No GEDCOM data available')).toBeVisible();
+            await checkPane('GEDCOM', drawer.getByRole('tabpanel'));
+        }
+    });
 });
 
 test.describe('Responsive layout: login page', () => {
