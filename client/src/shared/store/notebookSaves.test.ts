@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { noteWriteFromResponse } from '@/shared/api/versions';
 import {
     beginNotebookSave, discardUnsavedNotebook, notebookKey, resetNotebookSaves, savingNotebookText, unsavedNotebook,
+    pendingNotebook,
 } from './notebookSaves';
 
 const anna = notebookKey('anna', 'p1');
@@ -45,6 +46,15 @@ describe('notebookSaves', () => {
         second.failed();
         third.failed();
         expect(kept()).toBe('three');
+    });
+
+    it('an edit starts from the running save, with its base, before an older failed text', () => {
+        expect(pendingNotebook(anna)).toBeUndefined();
+        begin('one').failed();
+        expect(pendingNotebook(anna)?.text).toBe('one');
+        begin('two', 'v7');
+        expect(pendingNotebook(anna)?.text).toBe('two');
+        expect(pendingNotebook(anna)?.base.get()).toBe('v7');
     });
 
     it('discards only the text it is given', () => {

@@ -7,7 +7,7 @@ import { useEditBase } from '@/shared/api/useEditBase';
 import { ConflictDialog } from '@/shared/components/ConflictDialog';
 import { useSavePerson } from './useSavePerson';
 import {
-    beginNotebookSave, discardUnsavedNotebook, notebookKey, unsavedNotebook, useNotebookSaves,
+    beginNotebookSave, discardUnsavedNotebook, notebookKey, pendingNotebook, unsavedNotebook, useNotebookSaves,
 } from '@/shared/store/notebookSaves';
 import { AssetLightbox } from '@/features/assets/components/AssetLightbox';
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
@@ -270,10 +270,10 @@ export function PersonDetailPage({ id }: { id: string }) {
     const savedNotebook = savingNotebook?.text ?? person.scrapbook_md ?? '';
 
     const startEditNotebook = () => {
-        const unsaved = unsavedNotebook(unsavedKey);
-        setNotebookContent(unsaved?.text ?? savedNotebook);
-        notebookBase.reset(unsaved ? unsaved.base.get() : person._version);
-        setNotebookEdit({ id, unsaved });
+        const pending = pendingNotebook(unsavedKey);
+        setNotebookContent(pending?.text ?? savedNotebook);
+        notebookBase.reset(pending ? pending.base.get() : person._version);
+        setNotebookEdit({ id, unsaved: pending === unsavedNotebook(unsavedKey) ? pending : undefined });
         setNotebookDraftVersion(v => v + 1);
     };
 

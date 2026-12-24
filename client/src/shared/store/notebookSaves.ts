@@ -39,6 +39,10 @@ export const notebookKey = (username: string | null, personId: string) => `${use
 export const savingNotebookText = (key: string) => useNotebookSaves.getState().saving[key]?.text;
 export const unsavedNotebook = (key: string) => useNotebookSaves.getState().unsaved[key];
 
+/** What a new edit starts from, if not the person's own data: its text and its base go
+ *  together. The running save is always newer than a kept text. */
+export const pendingNotebook = (key: string) => useNotebookSaves.getState().saving[key] ?? unsavedNotebook(key);
+
 /** Drop the kept text: `only` that one if given, for an edit that must not drop a newer one. */
 export function discardUnsavedNotebook(key: string, only?: NotebookText): void {
     const kept = unsavedNotebook(key);

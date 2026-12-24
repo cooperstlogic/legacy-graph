@@ -322,10 +322,9 @@ test.describe('desktop: three collapsible columns', () => {
         async function holdSave(page: Page, id: string, status?: number) {
             let release = () => {};
             const held = new Promise<void>(resolve => { release = resolve; });
-            let first = true;
+            let puts = 0;
             await page.route(`**/api/people/${id}`, async (route) => {
-                if (route.request().method() !== 'PUT' || !first) return route.continue();
-                first = false;
+                if (route.request().method() !== 'PUT' || puts++ > 0) return route.continue();
                 await held;
                 return status ? route.fulfill({ status, json: { error: 'Disk full' } }) : route.continue();
             });
@@ -452,6 +451,49 @@ test.describe('desktop: three collapsible columns', () => {
             await button(page, 'Edit').click();
             await expect(editor(page)).toContainText('Old');
             await expect(editor(page)).not.toContainText('First');
+        });
+
+        test('an edit reopened during a save still conflicts with a change made elsewhere', async ({ page }) => {
+            await openNotebook(page);
+            await button(page, 'Edit').click();
+            await editor(page).click();
+            await page.keyboard.type('Mine ');
+            await expect(editor(page)).toContainText('Mine');
+            // Someone else saves, and the page takes in their version
+            const theirs = await page.request.put(`/api/people/${seed.parentId}`, { data: { scrapbook_md: 'Theirs' } });
+            expect(theirs.ok()).toBeTruthy();
+            await page.getByRole('button', { name: 'Mark private' }).click();
+            await expect(button(page, 'Overwrite')).toBeVisible();
+            const release = await holdSave(page, seed.parentId);
+            await button(page, 'Save').click();
+            await button(page, 'Cancel').click();
+            await button(page, 'Edit').click();
+            await expect(editor(page)).toContainText('Mine');
+            release();
+            await expect(page.getByText(`Failed to save ${seed.parentName}'s notebook.`)).toBeVisible();
+            await button(page, 'Save').click();
+            await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Their version' })).toHaveValue('Theirs');
+            expect(await notes(page, seed.parentId)).toBe('Theirs');
+        });
+
+        test('an edit reopened during a save starts from its text, not from an older failed one', async ({ page }) => {
+            await openNotebook(page);
+            const failFirst = await holdSave(page, seed.parentId, 500);
+            await typeAndSave(page, 'First ');
+            failFirst();
+            await expect(page.getByText('Failed to save notebook.')).toBeVisible();
+            await page.unrouteAll();
+            const release = await holdSave(page, seed.parentId);
+            await editor(page).click();
+            await page.keyboard.type('Second ');
+            await expect(editor(page)).toContainText('Second');
+            await button(page, 'Save').click();
+            await goTo(page, seed.childName);
+            await goTo(page, seed.parentName);
+            await button(page, 'Edit').click();
+            await expect(editor(page)).toContainText('Second');
+            release();
+            await expect(page.getByText('Notebook saved.')).toBeVisible();
         });
 
         test('text kept from a failed save is gone after signing out', async ({ page }) => {
