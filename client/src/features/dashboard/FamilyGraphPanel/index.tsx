@@ -588,7 +588,7 @@ export function FamilyGraphPanel() {
             // Label
             if (globalScale >= 0.5) {
                 const fontSize = Math.max(8, 10 / globalScale);
-                ctx.font = `${fontSize}px 'Fira Code', monospace`;
+                ctx.font = `${fontSize}px 'Fira Code Variable', monospace`;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'top';
                 ctx.shadowColor = isDark ? 'rgba(0,0,0,0.85)' : 'rgba(255,255,255,0.95)';

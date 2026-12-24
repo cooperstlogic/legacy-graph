@@ -10,7 +10,8 @@
   outline: none;
   box-shadow: none;
   --crepe-font-default: inherit;
-  --crepe-font-title: "Merriweather", Georgia, serif;
+  --crepe-font-title: "Merriweather Variable", Georgia, serif;
+  --crepe-font-code: var(--font-mono);
   font-family: inherit;
   font-size: 0.9375rem;
   line-height: 1.75;

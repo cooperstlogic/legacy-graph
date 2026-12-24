@@ -695,15 +695,15 @@ test.describe('phone: one column with tabs', () => {
 
     test('tab lists scroll sideways inside themselves', async ({ page }) => {
         await open(page, { width: 260, height: 844 });
-        // The font swap widens the tabs; without the web fonts the last one ends a third of a
-        // pixel outside, hence the ratio
+        // The font swap widens the tabs
         await page.evaluate(async () => { await document.fonts.ready; });
         const list = page.getByRole('tablist');
         await expect(list).toHaveAttribute('data-scroll-x', /.*/);
         expect(await list.evaluate(e => e.scrollWidth > e.clientWidth)).toBe(true);
         expect(await list.evaluate(e => e.scrollHeight <= e.clientHeight)).toBe(true);
         await tab(page, 'More').click();
-        await expect(tab(page, 'More')).toBeInViewport({ ratio: 0.95 });
+        // It scrolls by whole pixels, so up to half a pixel of the tab may stay outside
+        await expect(tab(page, 'More')).toBeInViewport({ ratio: 0.98 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
 

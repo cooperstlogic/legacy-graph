@@ -33,8 +33,8 @@ Four ideas shape the whole system:
 
 4. **Local-first** — no cloud dependency, no account, no telemetry. Geocoding runs against a local
    GeoNames SQLite database and the map ships its own offline basemap, so none of your data ever
-   leaves the machine. (The only outbound request is the webfont stylesheet in `client/index.html`;
-   self-host those three families if you want a fully airgapped install.)
+   leaves the machine. Fonts are bundled too, so the app also works fully airgapped. (An image
+   that a story or note links to by URL is still fetched from where it lives.)
 
 ### The file format
 
