@@ -60,7 +60,8 @@ css="$(curl -s "http://127.0.0.1:$PORT/" | grep -oE '/static/index-[^"]+\.css')"
     || fail "index.html names no stylesheet"
 font="$(curl -s "http://127.0.0.1:$PORT$css" | grep -oE '/static/inter-latin-opsz-normal-[^)"]+\.woff2')" \
     || fail "the stylesheet ($css) names no Inter font file"
-headers="$(curl -s -o /dev/null -D - "http://127.0.0.1:$PORT$font" | tr -d '\r')"
+headers="$(curl -s -o /dev/null -D - "http://127.0.0.1:$PORT$font" | tr -d '\r')" \
+    || fail "could not fetch $font"
 grep -qi '^content-type: font/woff2$' <<<"$headers" && grep -qi '^cache-control: public, max-age=31536000, immutable$' <<<"$headers" \
     || fail "$font is not served as a cacheable font: $headers"
 api -o /dev/null -d "{\"username\":\"admin\",\"password\":\"$PASSWORD\"}" "http://127.0.0.1:$PORT/api/auth/login"
