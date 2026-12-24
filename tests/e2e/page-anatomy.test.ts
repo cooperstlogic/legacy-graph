@@ -294,6 +294,32 @@ test.describe('Page anatomy: focus after a dialog', () => {
         await page.getByRole('option', { name: new RegExp(seed.personName) }).first().click();
         await expect(page).toHaveURL(new RegExp(`/people/${seed.personId}$`));
         await expectTitle(page, seed.personName);
-        await expect(searchButton).not.toBeFocused();
+        // Once the palette has finished closing, focus has settled: still on <body>
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    });
+
+    test('a confirmation that leaves the page after a slow request does not focus its opener', async ({ page }) => {
+        await open(page, DESKTOP, `/stories/${seed.storyId}?mode=edit`);
+        const title = page.getByPlaceholder('Story title…');
+        await expect(title).toHaveValue(seed.storyTitle);
+        await title.fill(`${seed.storyTitle} (edited)`);
+        // The revert takes longer than the dialog's exit, so it closes before the page changes
+        await page.route('**/api/stories/*', async (route) => {
+            if (route.request().method() === 'PUT') await new Promise((r) => setTimeout(r, 1000));
+            await route.continue();
+        });
+        const peopleLink = page.getByRole('navigation').getByRole('link', { name: 'People', exact: true });
+        await peopleLink.click();
+        const confirm = page.getByRole('dialog', { name: 'Discard changes?' });
+        await confirm.getByRole('button', { name: 'Discard', exact: true }).click();
+        await expect(confirm).toHaveCount(0);
+        await expect(page).toHaveURL(/\/people$/);
+        await expectTitle(page, 'People');
+        expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+        await page.unroute('**/api/stories/*');
+        // The revert put the story back
+        await page.goto(`/stories/${seed.storyId}`);
+        await expectTitle(page, seed.storyTitle);
     });
 });

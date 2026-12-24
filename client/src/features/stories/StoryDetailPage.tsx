@@ -166,8 +166,17 @@ export function StoryDetailPage({ id }: { id: string }) {
     }, [deleteAssetTarget, deleteStoryMedia, updateStory, queryClient, id, lightboxAsset, me]);
 
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+    // Delete and Discard leave the page, but only after a request, which can outlast the
+    // confirmation's exit: so its close must not return focus to what opened it (§6.2.2)
+    const leavingRef = useRef(false);
+    const keepFocusIfLeaving = useCallback((event: Event) => {
+        if (!leavingRef.current) return;
+        leavingRef.current = false;
+        event.preventDefault();
+    }, []);
 
     const handleDelete = useCallback(async () => {
+        leavingRef.current = true;
         setShowDeleteConfirm(false);
         try {
             await deleteStory.mutateAsync(id);
@@ -416,6 +425,7 @@ export function StoryDetailPage({ id }: { id: string }) {
     // ── Discard ───────────────────────────────────────────────────────────────
 
     const handleDiscard = async () => {
+        leavingRef.current = true;
         setShowDiscardConfirm(false);
         if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
 
@@ -740,7 +750,7 @@ export function StoryDetailPage({ id }: { id: string }) {
 
             {/* Delete confirmation */}
             <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-                <DialogContent className="max-w-sm">
+                <DialogContent className="max-w-sm" onCloseAutoFocus={keepFocusIfLeaving}>
                     <DialogHeader>
                         <DialogTitle>Delete story?</DialogTitle>
                         <DialogDescription>
@@ -773,7 +783,7 @@ export function StoryDetailPage({ id }: { id: string }) {
 
             {/* Discard confirmation */}
             <Dialog open={showDiscardConfirm} onOpenChange={setShowDiscardConfirm}>
-                <DialogContent className="max-w-sm">
+                <DialogContent className="max-w-sm" onCloseAutoFocus={keepFocusIfLeaving}>
                     <DialogHeader>
                         <DialogTitle>Discard changes?</DialogTitle>
                         <DialogDescription>
