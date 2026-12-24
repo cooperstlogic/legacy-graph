@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import {
     BookOpen, ChevronsLeftRight, ChevronsRightLeft, Code, History, Image,
@@ -15,6 +15,7 @@ import {
     COLLAPSED_PANEL_PX, DEFAULT_PANEL_SIZES, MIN_PANEL_SIZES, PERSON_PANELS, applyLayout, canCollapse, collapsedInLayout,
     layoutFor, togglePanel, type PanelLayout, type PersonPanel,
 } from '../personPanels';
+import { OverlaySlot } from './OverlaySlot';
 
 // The person page's panels by width (SPECIFICATION.md §6.5.1).
 
@@ -51,8 +52,12 @@ interface PersonPanelsProps extends ContextPanes {
     /** Both fill a flex column and scroll by themselves. */
     identity: ReactNode;
     timeline: ReactNode;
-    /** Shown over the page from inside the drawer (which is modal): the asset lightbox. */
-    drawerOverlay?: ReactNode;
+    /** Holds the asset lightbox, which is not a Radix dialog. The drawer is modal, so nothing
+     *  outside it can be used while it is open: it takes the host in (see OverlaySlot). */
+    lightboxHost: HTMLElement;
+    lightboxOpen: boolean;
+    /** One of the page's dialogs is open. */
+    dialogOpen: boolean;
 }
 
 export function PersonPanels(props: PersonPanelsProps) {
@@ -178,12 +183,15 @@ function PhoneTabs({ view, onViewChange, identity, timeline, assets, notebook, g
 // ── Tablet: two columns and a Context drawer ─────────────────────────────────
 
 function TabletColumns(props: PersonPanelsProps) {
-    const { view, onViewChange, contextButtonRef, identity, timeline, drawerOverlay } = props;
+    const { view, onViewChange, contextButtonRef, identity, timeline, lightboxHost, lightboxOpen, dialogOpen } = props;
     // Where the drawer was opened: if the page has changed since, focus is left to the new one
     const openedAt = useRef<string | null>(null);
     useEffect(() => {
         if (view.contextOpen) openedAt.current = window.location.pathname;
     }, [view.contextOpen]);
+    // A phone turned while a dialog is open: the drawer would open over it, so it waits
+    const [waiting, setWaiting] = useState(dialogOpen);
+    if (waiting && !dialogOpen) setWaiting(false);
 
     return (
         <div className="flex h-full min-h-0">
@@ -194,13 +202,20 @@ function TabletColumns(props: PersonPanelsProps) {
                 <ColumnHeader title="Timeline" />
                 {timeline}
             </section>
-            <Sheet open={view.contextOpen} onOpenChange={(open) => onViewChange(v => ({ ...v, contextOpen: open }))}>
+            <Sheet open={view.contextOpen && !waiting} onOpenChange={(open) => onViewChange(v => ({ ...v, contextOpen: open }))}>
                 <SheetContent
                     side="right"
                     className="w-[28rem] max-w-[85vw]"
                     aria-describedby={undefined}
                     // Escape closes what is on top: the lightbox handles its own
-                    onEscapeKeyDown={(event) => { if (drawerOverlay) event.preventDefault(); }}
+                    onEscapeKeyDown={(event) => { if (lightboxOpen) event.preventDefault(); }}
+                    // The lightbox is outside the drawer for React, so Radix takes it for the page.
+                    // A tap that closed it has a target that is gone by now.
+                    onInteractOutside={(event) => {
+                        const target = event.target as Node;
+                        const pressed = event.detail.originalEvent.target as Node | null;
+                        if ([target, pressed].some(n => n && (lightboxHost.contains(n) || !n.isConnected))) event.preventDefault();
+                    }}
                     onCloseAutoFocus={(event) => {
                         event.preventDefault();
                         if (openedAt.current === window.location.pathname) contextButtonRef.current?.focus({ preventScroll: true });
@@ -209,7 +224,7 @@ function TabletColumns(props: PersonPanelsProps) {
                     <SheetTitle className="sr-only">Context</SheetTitle>
                     {/* Room for the close button at the row's end */}
                     <ContextTabs {...props} listClassName="h-12 pr-12" />
-                    {drawerOverlay}
+                    <OverlaySlot host={lightboxHost} />
                 </SheetContent>
             </Sheet>
         </div>
@@ -259,8 +274,23 @@ function ColumnBody({ panel, collapsed, onToggle, children }: {
     children: ReactNode;
 }) {
     const { title, expand: Icon } = COLUMNS[panel];
+    // While collapsed, the contents keep the width they had: laid out again in the strip (or
+    // not at all), they would change height and lose their scroll position
+    const section = useRef<HTMLElement>(null);
+    const [openWidth, setOpenWidth] = useState<number>();
+    useLayoutEffect(() => {
+        if (collapsed || !section.current) return;
+        const observer = new ResizeObserver(([entry]) => {
+            const width = entry.contentRect.width;
+            // The strip's width shows up here for a moment while a drag collapses the column
+            if (width > COLLAPSED_PANEL_PX) setOpenWidth(width);
+        });
+        observer.observe(section.current);
+        return () => observer.disconnect();
+    }, [collapsed]);
+
     return (
-        <>
+        <div className="relative h-full overflow-clip">
             {collapsed && (
                 <button
                     id={`person-panel-expand-${panel}`}
@@ -275,10 +305,16 @@ function ColumnBody({ panel, collapsed, onToggle, children }: {
                 </button>
             )}
             {/* Kept while collapsed, with its scroll position and any open editor */}
-            <section aria-label={title} hidden={collapsed} className="flex h-full min-h-0 flex-col">
+            <section
+                ref={section}
+                aria-label={title}
+                inert={collapsed}
+                className={cn('flex h-full min-h-0 flex-col', collapsed && 'invisible absolute top-0 left-0')}
+                style={collapsed ? { width: openWidth ?? '20rem' } : undefined}
+            >
                 {children}
             </section>
-        </>
+        </div>
     );
 }
 

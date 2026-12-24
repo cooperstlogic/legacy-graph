@@ -158,6 +158,93 @@ test.describe('desktop: three collapsible columns', () => {
         await expect(profile(page)).toBeHidden();
     });
 
+    test('expanding a column leaves the others open, however narrow they were dragged', async ({ page }) => {
+        await open(page, DESKTOP);
+        const drag = async (name: string, dx: number) => {
+            const box = (await page.getByRole('separator', { name }).boundingBox())!;
+            await page.mouse.move(box.x + box.width / 2, box.y + 300);
+            await page.mouse.down();
+            await page.mouse.move(box.x + dx, box.y + 300, { steps: 8 });
+            await page.mouse.up();
+        };
+        await drag('Resize Context', -300);
+        await button(page, 'Collapse Context').click();
+        await drag('Resize Profile', 190 - await widthOf(profile(page)));
+        await button(page, 'Expand Context').click();
+        await expect(context(page)).toBeVisible();
+        await expect(profile(page)).toBeVisible();
+        await expect(timeline(page)).toBeVisible();
+    });
+
+    test('a collapsed column keeps its scroll position', async ({ page, request }) => {
+        const res = await request.post('/api/people', {
+            data: {
+                names: [{ first: 'Cornelius', last: 'Scrollcheck', primary: true }],
+                sex: 'M',
+                events: Array.from({ length: 40 }, (_, i) => ({
+                    id: `scrollcheck-${i}`, type: 'residence', date: String(1900 + i), sort_date: `${1900 + i}-01-01`,
+                    description: 'A house by the river. '.repeat(1 + i % 4),
+                })),
+            },
+        });
+        expect(res.ok(), await res.text()).toBeTruthy();
+        const id = (await res.json()).id;
+        try {
+            await open(page, DESKTOP, id, 'Cornelius Scrollcheck');
+            // Measuring rows it scrolled to can shift it: take where it settles
+            const settled = async (scroller: Locator) => {
+                let top = -1;
+                await expect.poll(async () => {
+                    const last = top;
+                    top = await scroller.evaluate(e => e.scrollTop);
+                    return top === last;
+                }, { intervals: [300] }).toBe(true);
+                return top;
+            };
+            const scroller = timeline(page).locator('.overflow-y-auto');
+            await scroller.evaluate(e => { e.scrollTop = 900; });
+            const before = await settled(scroller);
+            expect(before).toBeGreaterThan(500);
+            await button(page, 'Collapse Timeline').click();
+            await expect(timeline(page)).toBeHidden();
+            await button(page, 'Expand Timeline').click();
+            await expect(timeline(page)).toBeVisible();
+            expect(Math.abs(await settled(scroller) - before)).toBeLessThanOrEqual(2);
+        } finally {
+            await request.delete(`/api/people/${id}`);
+        }
+    });
+
+    test('cancelled notebook text does not come back', async ({ page }) => {
+        await open(page, DESKTOP);
+        await tab(page, 'Notebook').click();
+        await button(page, 'Edit').click();
+        await page.locator('[contenteditable="true"]').first().click();
+        await page.keyboard.type('Never mind this');
+        await button(page, 'Cancel').click();
+        await button(page, 'Edit').click();
+        await expect(page.locator('[contenteditable="true"]').first()).toBeVisible();
+        await expect(page.getByText('Never mind this')).toHaveCount(0);
+    });
+
+    test('the open notebook changes with the person', async ({ page, request }) => {
+        const notes = { scrapbook_md: 'Barnaby kept bees' };
+        const res = await request.put(`/api/people/${seed.childId}`, { data: notes });
+        expect(res.ok(), await res.text()).toBeTruthy();
+        await open(page, DESKTOP, seed.childId, seed.childName);
+        await tab(page, 'Notebook').click();
+        await expect(context(page).getByText(notes.scrapbook_md)).toBeVisible();
+        // There and back, so the second visit comes from the cache
+        await profile(page).getByRole('link', { name: seed.parentName }).click();
+        await expect(page.getByRole('heading', { level: 1, name: seed.parentName })).toBeVisible();
+        await expect(context(page).getByText(notes.scrapbook_md)).toHaveCount(0);
+        await page.goBack();
+        await expect(context(page).getByText(notes.scrapbook_md)).toBeVisible();
+        await page.goForward();
+        await expect(page.getByRole('heading', { level: 1, name: seed.parentName })).toBeVisible();
+        await expect(context(page).getByText(notes.scrapbook_md)).toHaveCount(0);
+    });
+
     test('text typed in the notebook survives a collapse', async ({ page }) => {
         await open(page, DESKTOP);
         await tab(page, 'Notebook').click();
@@ -284,6 +371,39 @@ test.describe('phone: one column with tabs', () => {
         await page.goBack();
         await expect(page.getByRole('heading', { level: 1, name: seed.childName })).toBeVisible();
         await expect(tab(page, 'Profile')).toHaveAttribute('aria-selected', 'true');
+    });
+
+    test('turning the phone keeps the open photo and what is being typed about it', async ({ page }) => {
+        await open(page, MOBILE);
+        await tab(page, 'Media').click();
+        await page.getByTitle('View full size').click();
+        const name = seed.photo.replace('.png', '').replace(/-/g, ' ');
+        await page.getByRole('button', { name }).click();
+        const field = page.getByPlaceholder(name);
+        await field.fill('A half-typed name');
+
+        await page.setViewportSize({ width: MOBILE.height, height: MOBILE.width });
+        await expect(drawer(page)).toBeVisible();
+        await expect(field).toHaveValue('A half-typed name');
+        await expect(field).toBeFocused();
+        // Usable there, and its backdrop closes only the photo
+        await page.getByRole('button', { name: 'Crop avatar' }).click({ trial: true });
+        await page.mouse.click(4, 4);
+        await expect(field).toBeHidden();
+        await expect(drawer(page)).toBeVisible();
+    });
+
+    test('a dialog open while the phone is turned stays on top', async ({ page }) => {
+        await open(page, MOBILE);
+        await tab(page, 'Media').click();
+        await page.getByRole('button', { name: 'Search existing assets' }).click();
+        const picker = page.getByRole('dialog', { name: 'Link Existing Assets' });
+        await expect(picker).toBeVisible();
+        await page.setViewportSize({ width: MOBILE.height, height: MOBILE.width });
+        await picker.getByRole('button', { name: 'Images', exact: true }).click();
+        await page.keyboard.press('Escape');
+        await expect(picker).toBeHidden();
+        await expect(drawer(page)).toBeVisible();
     });
 
     test('turning the phone keeps the open pane and the text being typed', async ({ page }) => {

@@ -35,6 +35,7 @@ import {
     Lock, LockOpen,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { MilkdownEditorHandle } from '@/shared/components/MilkdownEditor';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -44,6 +45,7 @@ import { ApiError } from '@/shared/api/errors';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { PersonTimeline } from './components/PersonTimeline';
 import { PersonPanels, INITIAL_PERSON_VIEW, type PersonView } from './components/PersonPanels';
+import { OverlaySlot } from './components/OverlaySlot';
 import { NotebookPane } from './components/NotebookPane';
 import { RelationshipSection } from './components/RelationshipSection';
 
@@ -102,6 +104,8 @@ export function PersonDetailPage({ id }: { id: string }) {
 
     // Asset panel state
     const [lightboxAsset, setLightboxAsset] = useState<string | null>(null);
+    // Moves into the tablet's drawer and back, so the lightbox is never remounted by a turn
+    const [lightboxHost] = useState(() => document.createElement('div'));
     const [deleteConfirmAsset, setDeleteConfirmAsset] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
     const deleteAssetMutation = useDeleteAsset();
@@ -274,10 +278,16 @@ export function PersonDetailPage({ id }: { id: string }) {
         saveNotebook();
     };
 
+    const discardNotebookEdit = () => {
+        setEditingNotebook(false);
+        // A new editor, showing the saved text
+        setNotebookDraftVersion(v => v + 1);
+    };
+
     const keepTheirNotebook = () => {
         // The person query was refetched after the 409, so the read-only view shows theirs
         setNotebookConflict(null);
-        setEditingNotebook(false);
+        discardNotebookEdit();
     };
 
     // --- Asset upload (shared by drag-drop and file dialog) ---
@@ -402,9 +412,6 @@ export function PersonDetailPage({ id }: { id: string }) {
 
     const existingEvent = editingEventIndex !== undefined ? events[editingEventIndex] : undefined;
 
-    // The drawer is modal, so nothing outside it can be used while it is open: the lightbox
-    // (not a Radix dialog) has to be inside it
-    const lightboxInDrawer = breakpoint === 'tablet' && view.contextOpen;
     const photoLightbox = lightboxAsset && (
         <AssetLightbox
             filename={lightboxAsset}
@@ -460,7 +467,8 @@ export function PersonDetailPage({ id }: { id: string }) {
             title="Link Existing Assets"
         />
 
-        {!lightboxInDrawer && photoLightbox}
+        <OverlaySlot host={lightboxHost} />
+        {photoLightbox && createPortal(photoLightbox, lightboxHost)}
 
         {/* Dialogs */}
         <EventEditorDialog
@@ -914,7 +922,8 @@ export function PersonDetailPage({ id }: { id: string }) {
             draft={notebookContent}
             saved={person.scrapbook_md ?? ''}
             canEdit={canEdit}
-            draftVersion={notebookDraftVersion}
+            // Per person: this page is reused when moving to a relative
+            editorKey={`${id}:${notebookDraftVersion}`}
             onDraftChange={setNotebookContent}
             onHandOver={(markdown) => {
                 if (markdown === notebookContent) return;
@@ -923,7 +932,7 @@ export function PersonDetailPage({ id }: { id: string }) {
             }}
             onEdit={startEditNotebook}
             onSave={saveNotebook}
-            onCancel={() => setEditingNotebook(false)}
+            onCancel={discardNotebookEdit}
         />
     );
 
@@ -974,7 +983,10 @@ export function PersonDetailPage({ id }: { id: string }) {
                 // Keyed by person: the page and any open dialog belong to one person, and this page
                 // is reused when moving to a relative
                 history={isGuest ? undefined : <PersonHistoryTab key={person.id} person={person} />}
-                drawerOverlay={lightboxInDrawer ? photoLightbox : undefined}
+                lightboxHost={lightboxHost}
+                lightboxOpen={!!lightboxAsset}
+                dialogOpen={assetPickerOpen || eventDialogOpen || relationshipDialogOpen || showCropDialog
+                    || !!deleteConfirmAsset || !!notebookConflict}
             />
         </PageShell>
     );

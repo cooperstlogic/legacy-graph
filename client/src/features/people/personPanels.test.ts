@@ -26,6 +26,17 @@ describe('person page panels (SPECIFICATION.md §6.5.1 Desktop)', () => {
         expect(layoutFor(togglePanel(togglePanel(start, 'timeline'), 'timeline'))).toEqual(start.sizes);
     });
 
+    it('expands a column without squeezing another below its minimum', () => {
+        // Profile dragged narrow while Context was collapsed: scaled down, it is under 15%
+        const layout = layoutFor(state({ sizes: { identity: 9, timeline: 41, context: 50 } }));
+        expect(layout.identity).toBe(15);
+        expect(collapsedInLayout(layout)).toEqual({ identity: false, timeline: false, context: false });
+        expect(sum(layout)).toBeCloseTo(100);
+        // Raising one can push another under its own minimum
+        const both = layoutFor(state({ sizes: { identity: 5, timeline: 31, context: 64 } }));
+        expect(both).toEqual({ identity: 15, timeline: 30, context: 55 });
+    });
+
     it('never collapses the last open column', () => {
         const two = togglePanel(togglePanel(state(), 'identity'), 'timeline');
         expect(canCollapse(two, 'context')).toBe(false);

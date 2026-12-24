@@ -30,11 +30,22 @@ export function togglePanel(state: PersonPanelsState, panel: PersonPanel): Perso
     return { ...state, collapsed: { ...state.collapsed, [panel]: !state.collapsed[panel] } };
 }
 
-/** The layout for a state: open columns share the width in proportion to their sizes. A
- *  collapsed one is 0, which the group raises to its strip's width. */
+/** The layout for a state: open columns share the width in proportion to their sizes, none
+ *  below its minimum (the group would take it for collapsed). A collapsed one is 0, which the
+ *  group raises to its strip's width. */
 export function layoutFor({ sizes, collapsed }: PersonPanelsState): PanelLayout {
-    const open = total(sizes, PERSON_PANELS.filter(p => !collapsed[p]));
-    return byPanel(p => collapsed[p] ? 0 : sizes[p] * 100 / open);
+    let sharing = PERSON_PANELS.filter(p => !collapsed[p]);
+    let atMinimum: PersonPanel[] = [];
+    for (;;) {
+        const room = 100 - total(MIN_PANEL_SIZES, atMinimum);
+        const share = total(sizes, sharing);
+        const tooSmall = sharing.filter(p => sizes[p] * room / share < MIN_PANEL_SIZES[p]);
+        if (tooSmall.length === 0) {
+            return byPanel(p => collapsed[p] ? 0 : atMinimum.includes(p) ? MIN_PANEL_SIZES[p] : sizes[p] * room / share);
+        }
+        atMinimum = [...atMinimum, ...tooSmall];
+        sharing = sharing.filter(p => !tooSmall.includes(p));
+    }
 }
 
 /** Which columns a layout shows collapsed: those below their minimum (less rounding). */

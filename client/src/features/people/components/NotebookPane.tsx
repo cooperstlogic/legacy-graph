@@ -8,9 +8,8 @@ interface NotebookPaneProps {
     editing: boolean;
     /** The text being edited, held by the page so it outlives this pane. */
     draft: string;
-    /** Changes when `draft` was handed over by an unmounting pane: the editor reads its text
-     *  only when it is created, and the next one may be already. */
-    draftVersion: number;
+    /** Changes when the editor must start over: it reads its text only when it is created. */
+    editorKey: string;
     saved: string;
     canEdit: boolean;
     onDraftChange: (markdown: string) => void;
@@ -23,13 +22,13 @@ interface NotebookPaneProps {
 
 /** The person's notebook (SPECIFICATION.md §6.5.4, §6.9.5): read-only until Edit is clicked. */
 export function NotebookPane({
-    editorRef, editing, draft, draftVersion, saved, canEdit, onDraftChange, onHandOver, onEdit, onSave, onCancel,
+    editorRef, editing, draft, editorKey, saved, canEdit, onDraftChange, onHandOver, onEdit, onSave, onCancel,
 }: NotebookPaneProps) {
     // Switching tabs or closing the drawer unmounts the editor, and its onChange is debounced:
     // hand over the last moments' typing before it goes. A layout effect, because its cleanup
     // runs before the editor's own.
-    const latest = useRef({ editing, onHandOver });
-    useEffect(() => { latest.current = { editing, onHandOver }; }, [editing, onHandOver]);
+    const latest = useRef({ editing, onHandOver, editorKey });
+    useEffect(() => { latest.current = { editing, onHandOver, editorKey }; }, [editing, onHandOver, editorKey]);
     useLayoutEffect(() => () => {
         const markdown = editorRef.current?.getMarkdown();
         if (latest.current.editing && markdown != null) latest.current.onHandOver(markdown);
@@ -51,10 +50,11 @@ export function NotebookPane({
                 )}
             </div>
             <MilkdownEditor
-                key={draftVersion}
+                key={editorKey}
                 ref={editorRef}
                 content={editing ? draft : saved}
-                onChange={onDraftChange}
+                // Debounced: a replaced editor can still report its last text
+                onChange={(markdown) => { if (latest.current.editorKey === editorKey) onDraftChange(markdown); }}
                 readOnly={!editing}
                 enableMentions={false}
                 className="rounded-md border border-input bg-transparent text-sm"
