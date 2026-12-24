@@ -911,13 +911,13 @@ export function StoryDetailPage({ id }: { id: string }) {
                             value={fm.title}
                             onChange={(e) => { setFm((p) => ({ ...p, title: e.target.value })); setIsDirty(true); }}
                             className="w-full mb-3 bg-transparent border-none outline-none text-3xl font-bold text-foreground placeholder:text-muted-foreground/50"
-                            style={{ fontFamily: 'Merriweather, Georgia, serif', lineHeight: '1.3', fontSize: '1.875rem' }}
+                            style={{ fontFamily: '"Merriweather Variable", Georgia, serif', lineHeight: '1.3', fontSize: '1.875rem' }}
                         />
                     ) : (
                         // The article's heading; the page's h1 is the title in the top bar
                         <h2
                             className="font-serif text-3xl font-bold mb-3"
-                            style={{ fontFamily: 'Merriweather, Georgia, serif', lineHeight: '1.3' }}
+                            style={{ fontFamily: '"Merriweather Variable", Georgia, serif', lineHeight: '1.3' }}
                         >
                             {fm.title || story?.metadata.title}
                         </h2>

@@ -1,4 +1,11 @@
 @import "tailwindcss";
+/* The app's own copies of its fonts (SPECIFICATION.md §6.1). A browser fetches only the
+   files (per script and style) whose characters are on the page. */
+@import "@fontsource-variable/inter/opsz.css";
+@import "@fontsource-variable/inter/opsz-italic.css";
+@import "@fontsource-variable/fira-code/wght.css";
+@import "@fontsource-variable/merriweather/wght.css";
+@import "@fontsource-variable/merriweather/wght-italic.css";
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
 @import "shadcn/tailwind.css";
@@ -6,9 +13,9 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme {
-  --font-sans: "Inter", sans-serif;
-  --font-serif: "Merriweather", serif;
-  --font-mono: "Fira Code", monospace;
+  --font-sans: "Inter Variable", sans-serif;
+  --font-serif: "Merriweather Variable", serif;
+  --font-mono: "Fira Code Variable", monospace;
 
   --color-background: hsl(240 10% 3.9%);
   --color-foreground: hsl(0 0% 98%);
