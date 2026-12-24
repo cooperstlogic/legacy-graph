@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Smoke test of the self-hosting image (SPECIFICATION.md §7.4): the README's first run,
 # against an empty data folder. Adds a login, starts the container, waits for the health
-# check, checks the fonts are served, signs in, saves a person, and checks the edit is committed to a new repository on
-# main, including after `docker stop` (graceful shutdown flushes pending commits).
+# check, checks the fonts are served, signs in, saves a person, and checks the edit is
+# committed to a new repository on main, including after `docker stop` (graceful
+# shutdown flushes pending commits).
 #
 # Usage: scripts/docker-smoke.sh [image]
 #   With an image (as CI passes the one it just built), tests that image. Without one, builds
@@ -55,7 +56,8 @@ api() { curl -sS -b "$JAR" -c "$JAR" -H 'content-type: application/json' "$@"; }
     || fail "the API answered without a login"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/people")" = 200 ] \
     || fail "the built client is not served"
-css="$(curl -s "http://127.0.0.1:$PORT/" | grep -oE '/static/index-[^"]+\.css')"
+css="$(curl -s "http://127.0.0.1:$PORT/" | grep -oE '/static/index-[^"]+\.css')" \
+    || fail "index.html names no stylesheet"
 font="$(curl -s "http://127.0.0.1:$PORT$css" | grep -oE '/static/inter-latin-opsz-normal-[^)"]+\.woff2')" \
     || fail "the stylesheet ($css) names no Inter font file"
 headers="$(curl -s -o /dev/null -D - "http://127.0.0.1:$PORT$font" | tr -d '\r')"
