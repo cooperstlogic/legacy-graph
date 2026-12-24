@@ -120,6 +120,7 @@ client/src/
                  useDashboardState
     people/      PeopleListPage, PersonDetailPage, eventTypeConfig,
                  personPanels (desktop column layout rules),
+                 notebookSaves (notebook saves in progress),
                  components/ (CreatePersonDialog, EventEditorDialog,
                  RelationshipEditorDialog, RelationshipSection,
                  AvatarCropDialog, PersonPanels (layout per width),

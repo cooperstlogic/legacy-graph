@@ -295,6 +295,115 @@ test.describe('desktop: three collapsible columns', () => {
         await expect(button(page, 'Save')).toBeVisible();
     });
 
+    test('the notebook follows changes made elsewhere, on screen and in a new edit', async ({ page, request }) => {
+        const put = async (data: object) => {
+            const res = await request.put(`/api/people/${seed.childId}`, { data });
+            expect(res.ok(), await res.text()).toBeTruthy();
+        };
+        await put({ scrapbook_md: 'The first notes' });
+        await open(page, DESKTOP, seed.childId, seed.childName);
+        await tab(page, 'Notebook').click();
+        await expect(context(page).getByText('The first notes')).toBeVisible();
+        await put({ scrapbook_md: 'Notes from someone else' });
+        // Any save here refetches the person
+        await page.getByRole('button', { name: /^Mark private/ }).click();
+        await page.getByRole('button', { name: 'Overwrite' }).click();
+        await expect(context(page).getByText('Notes from someone else')).toBeVisible();
+        await button(page, 'Edit').click();
+        await button(page, 'Save').click();
+        await expect(page.getByText('Notebook saved.')).toBeVisible();
+        const child = await (await request.get(`/api/people/${seed.childId}`)).json();
+        expect(child.scrapbook_md.trim()).toBe('Notes from someone else');
+        await put({ private: false });
+    });
+
+    test.describe('while a notebook save is slow', () => {
+        /** Holds the first save of `id` until released, then answers it with `status` if given. */
+        async function holdSave(page: Page, id: string, status?: number) {
+            let release = () => {};
+            const held = new Promise<void>(resolve => { release = resolve; });
+            let first = true;
+            await page.route(`**/api/people/${id}`, async (route) => {
+                if (route.request().method() !== 'PUT' || !first) return route.continue();
+                first = false;
+                await held;
+                return status ? route.fulfill({ status, json: { error: 'Disk full' } }) : route.continue();
+            });
+            return () => release();
+        }
+        const editor = (page: Page) => page.locator('[contenteditable="true"]').first();
+        const notes = async (page: Page, id: string) =>
+            ((await (await page.request.get(`/api/people/${id}`)).json()).scrapbook_md as string).trim();
+        async function openNotebook(page: Page) {
+            const res = await page.request.put(`/api/people/${seed.parentId}`, { data: { scrapbook_md: 'Old' } });
+            expect(res.ok(), await res.text()).toBeTruthy();
+            await open(page, DESKTOP);
+            await tab(page, 'Notebook').click();
+            await expect(context(page).getByText('Old', { exact: true })).toBeVisible();
+        }
+        async function typeAndSave(page: Page, text: string) {
+            await button(page, 'Edit').click();
+            await editor(page).click();
+            await page.keyboard.type(text);
+            await expect(editor(page)).toContainText(text);
+            await button(page, 'Save').click();
+        }
+        async function goTo(page: Page, name: string) {
+            await profile(page).getByRole('link', { name }).click();
+            await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+        }
+
+        test('text typed after Save keeps the editor open', async ({ page }) => {
+            await openNotebook(page);
+            const release = await holdSave(page, seed.parentId);
+            await typeAndSave(page, 'First ');
+            await editor(page).click();
+            await page.keyboard.type('Second ');
+            await expect(editor(page)).toContainText('Second');
+            release();
+            await expect(page.getByText('Notebook saved.')).toBeVisible();
+            await expect(button(page, 'Save')).toBeVisible();
+            await button(page, 'Save').click();
+            await expect(button(page, 'Edit')).toBeVisible();
+            const saved = await notes(page, seed.parentId);
+            expect(saved).toContain('First');
+            expect(saved).toContain('Second');
+        });
+
+        test('coming back shows the text being saved, and a new edit builds on it', async ({ page }) => {
+            await openNotebook(page);
+            const release = await holdSave(page, seed.parentId);
+            await typeAndSave(page, 'First ');
+            await goTo(page, seed.childName);
+            await goTo(page, seed.parentName);
+            await expect(context(page).getByText('First')).toBeVisible();
+            await button(page, 'Edit').click();
+            await editor(page).click();
+            await page.keyboard.type('Second ');
+            await expect(editor(page)).toContainText('Second');
+            release();
+            await expect(page.getByText('Notebook saved.')).toBeVisible();
+            await expect(button(page, 'Save')).toBeVisible();
+            await button(page, 'Save').click();
+            await expect(button(page, 'Edit')).toBeVisible();
+            const saved = await notes(page, seed.parentId);
+            expect(saved).toContain('First');
+            expect(saved).toContain('Second');
+        });
+
+        test('a failure is reported even after saving someone else\'s notebook', async ({ page }) => {
+            await openNotebook(page);
+            const release = await holdSave(page, seed.parentId, 500);
+            await typeAndSave(page, 'First ');
+            await goTo(page, seed.childName);
+            await button(page, 'Edit').click();
+            await button(page, 'Save').click();
+            await expect(page.getByText('Notebook saved.')).toBeVisible();
+            release();
+            await expect(page.getByText(`Failed to save ${seed.parentName}'s notebook.`)).toBeVisible();
+        });
+    });
+
     test('text typed in the notebook survives a collapse', async ({ page }) => {
         await open(page, DESKTOP);
         await tab(page, 'Notebook').click();
@@ -308,6 +417,31 @@ test.describe('desktop: three collapsible columns', () => {
 });
 
 test.describe('tablet: two columns and a Context drawer', () => {
+    test('no top bar control covers another on a narrow tablet, however long the name', async ({ page, request }) => {
+        const name = 'Maximiliane Theodora Wolkenstein-Hohenfels';
+        const [first, middle, last] = name.split(' ');
+        const res = await request.post('/api/people', {
+            data: { names: [{ first: `${first} ${middle}`, last, primary: true }], sex: 'F', events: [] },
+        });
+        expect(res.ok(), await res.text()).toBeTruthy();
+        const { id } = await res.json();
+        try {
+            await open(page, { width: 768, height: 1024 }, id, name);
+            const boxes = await page.getByRole('banner').locator('a, button, h1').evaluateAll(els => els.map((e) => {
+                const r = e.getBoundingClientRect();
+                return { name: e.getAttribute('aria-label') ?? e.textContent, left: r.left, right: r.right, width: r.width };
+            }));
+            for (const [i, box] of boxes.entries()) {
+                if (i > 0) expect(box.left, `${box.name} after ${boxes[i - 1].name}`).toBeGreaterThanOrEqual(boxes[i - 1].right);
+            }
+            expect(boxes.find(b => b.name === name)!.width).toBeGreaterThan(100);
+            await contextButton(page).click();
+            await expect(drawer(page)).toBeVisible();
+        } finally {
+            await request.delete(`/api/people/${id}`);
+        }
+    });
+
     test('the Context button opens a drawer that closes and returns focus', async ({ page }) => {
         await open(page, TABLET);
         await expect(profile(page)).toBeVisible();

@@ -81,8 +81,9 @@ export function PageShell({
                 )}
                 <h1 className={TOP_BAR_TITLE_CLASS} title={title}>{title}</h1>
                 {!mobile && (
-                    // Also the spacer that keeps the actions at the right end
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    // Also the spacer that keeps the actions at the right end. Never narrower than its
+                    // widest control, which would spill over the actions
+                    <div className="flex min-w-min flex-1 flex-wrap items-center gap-2">
                         {search}
                         {toolbar}
                     </div>

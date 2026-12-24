@@ -6,6 +6,7 @@ import { conflictOf, describeConflict, overwriteVersion, versionedFetch, type Co
 import { useEditBase } from '@/shared/api/useEditBase';
 import { ConflictDialog } from '@/shared/components/ConflictDialog';
 import { useSavePerson } from './useSavePerson';
+import { noteNotebookSave, useNotebookSaves } from './notebookSaves';
 import { AssetLightbox } from '@/features/assets/components/AssetLightbox';
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
@@ -91,12 +92,17 @@ export function PersonDetailPage({ id }: { id: string }) {
     const [relationshipDialogOpen, setRelationshipDialogOpen] = useState(false);
 
     // Notebook editing state
-    // Whose notebook is being edited: this page is reused when moving to a relative, and a draft
-    // must not be theirs for even one render (the editor reads its text when it is created)
-    const [notebookEditId, setNotebookEditId] = useState<string | null>(null);
-    const editingNotebook = notebookEditId === id;
-    const currentId = useRef(id);
-    const [notebookContent, setNotebookContent] = useState('');
+    // The open notebook edit. It names its person: this page is reused when moving to a relative,
+    // and a draft must not be theirs for even one render (the editor reads its text when it is
+    // created). The ref is for saves, which can end after the edit they came from.
+    const [notebookEdit, setNotebookEditState] = useState<{ id: string } | null>(null);
+    const notebookEditRef = useRef<{ id: string } | null>(null);
+    const setNotebookEdit = (edit: { id: string } | null) => { notebookEditRef.current = edit; setNotebookEditState(edit); };
+    const editingNotebook = notebookEdit?.id === id;
+    const [notebookContent, setNotebookContentState] = useState('');
+    const notebookContentRef = useRef('');
+    const setNotebookContent = (markdown: string) => { notebookContentRef.current = markdown; setNotebookContentState(markdown); };
+    const savingNotebook = useNotebookSaves(s => s[id]);
     const [notebookDraftVersion, setNotebookDraftVersion] = useState(0);
     const notebookEditorRef = useRef<MilkdownEditorHandle>(null);
     // Optimistic concurrency (§5.5): the version the notebook edit started from
@@ -129,8 +135,8 @@ export function PersonDetailPage({ id }: { id: string }) {
         setEditingEventIndex(undefined);
         setEventInitialType(undefined);
         setRelationshipDialogOpen(false);
-        currentId.current = id;
-        setNotebookEditId(null);
+        notebookEditRef.current = null;
+        setNotebookEditState(null);
         setNotebookConflict(null);
         setLightboxAsset(null);
         setShowCropDialog(false);
@@ -249,34 +255,39 @@ export function PersonDetailPage({ id }: { id: string }) {
     };
 
     // --- Notebook editing ---
+    const savedNotebook = savingNotebook?.text ?? person.scrapbook_md ?? '';
+
     const startEditNotebook = () => {
-        setNotebookContent(person.scrapbook_md ?? '');
+        setNotebookContent(savedNotebook);
         notebookBase.reset(person._version);
-        setNotebookEditId(id);
+        setNotebookEdit({ id });
+        setNotebookDraftVersion(v => v + 1);
     };
 
     // The editor stays open until the save succeeds, so a failed save never loses the text
-    const saveNotebook = () => {
-        // notebookContent trails the editor by Milkdown's onChange debounce
-        const latest = notebookEditorRef.current?.getMarkdown() ?? notebookContent;
+    const saveNotebook = async () => {
+        // The page's copy trails the editor by Milkdown's onChange debounce
+        const latestNotebook = () => notebookEditorRef.current?.getMarkdown() ?? notebookContentRef.current;
+        const latest = latestNotebook();
+        const edit = notebookEditRef.current;
         setNotebookContent(latest);
-        updatePerson.mutate(
-            { id, updates: { scrapbook_md: latest }, baseVersion: notebookBase.get },
-            {
-                onSuccess: () => {
-                    toast.success('Notebook saved.');
-                    // A slow save can end after moving to someone else: leave their edit alone
-                    if (currentId.current !== id) return;
-                    setNotebookConflict(null);
-                    setNotebookEditId(null);
-                },
-                onError: (error) => {
-                    const body = conflictOf<PersonDetail>(error);
-                    if (body && currentId.current === id) setNotebookConflict({ body, mine: latest });
-                    else toastFailure('Failed to save notebook.', error);
-                },
-            }
-        );
+        const saveEnded = noteNotebookSave(id, latest);
+        try {
+            // Not mutate's callbacks: they are dropped when another save starts or the page closes
+            await updatePerson.mutateAsync({ id, updates: { scrapbook_md: latest }, baseVersion: notebookBase.get });
+            toast.success('Notebook saved.');
+            // Only this edit is done, and only if nothing was typed since
+            if (notebookEditRef.current !== edit) return;
+            setNotebookConflict(null);
+            if (latestNotebook() === latest) setNotebookEdit(null);
+        } catch (error) {
+            const body = conflictOf<PersonDetail>(error);
+            const stillOpen = notebookEditRef.current === edit;
+            if (body && stillOpen) setNotebookConflict({ body, mine: latest });
+            else toastFailure(stillOpen ? 'Failed to save notebook.' : `Failed to save ${displayName}'s notebook.`, error);
+        } finally {
+            saveEnded();
+        }
     };
 
     const overwriteNotebook = () => {
@@ -285,11 +296,7 @@ export function PersonDetailPage({ id }: { id: string }) {
         saveNotebook();
     };
 
-    const discardNotebookEdit = () => {
-        setNotebookEditId(null);
-        // A new editor, showing the saved text
-        setNotebookDraftVersion(v => v + 1);
-    };
+    const discardNotebookEdit = () => setNotebookEdit(null);
 
     const keepTheirNotebook = () => {
         // The person query was refetched after the 409, so the read-only view shows theirs
@@ -927,10 +934,10 @@ export function PersonDetailPage({ id }: { id: string }) {
             editorRef={notebookEditorRef}
             editing={editingNotebook}
             draft={notebookContent}
-            saved={person.scrapbook_md ?? ''}
+            saved={savedNotebook}
             canEdit={canEdit}
-            // Per person: this page is reused when moving to a relative
-            editorKey={`${id}:${notebookDraftVersion}`}
+            // A new editor for each person, each edit, and whenever the saved text changes
+            editorKey={`${id}:${editingNotebook ? notebookDraftVersion : `saved:${savedNotebook}`}`}
             onDraftChange={setNotebookContent}
             onHandOver={(markdown) => {
                 if (markdown === notebookContent) return;
