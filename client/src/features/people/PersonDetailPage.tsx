@@ -2,11 +2,13 @@ import { useNavigate } from '@tanstack/react-router';
 import { usePerson, useUpdatePerson, useDeleteAsset, useDeleteAssetPermanently, useAssets, useLinkAsset } from '@/shared/api/hooks';
 import type { AssetListItem } from '@/shared/api/client';
 import type { PersonDetail, TimelineEventItem } from '@/shared/api/people';
-import { conflictOf, describeConflict, followWrites, overwriteVersion, versionedFetch, type ConflictBody } from '@/shared/api/versions';
+import { conflictOf, describeConflict, overwriteVersion, versionedFetch, type ConflictBody } from '@/shared/api/versions';
 import { useEditBase } from '@/shared/api/useEditBase';
 import { ConflictDialog } from '@/shared/components/ConflictDialog';
 import { useSavePerson } from './useSavePerson';
-import { keepUnsavedNotebook, noteNotebookSave, takeUnsavedNotebook, useNotebookSaves } from './notebookSaves';
+import {
+    beginNotebookSave, discardUnsavedNotebook, notebookKey, unsavedNotebook, useNotebookSaves,
+} from '@/shared/store/notebookSaves';
 import { AssetLightbox } from '@/features/assets/components/AssetLightbox';
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
@@ -55,6 +57,13 @@ const SEX_LABELS: Record<string, string> = { M: 'Male', F: 'Female', I: 'Interse
 /** The person page's back link (PageShell `back`). */
 const PEOPLE_BACK = { label: 'People', to: '/people' } as const;
 
+interface NotebookEdit {
+    /** The person. */
+    id: string;
+    /** The text of a failed save that this edit holds: discarding the edit discards it. */
+    unsaved?: ReturnType<typeof unsavedNotebook>;
+}
+
 type CropArea = { x: number; y: number; width: number; height: number };
 
 export function PersonDetailPage({ id }: { id: string }) {
@@ -95,14 +104,15 @@ export function PersonDetailPage({ id }: { id: string }) {
     // The open notebook edit. It names its person: this page is reused when moving to a relative,
     // and a draft must not be theirs for even one render (the editor reads its text when it is
     // created). The ref is for saves, which can end after the edit they came from.
-    const [notebookEdit, setNotebookEditState] = useState<{ id: string } | null>(null);
-    const notebookEditRef = useRef<{ id: string } | null>(null);
-    const setNotebookEdit = (edit: { id: string } | null) => { notebookEditRef.current = edit; setNotebookEditState(edit); };
+    const [notebookEdit, setNotebookEditState] = useState<NotebookEdit | null>(null);
+    const notebookEditRef = useRef<NotebookEdit | null>(null);
+    const setNotebookEdit = (edit: NotebookEdit | null) => { notebookEditRef.current = edit; setNotebookEditState(edit); };
     const editingNotebook = notebookEdit?.id === id;
     const [notebookContent, setNotebookContentState] = useState('');
     const notebookContentRef = useRef('');
     const setNotebookContent = (markdown: string) => { notebookContentRef.current = markdown; setNotebookContentState(markdown); };
-    const savingNotebook = useNotebookSaves(s => s.saving[id]);
+    const unsavedKey = notebookKey(me, id);
+    const savingNotebook = useNotebookSaves(s => s.saving[unsavedKey]);
     const [notebookDraftVersion, setNotebookDraftVersion] = useState(0);
     const notebookEditorRef = useRef<MilkdownEditorHandle>(null);
     // Optimistic concurrency (§5.5): the version the notebook edit started from
@@ -260,10 +270,10 @@ export function PersonDetailPage({ id }: { id: string }) {
     const savedNotebook = savingNotebook?.text ?? person.scrapbook_md ?? '';
 
     const startEditNotebook = () => {
-        const unsaved = takeUnsavedNotebook(id);
+        const unsaved = unsavedNotebook(unsavedKey);
         setNotebookContent(unsaved?.text ?? savedNotebook);
-        notebookBase.reset(unsaved ? unsaved.base : person._version);
-        setNotebookEdit({ id });
+        notebookBase.reset(unsaved ? unsaved.base.get() : person._version);
+        setNotebookEdit({ id, unsaved });
         setNotebookDraftVersion(v => v + 1);
     };
 
@@ -274,29 +284,24 @@ export function PersonDetailPage({ id }: { id: string }) {
         const latest = latestNotebook();
         const edit = notebookEditRef.current;
         setNotebookContent(latest);
-        const saveEnded = noteNotebookSave(id, latest);
-        const base = followWrites('person', id, notebookBase.get());
+        const save = beginNotebookSave(unsavedKey, id, latest, notebookBase.get());
         try {
             // Not mutate's callbacks: they are dropped when another save starts or the page closes
-            await updatePerson.mutateAsync({ id, updates: { scrapbook_md: latest }, baseVersion: base.get });
+            await updatePerson.mutateAsync({ id, updates: { scrapbook_md: latest }, baseVersion: save.baseVersion });
+            save.succeeded();
             toast.success('Notebook saved.');
             // Only this edit is done, and only if nothing was typed since
             if (notebookEditRef.current !== edit) return;
             setNotebookConflict(null);
             if (latestNotebook() === latest) setNotebookEdit(null);
         } catch (error) {
+            const kept = save.failed();
             const body = conflictOf<PersonDetail>(error);
             const stillOpen = notebookEditRef.current === edit;
+            if (stillOpen && edit && kept) edit.unsaved = kept;
             if (body && stillOpen) setNotebookConflict({ body, mine: latest });
             else if (stillOpen) toastFailure('Failed to save notebook.', error);
-            else {
-                // A newer edit of the same notebook was started from this text and still has it
-                if (notebookEditRef.current?.id !== id) keepUnsavedNotebook(id, { text: latest, base: base.get() });
-                toastFailure(`Failed to save ${displayName}'s notebook. Edit it again to get your text back.`, error);
-            }
-        } finally {
-            base.stop();
-            saveEnded();
+            else if (kept) toastFailure(`Failed to save ${displayName}'s notebook. Your text is kept: Edit there opens it again.`, error);
         }
     };
 
@@ -306,7 +311,11 @@ export function PersonDetailPage({ id }: { id: string }) {
         saveNotebook();
     };
 
-    const discardNotebookEdit = () => setNotebookEdit(null);
+    const discardNotebookEdit = () => {
+        const unsaved = notebookEditRef.current?.unsaved;
+        if (unsaved) discardUnsavedNotebook(unsavedKey, unsaved);
+        setNotebookEdit(null);
+    };
 
     const keepTheirNotebook = () => {
         // The person query was refetched after the 409, so the read-only view shows theirs

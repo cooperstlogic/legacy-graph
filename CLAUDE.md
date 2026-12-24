@@ -120,7 +120,6 @@ client/src/
                  useDashboardState
     people/      PeopleListPage, PersonDetailPage, eventTypeConfig,
                  personPanels (desktop column layout rules),
-                 notebookSaves (notebook text not saved yet),
                  components/ (CreatePersonDialog, EventEditorDialog,
                  RelationshipEditorDialog, RelationshipSection,
                  AvatarCropDialog, PersonPanels (layout per width),
@@ -139,7 +138,8 @@ client/src/
                  TopBarSlot: private to TopBar and PageShell)
     lib/         assets, avatarCrop, breakpoint (useBreakpoint), cn,
                  names, navStatus, places, sexColors
-    store/       uiStore (Zustand, app-wide UI state)
+    store/       uiStore (Zustand, app-wide UI state), notebookSaves
+                 (notebook text being saved or left by a failed save)
     ui/          shadcn/ui primitives (button, dialog, input, …)
 ```
 

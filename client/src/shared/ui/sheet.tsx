@@ -3,6 +3,7 @@ import { XIcon } from "lucide-react"
 import { Dialog as SheetPrimitive } from "radix-ui"
 
 import { cn } from "@/shared/lib/cn"
+import { ignoreToastInteraction } from "@/shared/lib/toastEvents"
 
 // A panel that slides in from a screen edge over the page, with a backdrop (shadcn/ui Sheet,
 // on Radix Dialog): Escape, the backdrop and the close button close it, and focus returns to
@@ -38,6 +39,7 @@ function SheetContent({
   children,
   side = "left",
   showCloseButton = true,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "left" | "right"
@@ -58,6 +60,7 @@ function SheetContent({
           className
         )}
         {...props}
+        onInteractOutside={(event) => { ignoreToastInteraction(event); onInteractOutside?.(event) }}
       >
         {children}
         {showCloseButton && (

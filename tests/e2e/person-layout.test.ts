@@ -415,6 +415,70 @@ test.describe('desktop: three collapsible columns', () => {
             await expect(context(page).getByText('First')).toBeVisible();
         });
 
+        test('text kept from a failed save gives way to a later save that succeeds', async ({ page }) => {
+            await openNotebook(page);
+            const release = await holdSave(page, seed.parentId, 500);
+            await typeAndSave(page, 'First ');
+            await page.getByRole('link', { name: 'Back to People' }).click();
+            await expect(page.getByRole('heading', { level: 1, name: 'People' })).toBeVisible();
+            await page.goBack();
+            await tab(page, 'Notebook').click();
+            await expect(context(page).getByText('First')).toBeVisible();
+            await typeAndSave(page, 'Second ');
+            release();
+            await expect(page.getByText('Notebook saved.')).toBeVisible();
+            await expect(button(page, 'Edit')).toBeVisible();
+            await button(page, 'Edit').click();
+            await expect(editor(page)).toContainText('Second');
+            await expect(editor(page)).toContainText('First');
+            // Nothing was lost, so there is nothing to report
+            await expect(page.getByText(/^Failed to save/)).toHaveCount(0);
+        });
+
+        test('a failure while the notebook is being edited again keeps the text through Cancel', async ({ page }) => {
+            await openNotebook(page);
+            const release = await holdSave(page, seed.parentId, 500);
+            await typeAndSave(page, 'First ');
+            await goTo(page, seed.childName);
+            await goTo(page, seed.parentName);
+            await button(page, 'Edit').click();
+            release();
+            await expect(page.getByText(`Failed to save ${seed.parentName}'s notebook.`)).toBeVisible();
+            await button(page, 'Cancel').click();
+            await button(page, 'Edit').click();
+            await expect(editor(page)).toContainText('First');
+            // Cancelling the edit that started from it discards it
+            await button(page, 'Cancel').click();
+            await button(page, 'Edit').click();
+            await expect(editor(page)).toContainText('Old');
+            await expect(editor(page)).not.toContainText('First');
+        });
+
+        test('text kept from a failed save is gone after signing out', async ({ page }) => {
+            let username: string | null = 'anna';
+            await page.route('**/api/auth/*', async (route) => {
+                const path = new URL(route.request().url()).pathname;
+                if (path.endsWith('/logout')) username = null;
+                if (path.endsWith('/login')) username = 'anna';
+                return route.fulfill({ json: { authEnabled: true, username, role: username && 'admin' } });
+            });
+            await openNotebook(page);
+            const release = await holdSave(page, seed.parentId, 500);
+            await typeAndSave(page, 'First ');
+            await goTo(page, seed.childName);
+            release();
+            await expect(page.getByText(`Failed to save ${seed.parentName}'s notebook.`)).toBeVisible();
+            await page.getByRole('button', { name: /^Sign out/ }).click();
+            await page.getByLabel('Username').fill('anna');
+            await page.getByLabel('Password').fill('not-a-real-password');
+            await page.getByRole('button', { name: 'Sign in' }).click();
+            await goTo(page, seed.parentName);
+            await tab(page, 'Notebook').click();
+            await button(page, 'Edit').click();
+            await expect(editor(page)).toContainText('Old');
+            await expect(editor(page)).not.toContainText('First');
+        });
+
         for (const next of ['a relative', 'another page'] as const) {
             test(`a save queued behind another one still lands after moving to ${next}`, async ({ page }) => {
                 await openNotebook(page);
@@ -451,6 +515,29 @@ test.describe('desktop: three collapsible columns', () => {
 });
 
 test.describe('tablet: two columns and a Context drawer', () => {
+    test('a toast can be used while the drawer is open, which stays open', async ({ page }) => {
+        await open(page, TABLET);
+        let puts = 0;
+        await page.route(`**/api/people/${seed.parentId}`, async (route) => {
+            if (route.request().method() !== 'PUT' || puts++ > 0) return route.continue();
+            const current = await (await page.request.get(`/api/people/${seed.parentId}`)).json();
+            return route.fulfill({
+                status: 409,
+                json: { code: 'CONFLICT', error: 'Changed', current, current_version: current._version, modified_by: 'bob', modified_at: null },
+            });
+        });
+        // A conflict toast (Overwrite), then the drawer over it
+        await page.getByRole('button', { name: 'Mark private' }).click();
+        await expect(button(page, 'Overwrite')).toBeVisible();
+        await contextButton(page).click();
+        await expect(drawer(page)).toBeVisible();
+        await page.locator('[data-sonner-toast]').getByText('Overwrite').click();
+        await expect.poll(() => puts).toBe(2);
+        await expect(drawer(page)).toBeVisible();
+        const undo = await page.request.put(`/api/people/${seed.parentId}`, { data: { private: false } });
+        expect(undo.ok()).toBeTruthy();
+    });
+
     test('no top bar control covers another on a narrow tablet, however long the name', async ({ page, request }) => {
         const name = 'Maximiliane Theodora Wolkenstein-Hohenfels';
         const [first, middle, last] = name.split(' ');
