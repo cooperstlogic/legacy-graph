@@ -2,11 +2,11 @@ import { useNavigate } from '@tanstack/react-router';
 import { usePerson, useUpdatePerson, useDeleteAsset, useDeleteAssetPermanently, useAssets, useLinkAsset } from '@/shared/api/hooks';
 import type { AssetListItem } from '@/shared/api/client';
 import type { PersonDetail, TimelineEventItem } from '@/shared/api/people';
-import { conflictOf, describeConflict, overwriteVersion, versionedFetch, type ConflictBody } from '@/shared/api/versions';
+import { conflictOf, describeConflict, followWrites, overwriteVersion, versionedFetch, type ConflictBody } from '@/shared/api/versions';
 import { useEditBase } from '@/shared/api/useEditBase';
 import { ConflictDialog } from '@/shared/components/ConflictDialog';
 import { useSavePerson } from './useSavePerson';
-import { noteNotebookSave, useNotebookSaves } from './notebookSaves';
+import { keepUnsavedNotebook, noteNotebookSave, takeUnsavedNotebook, useNotebookSaves } from './notebookSaves';
 import { AssetLightbox } from '@/features/assets/components/AssetLightbox';
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
@@ -102,7 +102,7 @@ export function PersonDetailPage({ id }: { id: string }) {
     const [notebookContent, setNotebookContentState] = useState('');
     const notebookContentRef = useRef('');
     const setNotebookContent = (markdown: string) => { notebookContentRef.current = markdown; setNotebookContentState(markdown); };
-    const savingNotebook = useNotebookSaves(s => s[id]);
+    const savingNotebook = useNotebookSaves(s => s.saving[id]);
     const [notebookDraftVersion, setNotebookDraftVersion] = useState(0);
     const notebookEditorRef = useRef<MilkdownEditorHandle>(null);
     // Optimistic concurrency (§5.5): the version the notebook edit started from
@@ -143,6 +143,8 @@ export function PersonDetailPage({ id }: { id: string }) {
         setAvatarCrop(loadAvatarCrop(id));
         // A person opens on their Profile, with the drawer closed; the context tab is kept
         setView(v => ({ ...INITIAL_PERSON_VIEW, contextTab: v.contextTab }));
+        // Also when the page closes: a save that ends later has no editor to report to
+        return () => { notebookEditRef.current = null; };
     }, [id]);
 
 
@@ -258,8 +260,9 @@ export function PersonDetailPage({ id }: { id: string }) {
     const savedNotebook = savingNotebook?.text ?? person.scrapbook_md ?? '';
 
     const startEditNotebook = () => {
-        setNotebookContent(savedNotebook);
-        notebookBase.reset(person._version);
+        const unsaved = takeUnsavedNotebook(id);
+        setNotebookContent(unsaved?.text ?? savedNotebook);
+        notebookBase.reset(unsaved ? unsaved.base : person._version);
         setNotebookEdit({ id });
         setNotebookDraftVersion(v => v + 1);
     };
@@ -272,9 +275,10 @@ export function PersonDetailPage({ id }: { id: string }) {
         const edit = notebookEditRef.current;
         setNotebookContent(latest);
         const saveEnded = noteNotebookSave(id, latest);
+        const base = followWrites('person', id, notebookBase.get());
         try {
             // Not mutate's callbacks: they are dropped when another save starts or the page closes
-            await updatePerson.mutateAsync({ id, updates: { scrapbook_md: latest }, baseVersion: notebookBase.get });
+            await updatePerson.mutateAsync({ id, updates: { scrapbook_md: latest }, baseVersion: base.get });
             toast.success('Notebook saved.');
             // Only this edit is done, and only if nothing was typed since
             if (notebookEditRef.current !== edit) return;
@@ -284,8 +288,14 @@ export function PersonDetailPage({ id }: { id: string }) {
             const body = conflictOf<PersonDetail>(error);
             const stillOpen = notebookEditRef.current === edit;
             if (body && stillOpen) setNotebookConflict({ body, mine: latest });
-            else toastFailure(stillOpen ? 'Failed to save notebook.' : `Failed to save ${displayName}'s notebook.`, error);
+            else if (stillOpen) toastFailure('Failed to save notebook.', error);
+            else {
+                // A newer edit of the same notebook was started from this text and still has it
+                if (notebookEditRef.current?.id !== id) keepUnsavedNotebook(id, { text: latest, base: base.get() });
+                toastFailure(`Failed to save ${displayName}'s notebook. Edit it again to get your text back.`, error);
+            }
         } finally {
+            base.stop();
             saveEnded();
         }
     };

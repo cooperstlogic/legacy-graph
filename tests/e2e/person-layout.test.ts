@@ -401,7 +401,41 @@ test.describe('desktop: three collapsible columns', () => {
             await expect(page.getByText('Notebook saved.')).toBeVisible();
             release();
             await expect(page.getByText(`Failed to save ${seed.parentName}'s notebook.`)).toBeVisible();
+            // The text is not lost: the next edit of that notebook starts from it
+            await goTo(page, seed.parentName);
+            await expect(context(page).getByText('Old', { exact: true })).toBeVisible();
+            await button(page, 'Edit').click();
+            await expect(editor(page)).toContainText('First');
+            await button(page, 'Save').click();
+            await expect(button(page, 'Edit')).toBeVisible();
+            expect(await notes(page, seed.parentId)).toContain('First');
+            // Once: a later edit starts from what is saved
+            await button(page, 'Edit').click();
+            await button(page, 'Cancel').click();
+            await expect(context(page).getByText('First')).toBeVisible();
         });
+
+        for (const next of ['a relative', 'another page'] as const) {
+            test(`a save queued behind another one still lands after moving to ${next}`, async ({ page }) => {
+                await openNotebook(page);
+                const release = await holdSave(page, seed.parentId);
+                await typeAndSave(page, 'First ');
+                await editor(page).click();
+                await page.keyboard.type('Second ');
+                await expect(editor(page)).toContainText('Second');
+                await button(page, 'Save').click();
+                if (next === 'a relative') {
+                    await goTo(page, seed.childName);
+                    await button(page, 'Edit').click();
+                } else {
+                    await page.getByRole('link', { name: 'Back to People' }).click();
+                    await expect(page.getByRole('heading', { level: 1, name: 'People' })).toBeVisible();
+                }
+                release();
+                await expect.poll(() => notes(page, seed.parentId)).toContain('Second');
+                await expect(page.getByText(/^Failed to save/)).toHaveCount(0);
+            });
+        }
     });
 
     test('text typed in the notebook survives a collapse', async ({ page }) => {
@@ -532,14 +566,15 @@ test.describe('phone: one column with tabs', () => {
 
     test('tab lists scroll sideways inside themselves', async ({ page }) => {
         await open(page, { width: 260, height: 844 });
-        // The font swap widens the tabs
+        // The font swap widens the tabs; without the web fonts the last one ends a third of a
+        // pixel outside, hence the ratio
         await page.evaluate(async () => { await document.fonts.ready; });
         const list = page.getByRole('tablist');
         await expect(list).toHaveAttribute('data-scroll-x', /.*/);
         expect(await list.evaluate(e => e.scrollWidth > e.clientWidth)).toBe(true);
         expect(await list.evaluate(e => e.scrollHeight <= e.clientHeight)).toBe(true);
         await tab(page, 'More').click();
-        await expect(tab(page, 'More')).toBeInViewport({ ratio: 1 });
+        await expect(tab(page, 'More')).toBeInViewport({ ratio: 0.95 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
 
