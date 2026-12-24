@@ -1,8 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { PersonChip } from '@/shared/components/PersonChip';
 import { ExternalLink } from 'lucide-react';
-import { useRef, useState, useEffect, useCallback } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { useRef, useState, useEffect } from 'react';
 import { useAssets, useDeleteGalleryAsset } from '@/shared/api/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AssetListItem } from '@/shared/api/client';
@@ -31,8 +30,13 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { isForbidden } from '@/shared/lib/errorToast';
+import { useBreakpoint } from '@/shared/lib/breakpoint';
+import { useContentWidth } from '@/shared/lib/useContentWidth';
+import { useVirtualRows } from '@/shared/lib/virtualRows';
+import { GRID_GAP, assetColumns, estimateRowHeight } from '@/features/assets/assetGrid';
 
-const COLS = 3;
+/** The page body's padding above the grid (px; p-4). */
+const GRID_OFFSET = 16;
 
 function formatSize(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
@@ -60,7 +64,7 @@ interface AssetCardProps {
 function AssetCard({ asset, onOpen, onDeleteRequest }: AssetCardProps) {
     const type = assetType(asset.filename);
     const isImg = type === 'image';
-    const ext = asset.filename.split('.').pop()?.toUpperCase() ?? 'FILE';
+    const ext = /\.([^.]+)$/.exec(asset.filename)?.[1].toUpperCase() ?? 'FILE';
     const displayName = fileDisplayName(asset.filename, asset.metadata.name);
 
     return (
@@ -200,22 +204,22 @@ export function AssetsPage() {
         order,
     };
 
-    const { data, isLoading } = useAssets(queryParams);
+    const { data, isLoading, isError } = useAssets(queryParams);
     const deleteAsset = useDeleteGalleryAsset();
 
     // For orphans-only we filter client-side (simple boolean)
     const allAssets = data?.assets ?? [];
     const filtered = orphansOnly ? allAssets.filter(a => a.isOrphan) : allAssets;
 
-    const rows: AssetListItem[][] = [];
-    for (let i = 0; i < filtered.length; i += COLS) {
-        rows.push(filtered.slice(i, i + COLS));
-    }
-
-    const rowVirtualizer = useVirtualizer({
-        count: rows.length,
-        getScrollElement: () => parentRef.current,
-        estimateSize: useCallback(() => 260, []),
+    const gridWidth = useContentWidth(parentRef);
+    const columns = assetColumns(useBreakpoint(), gridWidth);
+    const rowVirtualizer = useVirtualRows({
+        scrollRef: parentRef,
+        itemCount: filtered.length,
+        itemsPerRow: columns,
+        layout: 'grid',
+        estimateHeight: estimateRowHeight(gridWidth, columns),
+        before: GRID_OFFSET,
         overscan: 3,
     });
 
@@ -404,6 +408,10 @@ export function AssetsPage() {
                 <div className="flex items-center justify-center h-48 text-sm text-muted-foreground">
                     Loading assets…
                 </div>
+            ) : isError ? (
+                <div className="flex items-center justify-center h-48 text-sm text-muted-foreground">
+                    Failed to load assets. Is the backend running?
+                </div>
             ) : filtered.length === 0 ? (
                 <div className="flex items-center justify-center h-48 text-sm text-muted-foreground">
                     {(data?.totalCount ?? 0) === 0 ? 'No assets found.' : 'No assets match the current filter.'}
@@ -411,20 +419,24 @@ export function AssetsPage() {
             ) : (
                 <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative' }}>
                     {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-                        const rowItems = rows[virtualRow.index];
+                        const first = virtualRow.index * columns;
                         return (
                             <div
                                 key={virtualRow.key}
+                                data-index={virtualRow.index}
+                                ref={rowVirtualizer.measureElement}
                                 style={{
                                     position: 'absolute',
-                                    top: virtualRow.start,
+                                    top: virtualRow.start - GRID_OFFSET,
                                     left: 0,
                                     right: 0,
-                                    height: virtualRow.size,
+                                    display: 'grid',
+                                    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                                    gap: GRID_GAP,
+                                    paddingBottom: GRID_GAP,
                                 }}
-                                className="grid grid-cols-3 gap-3 pb-3"
                             >
-                                {rowItems.map((asset) => (
+                                {filtered.slice(first, first + columns).map((asset) => (
                                     <AssetCard
                                         key={asset.filename}
                                         asset={asset}

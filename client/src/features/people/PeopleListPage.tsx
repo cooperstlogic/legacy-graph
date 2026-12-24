@@ -11,13 +11,68 @@ import { SearchBar } from '@/shared/components/SearchBar';
 import { Badge } from '@/shared/ui/badge';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { Button } from '@/shared/ui/button';
-import { ChevronUp, ChevronDown, ArrowUpDown, UserPlus } from 'lucide-react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { cn } from '@/shared/lib/cn';
+import { useBreakpoint } from '@/shared/lib/breakpoint';
+import { useVirtualRows } from '@/shared/lib/virtualRows';
+import {
+    TABLE_GRID, chipSorts, columnSorts, firstOrder, lifespan, type SortField, type SortOrder,
+} from '@/features/people/peopleList';
+import { ArrowDown, ArrowUp, ArrowUpDown, UserPlus } from 'lucide-react';
 
 const PAGE_SIZE = 50;
 
-type SortField = 'birthDate' | 'deathDate' | 'last_modified';
-type SortOrder = 'asc' | 'desc';
+/** The table's sticky heading (px): rows scroll under it. */
+const HEADING_HEIGHT = 36;
+/** A phone's card and a table row, before they are measured (px). */
+const CARD_HEIGHT = 56;
+const ROW_HEIGHT = 48;
+
+function SortIcon({ active, order }: { active: boolean; order: SortOrder }) {
+    const Icon = !active ? ArrowUpDown : order === 'asc' ? ArrowUp : ArrowDown;
+    return <Icon className={cn('h-3 w-3 shrink-0', !active && 'opacity-40')} />;
+}
+
+function TagList({ tags }: { tags: string[] }) {
+    return (
+        // One line, so every row is as tall as the next: the badges shrink to share it
+        <div className="flex min-w-0 gap-1" title={tags.join(', ') || undefined}>
+            {tags.slice(0, 3).map((tag) => (
+                <Badge key={tag} variant="secondary" className="min-w-0 shrink text-[10px] px-1.5 py-0">
+                    <span className="truncate">{tag}</span>
+                </Badge>
+            ))}
+            {tags.length > 3 && (
+                <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                    +{tags.length - 3}
+                </Badge>
+            )}
+        </div>
+    );
+}
+
+/** The rows' placeholders while the people load. */
+function LoadingRows({ grid }: { grid: string | null }) {
+    return Array.from({ length: 10 }).map((_, i) => grid ? (
+        <div key={i} className={cn(grid, 'py-2')}>
+            <Skeleton className="h-8 w-8 rounded-full" />
+            <Skeleton className="h-4 w-48 max-w-full" />
+            <Skeleton className="h-4 w-16 max-w-full" />
+            <Skeleton className="h-4 w-16 max-w-full" />
+            {grid === TABLE_GRID.desktop && <>
+                <Skeleton className="h-4 w-24 max-w-full" />
+                <Skeleton className="ml-auto h-4 w-8 max-w-full" />
+            </>}
+        </div>
+    ) : (
+        <div key={i} className="flex items-center gap-3 px-3 py-2">
+            <Skeleton className="h-10 w-10 shrink-0 rounded-full" />
+            <div className="min-w-0 flex-1 space-y-2">
+                <Skeleton className="h-4 w-48 max-w-full" />
+                <Skeleton className="h-3 w-32 max-w-full" />
+            </div>
+        </div>
+    ));
+}
 
 export function PeopleListPage() {
     const [offset, setOffset] = useState(0);
@@ -27,16 +82,20 @@ export function PeopleListPage() {
     const [debouncedFilter, setDebouncedFilter] = useState('');
     const [createOpen, setCreateOpen] = useState(false);
     const { canEdit } = usePermissions();
+    const breakpoint = useBreakpoint();
+    const grid = breakpoint === 'mobile' ? null : TABLE_GRID[breakpoint];
     const navigate = useNavigate();
 
     // Debounce the filter input (300ms)
     useEffect(() => {
+        // Not on the first render: it would put back a page turned right after loading
+        if (filter === debouncedFilter) return;
         const timer = setTimeout(() => {
             setDebouncedFilter(filter);
             setOffset(0);
         }, 300);
         return () => clearTimeout(timer);
-    }, [filter]);
+    }, [filter, debouncedFilter]);
 
     const isSearchMode = !!debouncedFilter;
 
@@ -63,28 +122,29 @@ export function PeopleListPage() {
 
     const totalCount = isSearchMode ? searchTotalCount : (peopleData?.totalCount ?? 0);
 
-    const rowVirtualizer = useVirtualizer({
-        count: people.length,
-        getScrollElement: () => parentRef.current,
-        estimateSize: () => 56,
+    const rowsOffset = grid ? HEADING_HEIGHT : 0;
+    const rowVirtualizer = useVirtualRows({
+        scrollRef: parentRef,
+        itemCount: people.length,
+        layout: grid ? 'table' : 'cards',
+        estimateHeight: grid ? ROW_HEIGHT : CARD_HEIGHT,
+        before: rowsOffset,
         overscan: 10,
     });
 
-    const toggleSort = useCallback((field: SortField) => {
+    // Another page, order or search is another list: start at its top
+    useEffect(() => {
+        parentRef.current?.scrollTo({ top: 0 });
+    }, [offset, sort, order, debouncedFilter]);
+
+    const toggleSort = (field: SortField) => {
         if (sort === field) {
             setOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
         } else {
             setSort(field);
-            setOrder('asc');
+            setOrder(firstOrder(field));
         }
         setOffset(0);
-    }, [sort]);
-
-    const SortIcon = ({ field }: { field: SortField }) => {
-        if (sort !== field) return <ArrowUpDown className="h-3 w-3 ml-1 opacity-40" />;
-        return order === 'asc'
-            ? <ChevronUp className="h-3 w-3 ml-1" />
-            : <ChevronDown className="h-3 w-3 ml-1" />;
     };
 
     const handleRowClick = useCallback((id: string) => {
@@ -105,11 +165,35 @@ export function PeopleListPage() {
                 />
             }
             toolbar={
-                <span className="text-xs text-muted-foreground shrink-0">
-                    {isSearchMode
-                        ? `${totalCount} result${totalCount === 1 ? '' : 's'}`
-                        : `${totalCount} people`}
-                </span>
+                <>
+                    {/* Search results are ranked, so there is nothing to sort */}
+                    {!isSearchMode && (
+                        <div className="flex items-center gap-1 shrink-0">
+                            {chipSorts(breakpoint).map(({ key, label }) => (
+                                <button
+                                    key={key}
+                                    type="button"
+                                    aria-pressed={sort === key}
+                                    onClick={() => toggleSort(key)}
+                                    className={cn(
+                                        'px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1',
+                                        sort === key
+                                            ? 'bg-primary text-primary-foreground'
+                                            : 'bg-muted text-muted-foreground hover:bg-muted/80',
+                                    )}
+                                >
+                                    {label}
+                                    <SortIcon active={sort === key} order={order} />
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    <span className="ml-auto text-xs text-muted-foreground shrink-0">
+                        {isSearchMode
+                            ? `${totalCount} result${totalCount === 1 ? '' : 's'}`
+                            : `${totalCount} ${totalCount === 1 ? 'person' : 'people'}`}
+                    </span>
+                </>
             }
             primaryAction={canEdit ? { label: 'New Person', icon: UserPlus, onClick: () => setCreateOpen(true) } : undefined}
             bodyClassName="flex flex-col overflow-clip"
@@ -121,35 +205,35 @@ export function PeopleListPage() {
                 />
             }
         >
-            <div className="px-4 xl:px-6 pt-2">
-                <div className="grid grid-cols-[48px_1fr_100px_100px_1fr_60px] gap-3 px-3 py-2 text-xs font-medium text-muted-foreground uppercase tracking-wider border-b border-border">
-                    <div></div>
-                    <div>Name</div>
-                    <button onClick={() => toggleSort('birthDate')} className="flex items-center hover:text-foreground transition-colors text-left">
-                        Born <SortIcon field="birthDate" />
-                    </button>
-                    <button onClick={() => toggleSort('deathDate')} className="flex items-center hover:text-foreground transition-colors text-left">
-                        Died <SortIcon field="deathDate" />
-                    </button>
-                    <div>Tags</div>
-                    <div className="text-right">Assets</div>
-                </div>
-            </div>
-
-            <div ref={parentRef} className="flex-1 overflow-auto px-4 xl:px-6">
-                {isLoading ? (
-                    <div className="space-y-1 pt-2">
-                        {Array.from({ length: 10 }).map((_, i) => (
-                            <div key={i} className="grid grid-cols-[48px_1fr_100px_100px_1fr_60px] gap-3 px-3 py-3">
-                                <Skeleton className="h-8 w-8 rounded-full" />
-                                <Skeleton className="h-4 w-48" />
-                                <Skeleton className="h-4 w-16" />
-                                <Skeleton className="h-4 w-16" />
-                                <Skeleton className="h-4 w-24" />
-                                <Skeleton className="h-4 w-8 ml-auto" />
-                            </div>
-                        ))}
+            <div ref={parentRef} className="min-h-0 flex-1 overflow-auto px-4 xl:px-6">
+                {grid && (
+                    // Inside the scroller, so its columns line up with the rows' beside a scrollbar too
+                    <div
+                        style={{ height: HEADING_HEIGHT }}
+                        className={cn(grid, 'sticky top-0 z-10 border-b border-border bg-background text-xs font-medium text-muted-foreground uppercase tracking-wider')}
+                    >
+                        <div />
+                        {columnSorts(breakpoint).map(({ key, label }) => {
+                            const end = key === 'assetCount' && 'justify-end';
+                            return isSearchMode ? (
+                                <div key={key} className={cn('flex min-w-0', end)}>{label}</div>
+                            ) : (
+                                <button
+                                    key={key}
+                                    type="button"
+                                    aria-pressed={sort === key}
+                                    onClick={() => toggleSort(key)}
+                                    className={cn('flex min-w-0 items-center gap-1 uppercase tracking-wider transition-colors hover:text-foreground', sort === key && 'text-foreground', end)}
+                                >
+                                    {label}
+                                    <SortIcon active={sort === key} order={order} />
+                                </button>
+                            );
+                        })}
                     </div>
+                )}
+                {isLoading ? (
+                    <LoadingRows grid={grid} />
                 ) : isError ? (
                     <div className="p-8 text-center text-muted-foreground">
                         Failed to load people. Is the backend running?
@@ -166,11 +250,10 @@ export function PeopleListPage() {
                             const firstName = primaryName?.first || primaryName?.given || '';
                             const lastName = primaryName?.last || primaryName?.surname || '';
                             const displayName = `${firstName} ${lastName}`.trim() || 'Unknown';
-                            const tags = person.tags ?? [];
 
                             return (
                                 <div
-                                    key={person.id}
+                                    key={virtualRow.key}
                                     data-index={virtualRow.index}
                                     ref={rowVirtualizer.measureElement}
                                     style={{
@@ -178,41 +261,44 @@ export function PeopleListPage() {
                                         top: 0,
                                         left: 0,
                                         width: '100%',
-                                        transform: `translateY(${virtualRow.start}px)`,
+                                        transform: `translateY(${virtualRow.start - rowsOffset}px)`,
                                     }}
-                                    className="grid grid-cols-[48px_1fr_100px_100px_1fr_60px] gap-3 px-3 py-2 items-center hover:bg-muted/50 cursor-pointer transition-colors rounded"
+                                    className={cn(
+                                        grid ?? 'flex items-center gap-3 px-3',
+                                        'cursor-pointer rounded py-2 transition-colors hover:bg-muted/50',
+                                    )}
                                     onClick={() => handleRowClick(person.id)}
                                 >
                                     <CustomAvatar
                                         firstName={firstName}
                                         lastName={lastName}
                                         photoFilename={person.primaryAsset}
-                                        className="h-8 w-8"
+                                        className={grid ? 'h-8 w-8' : 'h-10 w-10'}
                                         cropData={loadAvatarCrop(person.id)}
                                         sex={person.sex}
                                     />
-                                    <span className="font-medium text-sm truncate">{displayName}</span>
-                                    <span className="text-sm text-muted-foreground font-mono truncate">
-                                        {person.birthDate ?? '—'}
-                                    </span>
-                                    <span className="text-sm text-muted-foreground font-mono truncate">
-                                        {person.deathDate ?? '—'}
-                                    </span>
-                                    <div className="flex flex-wrap gap-1 overflow-hidden">
-                                        {tags.slice(0, 3).map((tag) => (
-                                            <Badge key={tag} variant="secondary" className="text-[10px] px-1.5 py-0">
-                                                {tag}
-                                            </Badge>
-                                        ))}
-                                        {tags.length > 3 && (
-                                            <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                                                +{tags.length - 3}
-                                            </Badge>
-                                        )}
-                                    </div>
-                                    <span className="text-sm text-muted-foreground text-right font-mono">
-                                        {person.assetCount ?? 0}
-                                    </span>
+                                    {grid ? <>
+                                        <span className="font-medium text-sm truncate" title={displayName}>{displayName}</span>
+                                        <span className="text-sm text-muted-foreground font-mono truncate" title={person.birthDate}>
+                                            {person.birthDate || '—'}
+                                        </span>
+                                        <span className="text-sm text-muted-foreground font-mono truncate" title={person.deathDate}>
+                                            {person.deathDate || '—'}
+                                        </span>
+                                        {breakpoint === 'desktop' && <>
+                                            <TagList tags={person.tags ?? []} />
+                                            <span className="text-sm text-muted-foreground text-right font-mono truncate">
+                                                {person.assetCount ?? 0}
+                                            </span>
+                                        </>}
+                                    </> : (
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate text-sm font-medium" title={displayName}>{displayName}</p>
+                                            <p className="truncate text-xs text-muted-foreground">
+                                                {lifespan(person.birthDate, person.deathDate)}
+                                            </p>
+                                        </div>
+                                    )}
                                 </div>
                             );
                         })}

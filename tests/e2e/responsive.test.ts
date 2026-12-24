@@ -253,7 +253,6 @@ const ROUTES: RouteCase[] = [
     },
     {
         name: 'People',
-        fixme: { mobile: 'plan step 4 (people list rows)' },
         // Sorted by last edit, newest first: the seeded person is the first row
         path: () => '/people',
         ready: page => expect(page.getByText(seed.personName).first()).toBeAttached(),
