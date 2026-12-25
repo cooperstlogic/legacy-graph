@@ -102,6 +102,11 @@ function insertImage(
   }
 }
 
+/** The page has told the user of a failed upload; one it stopped itself is no error. */
+function logUnlessStopped(error: unknown) {
+  if (!(error instanceof DOMException && error.name === "AbortError")) console.error(error);
+}
+
 // ── Image drop/paste plugin ──────────────────────────────────────────────────
 
 function makeImageDropPlugin(
@@ -129,7 +134,7 @@ function makeImageDropPlugin(
                 insertImage(view, dropPos, `/assets/${filename}`, file.name);
               } catch { /* ignore insertion errors */ }
             })
-            .catch(console.error);
+            .catch(logUnlessStopped);
         }
         return true;
       },
@@ -150,7 +155,7 @@ function makeImageDropPlugin(
                 insertImage(view, pos, `/assets/${filename}`, file.name);
               } catch { /* ignore insertion errors */ }
             })
-            .catch(console.error);
+            .catch(logUnlessStopped);
         }
         return true;
       },
@@ -336,7 +341,8 @@ function separateComposedText(view: EditorView, composedAfterRef: ComposedAfterR
   const $pos = doc.resolve(pos);
   if (!$pos.parent.isTextblock || $pos.parentOffset === $pos.parent.content.size) return;
   if (!/^[a-zA-Z0-9_-]/.test(doc.textBetween(pos, pos + 1))) return;
-  view.dispatch(view.state.tr.insertText(" ", pos));
+  // "Appended": undone together with the text before it, or undo would join them again
+  view.dispatch(view.state.tr.insertText(" ", pos).setMeta("appendedTransaction", view.state.tr));
 }
 
 // ── Mention decoration plugin ────────────────────────────────────────────────

@@ -1,9 +1,8 @@
 import { FastifyInstance } from 'fastify';
-import * as nodeFs from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import matter from 'gray-matter';
-import { pipeline } from 'stream/promises';
+import { saveUpload } from '../saveUpload';
 import { AssetMetadataSchema } from '../../schemas/AssetSchema';
 import { type Person, type SlimPerson } from '../../schemas/PersonSchema';
 import type { AppInstance } from '../types';
@@ -485,7 +484,7 @@ export async function assetsRoutes(server: FastifyInstance) {
             }
 
             const uniqueFilepath = path.join(assetsDir, uniqueFilename);
-            await pipeline(fileData.file, nodeFs.createWriteStream(uniqueFilepath));
+            await saveUpload(fileData.file, uniqueFilepath);
             await txManager.trackFile(path.join('assets', uniqueFilename), `asset ${uniqueFilename}`);
 
             // Seed assets.yaml with created_at + EXIF capture date + GPS location (best-effort, never blocks upload)
@@ -570,7 +569,7 @@ export async function assetsRoutes(server: FastifyInstance) {
                 // files it holds; the rest become one "Upload N files" commit below.
                 setOperationHint({ kind: 'upload_assets', subject: uniqueFilename, count: 1 });
                 const destPath = path.join(assetsDir, uniqueFilename);
-                await pipeline(part.file, nodeFs.createWriteStream(destPath));
+                await saveUpload(part.file, destPath);
                 await txManager.trackFile(path.join('assets', uniqueFilename), `asset ${uniqueFilename}`);
 
                 const now = new Date().toISOString();

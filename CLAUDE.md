@@ -93,7 +93,7 @@ src/
                  TimelineSlicer, TransactionManager, GeocodingService,
                  GeonamesDb, Thumbnailer, StoryLoader, gedcom/
   api/routes/    people, stories, assets, search, system, auth, gedcom
-  api/           peopleSort (GET /api/people sorts), session, versioning
+  api/           peopleSort (GET /api/people sorts), session, versioning, saveUpload
   schemas/       PersonSchema, EventSchema, StorySchema, AssetSchema,
                  PlaceSchema, AuthSchema
   server.ts      Fastify setup (~95 lines)

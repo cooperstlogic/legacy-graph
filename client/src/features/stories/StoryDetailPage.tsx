@@ -4,7 +4,7 @@ import {
 import { useNavigate, useSearch as useRouterSearch, useBlocker } from '@tanstack/react-router';
 import { useStory, useCreateStory, useUpdateStory, useUploadStoryMedia, useDeleteStoryMedia, useDeleteStory, cachedStoryVersion } from '@/shared/api/hooks';
 import { usePermissions, useSession } from '@/shared/api/auth';
-import { conflictOf, describeConflict, overwriteVersion, type ConflictBody } from '@/shared/api/versions';
+import { conflictOf, describeConflict, overwriteVersion, type BaseVersion, type ConflictBody } from '@/shared/api/versions';
 import { storyMediaToast } from './storyMediaToast';
 import { useEditBase } from '@/shared/api/useEditBase';
 import { ConflictDialog } from '@/shared/components/ConflictDialog';
@@ -41,6 +41,11 @@ interface FrontmatterState {
     date: string;
     place: Place | undefined;
     isPrivate: boolean;
+}
+
+/** Whether everything the editor writes is the same in both (their photos can differ). */
+function sameText(a: FullStory, b: FullStory): boolean {
+    return a.content.trim() === b.content.trim() && JSON.stringify(frontmatterOf(a)) === JSON.stringify(frontmatterOf(b));
 }
 
 function frontmatterOf({ metadata }: FullStory): FrontmatterState {
@@ -261,6 +266,8 @@ export function StoryDetailPage({ id }: { id: string }) {
 
     // Confirmation dialog for Discard / back-button navigation in edit mode
     const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+    const askingDiscardRef = useRef(false);
+    useEffect(() => { askingDiscardRef.current = showDiscardConfirm; }, [showDiscardConfirm]);
     // Incrementing this key forces the editor to remount after Discard resets content
     const [editorResetKey, setEditorResetKey] = useState(0);
 
@@ -380,9 +387,9 @@ export function StoryDetailPage({ id }: { id: string }) {
             return;
         }
         setIsSaving(true);
+        const { signal } = stopUploadsRef.current;
         try {
             // Save and Create leave the editor, so photos must be in the text first
-            const { signal } = stopUploadsRef.current;
             while (navigateAfter && uploadsRef.current.size > 0) {
                 // With one missing, save the text but stay, so it can be added again
                 if ((await Promise.all(uploadsRef.current)).includes(false)) navigateAfter = false;
@@ -403,6 +410,8 @@ export function StoryDetailPage({ id }: { id: string }) {
                 if (allSaved) setIsDirty(false);
                 return allSaved;
             };
+            // Not under an open "Discard changes?": the answer decides
+            const leaves = () => navigateAfter && !askingDiscardRef.current;
             const payload: UpdateStoryInput = {
                 title: fm.title,
                 content: latestContent,
@@ -415,7 +424,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 const createdId = silentlyCreatedIdRef.current;
                 await updateStory.mutateAsync({ id: createdId, data: payload, baseVersion: baseFor(createdId) });
                 if (!markSaved() && navigateAfter) return await doSave();
-                if (navigateAfter) {
+                if (leaves()) {
                     toast.success('Story created');
                     userExplicitlySavedRef.current = true;
                     allowNavigationRef.current = true;
@@ -424,7 +433,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             } else if (isNew) {
                 const created = await createDraft({ ...payload, title: fm.title });
                 if (!markSaved() && navigateAfter) return await doSave();
-                if (navigateAfter) {
+                if (leaves()) {
                     toast.success('Story created');
                     userExplicitlySavedRef.current = true;
                     allowNavigationRef.current = true;
@@ -433,7 +442,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             } else {
                 await updateStory.mutateAsync({ id, data: payload, baseVersion: baseFor(id) });
                 if (!markSaved() && navigateAfter) return await doSave();
-                if (navigateAfter) {
+                if (leaves()) {
                     userExplicitlySavedRef.current = true;
                     allowNavigationRef.current = true;
                     navigate({ to: '/stories/$id', params: { id }, search: {} });
@@ -441,6 +450,8 @@ export function StoryDetailPage({ id }: { id: string }) {
             }
             setAutoSavePaused(false);
         } catch (error) {
+            // Discarded meanwhile: Discard goes by what the server has
+            if (signal.aborted) return;
             const body = conflictOf<FullStory>(error);
             if (body) {
                 // Someone else saved first: keep the user's text and let them choose
@@ -496,6 +507,8 @@ export function StoryDetailPage({ id }: { id: string }) {
         // In the blocker case we call proceed() and the router takes the user to their
         // intended destination. In the toolbar case we navigate explicitly.
         const viaBlocker = blocker.status === 'blocked';
+        const lastSeen = queryClient.getQueryData<FullStory>(['story', id]);
+        const ownCopy = lastSeen && lastSeen._version === editBase.get() ? lastSeen : null;
         stopUploadsRef.current.abort();
         stopUploadsRef.current = new AbortController();
 
@@ -524,7 +537,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 let shown: { content: string; fm: FrontmatterState } = { content: snap.content, fm: snap.fm };
                 setIsSaving(true);
                 try {
-                    await updateStory.mutateAsync({
+                    const revert = (baseVersion: BaseVersion) => updateStory.mutateAsync({
                         id,
                         data: {
                             title: snap.fm.title,
@@ -534,8 +547,17 @@ export function StoryDetailPage({ id }: { id: string }) {
                             people: extractMentionIds(snap.content),
                             private: snap.fm.isPrivate,
                         },
-                        baseVersion: baseFor(id),
+                        baseVersion,
                     });
+                    try {
+                        await revert(baseFor(id));
+                    } catch (error) {
+                        // A stopped upload can have reached the server, which only adds a photo. With
+                        // everything a revert writes still as we left it, nobody's change is lost
+                        const current = conflictOf<FullStory>(error)?.current;
+                        if (!current || !ownCopy || !sameText(current, ownCopy)) throw error;
+                        await revert(current._version);
+                    }
                 } catch (error) {
                     const body = conflictOf<FullStory>(error);
                     if (body) {
@@ -609,6 +631,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                     people: extractMentionIds(contentRef2.current),
                     private: currentFm.isPrivate,
                 });
+                signal.throwIfAborted();
                 targetId = created.id;
                 toast.info('Uploading image — click Create to keep this story');
             }

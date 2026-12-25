@@ -1290,6 +1290,15 @@ test.describe('story editor', () => {
             await expect(button(page, 'Edit Story')).toBeVisible();
             expect(server.content.trim(), name).toBe(expected);
         }
+        // Undo takes the word and the space added before it together
+        server.content = mention;
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await expect(editor.locator('[data-mention-label]')).toBeVisible();
+        await cursorAtEnd(editor.locator('p').first());
+        await compose('went');
+        await expect(editor).toHaveText(`${mention} went`);
+        await page.keyboard.press('ControlOrMeta+z');
+        await expect(editor).toHaveText(mention);
     });
 
     test('Discard does not wait for an upload, and Save leaves only with every photo in the text', async ({ page }) => {
@@ -1351,6 +1360,88 @@ test.describe('story editor', () => {
         await expect.poll(() => server.content).toContain('Mine');
         await status(page, 'Saved');
         await expect(editor).toBeVisible();
+    });
+
+    test('Discard reverts although a photo it stopped had reached the server, but not over another change', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const errors: string[] = [];
+        page.on('console', m => { if (m.type() === 'error' && /abort/i.test(m.text())) errors.push(m.text()); });
+        const editor = page.locator('[contenteditable="true"]');
+        let arrived = 0;
+        // The story has the photo, but the answer never comes
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}/media`, () => { server.version++; arrived++; });
+        const toasts = page.locator('[data-sonner-toast]');
+        const start = async () => {
+            server.content = 'Old text';
+            await page.goto(`/stories/${STORY.id}?mode=edit`);
+            await expect(editor).toHaveText('Old text');
+            await editor.click();
+        };
+        const typeAndSave = async () => {
+            await page.keyboard.type('Mine');
+            await expect.poll(() => server.content, { timeout: 8000 }).toContain('Mine');
+            await status(page, 'Saved');
+        };
+        const addPhoto = async () => {
+            const before = arrived;
+            await paste(editor);
+            await expect.poll(() => arrived).toBe(before + 1);
+        };
+        // Auto-saved, then the photo; and an auto-save waiting behind the photo
+        for (const waiting of [false, true]) {
+            await start();
+            await typeAndSave();
+            await addPhoto();
+            if (waiting) {
+                await page.keyboard.type('More');
+                await expect(page.getByText('Saving…', { exact: true })).toBeVisible({ timeout: 8000 });
+            }
+            await discard(page);
+            await expect(button(page, 'Edit Story')).toBeVisible();
+            await expect.poll(() => server.content.trim(), String(waiting)).toBe('Old text');
+            await expect(page.getByText('Old text')).toBeVisible();
+            await expect(page.getByRole('dialog')).toHaveCount(0);
+            await expect(toasts).toHaveCount(0);
+        }
+        expect(errors).toEqual([]);
+        await start();
+        await typeAndSave();
+        await addPhoto();
+        byOther(server, 'Their text');
+        await discard(page);
+        await expect(toasts.first()).toContainText('Not reverted');
+        expect(server.content).toBe('Their text');
+        await expect(page.getByText('Their text')).toBeVisible();
+    });
+
+    test('Save does not leave while Discard is being asked about', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const editor = page.locator('[contenteditable="true"]');
+        let finish = () => {};
+        const uploading = new Promise<void>((resolve) => { finish = resolve; });
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}/media`, async (route) => {
+            await uploading;
+            const previous = `v${server.version}`;
+            server.version++;
+            return route.fulfill({
+                json: { ...STORY, content: server.content, _version: `v${server.version}`, metadata: { ...STORY.metadata, assets: [PHOTO] } },
+                headers: { ETag: `"v${server.version}"`, 'X-Previous-Version': `"${previous}"` },
+            });
+        });
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await editor.click();
+        await page.keyboard.type('Mine');
+        await paste(editor);
+        await button(page, 'Save').click();
+        await openDiscard(page);
+        finish();
+        await expect.poll(() => server.content).toContain('Mine');
+        await expect(page.getByText('Saving…', { exact: true })).toHaveCount(0);
+        await button(page.getByRole('dialog', { name: 'Discard changes?' }), 'Discard').click();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        await expect.poll(() => server.content.trim()).toBe('Old text');
     });
 
     test('a photo whose new story cannot be created says so', async ({ page }) => {
