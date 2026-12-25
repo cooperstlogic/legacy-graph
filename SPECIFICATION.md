@@ -797,7 +797,7 @@ Searchable, sortable table/list of all people in the graph. Entry point from the
 - **Click Row**: Navigate to `/people/:id`.
 - **Bulk Actions** (Phase 5+): Multi-select for tagging, exporting.
 - **Virtualization**: Table body uses `@tanstack/react-virtual` for large datasets.
-- **Responsive**: the Name column never collapses (its track has a minimum width; the other tracks give way first), and the headings (which stay in view while the list scrolls), the loading rows and the rows share one grid. Tablet drops the Tags and Assets columns. Mobile shows one card row per person (avatar, name, birth–death, or "b." / "d." when only one date is known) instead of the table; the search field and the sort chips are in the toolbar row (Section 6.2.2). When the layout changes (a resized window, a turned phone), the rows are measured afresh and the person at the top stays there (`useVirtualRows`, `client/src/shared/lib/virtualRows.ts`, which the asset gallery shares).
+- **Responsive**: the Name column never collapses (its track has a minimum width; the other tracks give way first), and the headings (which stay in view while the list scrolls), the loading rows and the rows share one grid. Tablet drops the Tags and Assets columns. Mobile shows one card row per person (avatar, name, birth–death, or "b." / "d." when only one date is known) instead of the table; the search field and the sort chips are in the toolbar row (Section 6.2.2). When the layout changes (a resized window, a turned phone), or its rows change height with the width, the rows are measured afresh and the person at the top stays there (`useVirtualRows`, `client/src/shared/lib/virtualRows.ts`, which the asset gallery shares).
 
 ### **6.7 Dashboard**
 

@@ -147,6 +147,10 @@ export function PeopleListPage() {
         setOffset(0);
     };
 
+    /** The arrow beside the sort in use, in words, for screen readers. */
+    const describeSort = (field: SortField) =>
+        sort !== field ? undefined : order === 'asc' ? 'ascending' : 'descending';
+
     const handleRowClick = useCallback((id: string) => {
         navigate({ to: '/people/$id', params: { id } });
     }, [navigate]);
@@ -174,6 +178,7 @@ export function PeopleListPage() {
                                     key={key}
                                     type="button"
                                     aria-pressed={sort === key}
+                                    aria-description={describeSort(key)}
                                     onClick={() => toggleSort(key)}
                                     className={cn(
                                         'px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1',
@@ -222,6 +227,7 @@ export function PeopleListPage() {
                                     key={key}
                                     type="button"
                                     aria-pressed={sort === key}
+                                    aria-description={describeSort(key)}
                                     onClick={() => toggleSort(key)}
                                     className={cn('flex min-w-0 items-center gap-1 uppercase tracking-wider transition-colors hover:text-foreground', sort === key && 'text-foreground', end)}
                                 >

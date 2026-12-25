@@ -24,7 +24,8 @@ interface VirtualRowsOptions {
     itemsPerRow?: number;
     /** Names the row layout. Heights measured in one layout are not used in another. */
     layout: string;
-    /** A row's height until it has been measured, the space below it included. */
+    /** A row's height until it has been measured, the space below it included. When it changes,
+     *  so did the rows' real heights: they are measured afresh. */
     estimateHeight: number;
     /** What comes above the rows inside the scroller: a sticky heading, or its padding (px). */
     before?: number;
@@ -33,8 +34,8 @@ interface VirtualRowsOptions {
 
 /**
  * A virtualizer for such a list. Rows must have their virtual row's `key` in their React key, and be measured
- * (`ref={measureElement}`, `data-index`). When the layout or the items per row change, every row
- * is measured afresh and the item that was on top stays there.
+ * (`ref={measureElement}`, `data-index`). When the layout, the items per row or the estimated
+ * height change, every row is measured afresh and the item that was on top stays there.
  */
 export function useVirtualRows({
     scrollRef, itemCount, itemsPerRow = 1, layout, estimateHeight, before = 0, overscan,
@@ -70,19 +71,25 @@ export function useVirtualRows({
         return () => scroller.removeEventListener('scroll', onScroll);
     }, [scrollRef, virtualizer, before, rowCount, itemsPerRow]);
 
-    const shownLayout = useRef(layoutKey);
+    const shown = useRef({ layoutKey, estimateHeight });
     useLayoutEffect(() => {
-        if (shownLayout.current === layoutKey) return;
-        shownLayout.current = layoutKey;
+        if (shown.current.layoutKey === layoutKey && shown.current.estimateHeight === estimateHeight) return;
+        shown.current = { layoutKey, estimateHeight };
+        // Forgets the heights it has, measured and estimated: it doesn't notice a new estimate by
+        // itself. Rows on the page report only later changes, so they are measured here.
+        virtualizer.measure();
         if (rowCount === 0) return;
         const restore = Symbol();
         restoring.current = restore;
+        for (const element of [...virtualizer.elementsCache.values()] as HTMLElement[]) {
+            if (element.isConnected) virtualizer.resizeItem(virtualizer.indexFromElement(element), element.offsetHeight);
+        }
         virtualizer.scrollToIndex(Math.floor(anchor.current / itemsPerRow), {
             align: 'start',
             // Also called when the user scrolls away from it, or a later one replaces it
             onSettled: () => { if (restoring.current === restore) restoring.current = null; },
         });
-    }, [layoutKey, rowCount, itemsPerRow, virtualizer]);
+    }, [layoutKey, estimateHeight, rowCount, itemsPerRow, virtualizer]);
 
     return virtualizer;
 }

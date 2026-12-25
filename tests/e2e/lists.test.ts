@@ -178,6 +178,7 @@ test.describe('People', () => {
             await expect(row(page, 0)).toContainText(`${field} ${first}`);
             await chip(name).click();
             await expect(row(page, 0)).toContainText(`${field} ${second}`);
+            await expect(chip(name)).toHaveAttribute('aria-description', second === 'asc' ? 'ascending' : 'descending');
             await expect(chipRow(page).locator('[aria-pressed="true"]')).toHaveCount(1);
         }
     });
@@ -205,6 +206,7 @@ test.describe('People', () => {
             await button(body(page), name).click();
             await expect(row(page, 0)).toContainText(wanted);
             await expect(button(body(page), name)).toHaveAttribute('aria-pressed', 'true');
+            await expect(button(body(page), name)).toHaveAttribute('aria-description', wanted.endsWith('asc') ? 'ascending' : 'descending');
         }
         await expect(button(topBar(page), 'Tags')).toHaveCount(0);
         await button(topBar(page), 'Last edited').click();
@@ -464,6 +466,37 @@ test.describe('Assets', () => {
             expect(inView, `step ${i}, ${size.width}px: the first picture is still in view`).toContain(first);
             expect(inView[0], `step ${i}, ${size.width}px: near the top`).toBeGreaterThan(first - columns);
         }
+    });
+
+    test('the scroll height is right for the width, whatever widths came before', async ({ page }) => {
+        const height = () => body(page).evaluate(e => e.scrollHeight);
+        /** Within 3% of what a page opened at this size has: only the rows seen so far are measured. */
+        const expectHeight = async (wanted: number, what: string) => {
+            expect(Math.abs(await height() / wanted - 1), `${what}: ${await height()} px, not ${wanted}`).toBeLessThan(0.03);
+        };
+        await fakeAssets(page);
+        const fresh = new Map<Size, number>();
+        const NARROW = { width: 768, height: 900 };
+        const BROAD = { width: 1279, height: 900 }; // As many columns as NARROW, but bigger cards
+        for (const size of [PHONE_TURNED, WIDE, NARROW, BROAD, PHONE]) {
+            await openAssets(page, size);
+            fresh.set(size, await height());
+        }
+        for (const [i, size] of [PHONE_TURNED, PHONE, PHONE_TURNED, WIDE, NARROW, BROAD, NARROW, PHONE].entries()) {
+            await resize(page, size);
+            await expectHeight(fresh.get(size)!, `step ${i}, ${size.width}px`);
+        }
+        // Rows measured at one width don't keep that height at another, even with the same columns
+        await resize(page, BROAD);
+        for (let top = 0; top < await height(); top += 800) {
+            await body(page).evaluate((e, top) => { e.scrollTop = top; }, top);
+            await settled(page);
+        }
+        await body(page).evaluate(e => { e.scrollTop = 0; });
+        await settled(page);
+        await resize(page, NARROW);
+        await expectHeight(fresh.get(NARROW)!, 'after seeing every row at another width');
+        await expectGrid(page, 3, 'after seeing every row at another width');
     });
 
     test('a loaded gallery stays when a later refresh fails', async ({ page }) => {
