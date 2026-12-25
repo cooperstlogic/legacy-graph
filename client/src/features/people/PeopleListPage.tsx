@@ -1,5 +1,5 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useState, useCallback, useRef, useEffect, type MouseEvent } from 'react';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { usePeople, useSearch } from '@/shared/api/hooks';
 import type { SlimPersonSummary } from '@/shared/api/people';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
@@ -26,6 +26,8 @@ const HEADING_HEIGHT = 36;
 /** A phone's card and a table row, before they are measured (px). */
 const CARD_HEIGHT = 56;
 const ROW_HEIGHT = 48;
+/** Above and below a row's content (px): its py-2. */
+const ROW_PADDING = 8;
 
 function SortIcon({ active, order }: { active: boolean; order: SortOrder }) {
     const Icon = !active ? ArrowUpDown : order === 'asc' ? ArrowUp : ArrowDown;
@@ -47,6 +49,19 @@ function TagList({ tags }: { tags: string[] }) {
                 </Badge>
             )}
         </div>
+    );
+}
+
+function NameLink({ id, name }: { id: string; name: string }) {
+    return (
+        <Link
+            to="/people/$id"
+            params={{ id }}
+            title={name}
+            className="block truncate rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+            {name}
+        </Link>
     );
 }
 
@@ -148,7 +163,9 @@ export function PeopleListPage() {
     const describeSort = (field: SortField) =>
         sort !== field ? undefined : order === 'asc' ? 'ascending' : 'descending';
 
-    const handleRowClick = useCallback((id: string) => {
+    // The name is the link that opens a person; the rest of the row is a bigger target for a pointer
+    const handleRowClick = useCallback((event: MouseEvent, id: string) => {
+        if ((event.target as Element).closest('a')) return;
         navigate({ to: '/people/$id', params: { id } });
     }, [navigate]);
 
@@ -207,7 +224,12 @@ export function PeopleListPage() {
                 />
             }
         >
-            <div ref={parentRef} className="min-h-0 flex-1 overflow-auto px-4 xl:px-6 [scrollbar-gutter:stable]">
+            <div
+                ref={parentRef}
+                // Focusing a name scrolls it out from under the sticky heading
+                style={{ scrollPaddingTop: rowsOffset + ROW_PADDING, scrollPaddingBottom: ROW_PADDING }}
+                className="min-h-0 flex-1 overflow-auto px-4 xl:px-6 [scrollbar-gutter:stable]"
+            >
                 {grid && (
                     // Inside the scroller, so its columns line up with the rows' beside a scrollbar too
                     <div
@@ -271,7 +293,7 @@ export function PeopleListPage() {
                                         grid ?? 'flex items-center gap-3 px-3',
                                         'cursor-pointer rounded py-2 transition-colors hover:bg-muted/50',
                                     )}
-                                    onClick={() => handleRowClick(person.id)}
+                                    onClick={(e) => handleRowClick(e, person.id)}
                                 >
                                     <CustomAvatar
                                         firstName={firstName}
@@ -282,7 +304,7 @@ export function PeopleListPage() {
                                         sex={person.sex}
                                     />
                                     {grid ? <>
-                                        <span className="font-medium text-sm truncate" title={displayName}>{displayName}</span>
+                                        <NameLink id={person.id} name={displayName} />
                                         <span className="text-sm text-muted-foreground font-mono truncate" title={person.birthDate}>
                                             {person.birthDate || '—'}
                                         </span>
@@ -297,7 +319,7 @@ export function PeopleListPage() {
                                         </>}
                                     </> : (
                                         <div className="min-w-0 flex-1">
-                                            <p className="truncate text-sm font-medium" title={displayName}>{displayName}</p>
+                                            <NameLink id={person.id} name={displayName} />
                                             <p className="truncate text-xs text-muted-foreground">
                                                 {lifespan(person.birthDate, person.deathDate)}
                                             </p>

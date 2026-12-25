@@ -99,4 +99,13 @@ describe('GET /api/people sorting', () => {
         expect(Object.keys(res.body.people[0]).sort()).toEqual(
             ['assetCount', 'birthDate', 'deathDate', 'id', 'last_modified', 'names', 'sex', 'tags']);
     });
+
+    it('GET /api/search gives the dates as written too, as the list does', async () => {
+        for (const [name, birth, death] of [['Quillon', '3 MAR 1901', '1 JAN 1950'], ['Barnaby', 'about 1799', '30 DEC 1820']]) {
+            const res = await request.get('/api/search').query({ q: name });
+            expect(res.status).toBe(200);
+            const found = res.body.people.find((p: { names: Array<{ first: string }> }) => p.names[0].first === name);
+            expect(found).toMatchObject({ birthDate: birth, deathDate: death });
+        }
+    });
 });

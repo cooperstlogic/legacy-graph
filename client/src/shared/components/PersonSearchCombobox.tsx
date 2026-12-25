@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useSearch } from '@/shared/api/hooks';
 import { Input } from '@/shared/ui/input';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
+import { yearOf } from '@/shared/lib/dates';
 
 interface PersonSearchComboboxProps {
     onSelect: (id: string, name: string) => void;
@@ -21,12 +22,6 @@ type PersonResult = {
 function getDisplayName(p: PersonResult): string {
     const n = p.names?.[0];
     return `${n?.first || n?.given || ''} ${n?.last || n?.surname || ''}`.trim() || p.id;
-}
-
-function getBirthYear(p: PersonResult): string | null {
-    if (!p.birthDate) return null;
-    const m = p.birthDate.match(/\d{4}/);
-    return m ? m[0] : null;
 }
 
 export function PersonSearchCombobox({
@@ -100,7 +95,7 @@ export function PersonSearchCombobox({
                 >
                     {people.map((p, i) => {
                         const name = getDisplayName(p);
-                        const year = getBirthYear(p);
+                        const year = yearOf(p.birthDate);
                         const firstName = p.names?.[0]?.first || p.names?.[0]?.given || '';
                         const lastName = p.names?.[0]?.last || p.names?.[0]?.surname || '';
                         const isActive = i === activeIndex;

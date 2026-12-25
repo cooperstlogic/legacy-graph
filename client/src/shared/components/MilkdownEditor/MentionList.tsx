@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import type { SlimPersonSummary } from '@/shared/api/people';
+import { yearOf } from '@/shared/lib/dates';
 
 interface MentionListProps {
     items: SlimPersonSummary[];
@@ -81,9 +82,9 @@ export const MentionList = forwardRef<MentionListHandle, MentionListProps>(
                         onMouseEnter={() => setSelectedIndex(index)}
                     >
                         <span className="font-medium flex-1">{getDisplayName(person)}</span>
-                        {person.birthDate && (
+                        {yearOf(person.birthDate) && (
                             <span className="text-muted-foreground text-[10px] shrink-0">
-                                b. {person.birthDate.slice(0, 4)}
+                                b. {yearOf(person.birthDate)}
                             </span>
                         )}
                     </button>

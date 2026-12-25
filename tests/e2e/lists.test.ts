@@ -331,6 +331,65 @@ test.describe('People', () => {
         await expect(row(page, 0)).toBeVisible();
     });
 
+    for (const [name, size] of [['phone', PHONE], ['tablet', TABLET], ['desktop', DESKTOP]] as const) {
+        test(`the keyboard opens a person: their name is a link (${name})`, async ({ page }) => {
+            await fakePeople(page);
+            await openPeople(page, size);
+            const link = (i: number) => row(page, i).getByRole('link');
+            await expect(link(5)).toHaveAccessibleName('Person Number5');
+            await expect(link(5)).toHaveAttribute('href', '/people/N_list-5');
+            // One stop per person, in order, also past the rows rendered at first
+            await link(0).focus();
+            for (let i = 1; i <= 45; i++) {
+                await page.keyboard.press('Tab');
+                await expect(link(i)).toBeFocused();
+                // The rows after it are there before the next press: a script can press faster than a frame
+                await expect(link(Math.min(i + 5, 49))).toBeAttached();
+            }
+            const inView = async (i: number) => {
+                await settled(page);
+                const { top, bottom } = await peopleGeometry(page);
+                const b = (await link(i).boundingBox())!;
+                expect(b.y, `row ${i} below the headings`).toBeGreaterThanOrEqual(top);
+                expect(b.y + b.height, `row ${i} above the bottom`).toBeLessThanOrEqual(bottom);
+            };
+            await inView(45);
+            await expectRowsTile(page, 'after tabbing down');
+            // And back up, never under the sticky headings
+            for (let i = 44; i >= 20; i--) {
+                await page.keyboard.press('Shift+Tab');
+                await expect(link(i)).toBeFocused();
+                await inView(i);
+            }
+            expect(await link(20).evaluate(e => getComputedStyle(e).boxShadow + getComputedStyle(e).outlineStyle), 'visible focus').not.toMatch(/^nonenone$/);
+            await page.keyboard.press('Enter');
+            await expect(page).toHaveURL(/\/people\/N_list-20$/);
+            // One entry in the history, not two
+            await page.goBack();
+            await expect(page).toHaveURL(/\/people$/);
+        });
+
+        test(`the whole row opens a person, once; a modified click only opens a tab (${name})`, async ({ page, context }) => {
+            await fakePeople(page);
+            await openPeople(page, size);
+            for (const target of [row(page, 3).getByRole('link'), row(page, 3)]) {
+                const box = (await target.boundingBox())!;
+                // The row: its right end, away from the name
+                await target.click({ position: { x: box.width - 6, y: box.height / 2 } });
+                await expect(page).toHaveURL(/\/people\/N_list-3$/);
+                await page.goBack();
+                await expect(page).toHaveURL(/\/people$/);
+                await expect(row(page, 3)).toBeVisible();
+            }
+            const [tab] = await Promise.all([
+                context.waitForEvent('page'),
+                row(page, 3).getByRole('link').click({ modifiers: ['ControlOrMeta'] }),
+            ]);
+            await expect(tab).toHaveURL(/\/people\/N_list-3$/);
+            await expect(page).toHaveURL(/\/people$/);
+        });
+    }
+
     test('turning the page or changing the sort starts from the top', async ({ page }) => {
         await fakePeople(page);
         for (const size of [PHONE, DESKTOP]) {
@@ -374,6 +433,22 @@ test.describe('People', () => {
             await expect(page.getByText('No people matching "nobody"')).toBeInViewport({ ratio: 1 });
             await page.getByPlaceholder('Search all people…').fill('');
             await expect(button(page, 'Last edited')).toBeVisible();
+        });
+
+        test(`a found person's dates are as written, everywhere people are searched (${name})`, async ({ page }) => {
+            const found = { ...PEOPLE[7], names: [{ first: 'Zebedee', last: 'Fairweather' }], birthDate: '2 MAY 1928' };
+            await fakePeople(page);
+            await page.route(url => url.pathname === '/api/search', route => route.fulfill({
+                json: { people: [found], stories: [], places: [], totalCounts: { people: 1, stories: 0, places: 0 } },
+            }));
+            await page.setViewportSize(size);
+            // The @mention popup and the person pickers show only the year
+            await page.goto('/stories/new');
+            await page.locator('.ProseMirror').click();
+            await page.keyboard.type('@zeb');
+            await expect(page.locator('[data-mention-list]').getByRole('button')).toHaveText('Zebedee Fairweatherb. 1928');
+            await page.goto('/search?q=zebedee');
+            await expect(body(page).getByText('2 MAY 1928', { exact: true })).toBeVisible();
         });
 
         test(`empty and failed lists say so (${name})`, async ({ page }) => {

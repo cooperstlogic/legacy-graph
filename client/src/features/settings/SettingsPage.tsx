@@ -142,7 +142,8 @@ export function SettingsPage() {
 
     return (
         <PageShell title="Settings" maxWidth="reading">
-            <div className="p-6 space-y-8">
+            {/* break-words is inherited: long file names and messages in any section stay inside the page */}
+            <div className="p-6 space-y-8 break-words">
                 <SettingsSection id="system-status" title="System Status" icon={Activity} first>
                     {isLoading ? (
                         <div className="space-y-3">
@@ -221,7 +222,7 @@ export function SettingsPage() {
                             className="flex flex-col items-center justify-center gap-3 p-6 border-2 border-dashed border-border rounded-xl cursor-pointer hover:bg-muted/30 hover:border-muted-foreground/30 transition-colors"
                         >
                             <Upload className="h-8 w-8 text-muted-foreground" />
-                            <div className="text-center">
+                            <div className="max-w-full text-center">
                                 <p className="text-sm font-medium">{importFile ? importFile.name : 'Click to select a .ged file'}</p>
                                 {importFile && (
                                     <p className="text-xs text-muted-foreground mt-1">{(importFile.size / 1024).toFixed(1)} KB</p>

@@ -2,17 +2,17 @@
  * Abbreviate a full name for compact display (e.g. on pedigree cards).
  *
  * Rules applied in order:
- *  1. Strip quoted nicknames — `"Sally"`, `'Sadie'`
+ *  1. Strip quoted nicknames — `"Dot"`, `'Dottie'`
  *  2. Strip parenthetical metadata — `(Twin)`, `(Jr.)`
  *  3. Abbreviate every middle name (words between first and last) to a single
  *     initial. Multiple middles are concatenated without spaces: `J.J.`
  *
  * Examples:
- *   "Dylan Patrick Webster"        → "Dylan P. Webster"
- *   "Gene E Webster"               → "Gene E. Webster"
- *   "Sarah \"Sally\" Webster"      → "Sarah Webster"
- *   "Lasa (Twin) Webster"          → "Lasa Webster"
- *   "Sarah Anna \"Sadie\" Webster" → "Sarah A. Webster"
+ *   "Alma Beatrix Fenwick"          → "Alma B. Fenwick"
+ *   "Cora E Fenwick"                → "Cora E. Fenwick"
+ *   "Odette \"Dot\" Fenwick"        → "Odette Fenwick"
+ *   "Runa (Twin) Fenwick"           → "Runa Fenwick"
+ *   "Odette Inga \"Dottie\" Fenwick" → "Odette I. Fenwick"
  *   "John Jacob Jingleheimer Schmidt" → "John J.J. Schmidt"
  */
 export function abbreviateName(label: string): string {

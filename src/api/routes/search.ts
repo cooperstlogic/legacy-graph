@@ -73,8 +73,9 @@ export async function searchRoutes(server: FastifyInstance) {
                     id: slim.id,
                     names: slim.names,
                     sex: slim.sex,
-                    birthDate: slim.events?.find((e: { type: string }) => e.type === 'birth')?.sort_date as string | undefined,
-                    deathDate: slim.events?.find((e: { type: string }) => e.type === 'death')?.sort_date as string | undefined,
+                    // As written, like GET /api/people
+                    birthDate: slim.events?.find((e: { type: string }) => e.type === 'birth')?.date as string | undefined,
+                    deathDate: slim.events?.find((e: { type: string }) => e.type === 'death')?.date as string | undefined,
                     tags: slim.tags ?? [],
                     assetCount: files(slim.assets).length,
                     primaryAsset: files(slim.assets)[0] as string | undefined,

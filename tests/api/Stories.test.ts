@@ -385,13 +385,13 @@ describe('Stories API', () => {
     describe('GET /api/stories with q= text search', () => {
         it('finds stories where all search words appear in title (words separated by middle initial)', async () => {
             const created = await request.post('/api/stories').send({
-                title: 'Test Gene E Webster Memorial Story',
+                title: 'Test Cora E Fenwick Memorial Story',
                 content: 'Some content here.',
             });
             expect(created.status).toBe(201);
 
-            // "gene webster" — both words in title but "E" (middle initial) separates them
-            const res = await request.get('/api/stories?q=gene+webster');
+            // "cora fenwick" — both words in title but "E" (middle initial) separates them
+            const res = await request.get('/api/stories?q=cora+fenwick');
             expect(res.status).toBe(200);
             const ids = res.body.stories.map((s: any) => s.id);
             expect(ids).toContain(created.body.id);
