@@ -881,7 +881,7 @@ test.describe('story editor', () => {
 
     /** A story kept as the server keeps it: a version per write, and a conflict for an old one. */
     async function storyServer(page: Page, content: string) {
-        const server = { content, title: 'The mill story', version: 1, fail: false, puts: [] as string[], hold: null as Promise<void> | null, deleted: false };
+        const server = { content, title: 'The mill story', version: 1, fail: false, puts: [] as string[], hold: null as Promise<void> | null, holdPut: null as Promise<void> | null, deleted: false };
         const story = () => ({ ...STORY, content: server.content, _version: `v${server.version}`, metadata: { ...STORY.metadata, title: server.title, assets: [] } });
         await page.route(url => url.pathname === `/api/stories/${STORY.id}`, async (route) => {
             const request = route.request();
@@ -892,6 +892,7 @@ test.describe('story editor', () => {
                 return route.fulfill({ json }).catch(() => {});
             }
             if (server.fail) return route.fulfill({ status: 500, json: { error: 'disk full' } });
+            await server.holdPut;
             const previous = `v${server.version}`;
             if (request.headers()['if-match'] !== `"${previous}"`) {
                 return route.fulfill({ status: 409, json: { error: 'Conflict', code: 'CONFLICT', current: story(), current_version: previous, modified_by: 'other', modified_at: new Date().toISOString() } });
@@ -1413,6 +1414,84 @@ test.describe('story editor', () => {
         await expect(toasts.first()).toContainText('Not reverted');
         expect(server.content).toBe('Their text');
         await expect(page.getByText('Their text')).toBeVisible();
+    });
+
+    test('Discard reverts past the user\'s own photo when the story was fetched again since', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        await page.clock.install();
+        const editor = page.locator('[contenteditable="true"]');
+        const toasts = page.locator('[data-sonner-toast]');
+        // The photo reaches the story each time; its answer never comes, or the connection breaks
+        let breaks = false;
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}/media`, async (route) => {
+            server.version++;
+            if (breaks) await route.abort('connectionreset');
+        });
+        const fetchedAgain = async () => {
+            const answer = page.waitForResponse(res => res.request().method() === 'GET' && new URL(res.url()).pathname === `/api/stories/${STORY.id}`);
+            await refetch(page);
+            await (await answer).finished();
+        };
+        for (const [name, broken, more] of [['no answer', false, false], ['broken', true, false], ['broken, then more typed', true, true]] as const) {
+            breaks = broken;
+            server.content = 'Old text';
+            await page.goto(`/stories/${STORY.id}?mode=edit`);
+            await expect(editor).toHaveText('Old text');
+            await editor.click();
+            await page.keyboard.type('Mine');
+            await status(page, 'Unsaved');
+            await page.clock.fastForward('00:04');
+            await expect.poll(() => server.content, name).toContain('Mine');
+            await status(page, 'Saved');
+            const before = server.version;
+            await paste(editor);
+            await expect.poll(() => server.version, name).toBe(before + 1);
+            if (broken) await expect(toasts.filter({ hasText: 'Failed to upload photo' })).toBeVisible();
+            await fetchedAgain();
+            if (more) {
+                // Only a photo was added, by the user: the next save is no conflict either
+                await page.keyboard.type('More');
+                await status(page, 'Unsaved');
+                await page.clock.fastForward('00:04');
+                await expect.poll(() => server.content, name).toContain('More');
+                await expect(page.getByRole('dialog')).toHaveCount(0);
+            }
+            await discard(page);
+            await expect(button(page, 'Edit Story')).toBeVisible();
+            await expect.poll(() => server.content.trim(), name).toBe('Old text');
+            await expect(page.getByText('Old text')).toBeVisible();
+            await expect(toasts.filter({ hasText: 'Not reverted' })).toHaveCount(0);
+        }
+    });
+
+    test('a save under way when Discard is confirmed does not save again after the revert', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}/media`, () => {});
+        const editor = page.locator('[contenteditable="true"]');
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await expect(editor).toHaveText('Old text');
+        await editor.click();
+        let release = () => {};
+        server.holdPut = new Promise<void>((resolve) => { release = resolve; });
+        await page.keyboard.type('One');
+        const sent = page.waitForRequest(request => request.method() === 'PUT');
+        await button(page, 'Save').click();
+        await sent;
+        await editor.click();
+        await page.keyboard.type('Two');
+        // A photo on its way lets the user discard during the save
+        await paste(editor);
+        await discard(page);
+        release();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        await expect.poll(() => server.puts.length).toBeGreaterThanOrEqual(2);
+        // Room for a third save, which must not come
+        await page.waitForTimeout(500);
+        expect(server.puts.map(text => text.trim())).toEqual([expect.stringContaining('One'), 'Old text']);
+        await expect(page.getByText('Old text')).toBeVisible();
+        await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
     });
 
     test('Save does not leave while Discard is being asked about', async ({ page }) => {

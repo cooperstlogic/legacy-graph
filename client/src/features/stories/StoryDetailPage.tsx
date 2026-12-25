@@ -162,7 +162,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 setContent(cleaned);
                 setIsDirty(true);
                 setEditorResetKey((k) => k + 1);
-                await updateStory.mutateAsync({ id, data: { content: cleaned }, baseVersion: baseFor(id) });
+                ownCopyRef.current = await updateStory.mutateAsync({ id, data: { content: cleaned }, baseVersion: baseFor(id) });
             }
             toast.success(storyMediaToast(permanent, result));
         } catch (error) {
@@ -232,9 +232,13 @@ export function StoryDetailPage({ id }: { id: string }) {
     const allowNavigationRef = useRef(false);
     // Snapshot of content+fm at the moment edit mode was entered (for Discard).
     const snapRef = useRef<{ content: string; fm: FrontmatterState; version: string | null } | null>(null);
+    /** The story as this session last loaded or saved it. A newer copy with the same text differs
+     *  only by photos the user added here, also when an upload's answer never came. */
+    const ownCopyRef = useRef<FullStory | null>(null);
     /** What an edit session starts from: the base version of its saves, and what Discard goes back to. */
     const startSessionFrom = (from: FullStory) => {
         editBase.reset(from._version);
+        ownCopyRef.current = from;
         snapRef.current = { content: from.content ?? '', fm: frontmatterOf(from), version: from._version ?? null };
     };
     /** Set whenever the editor reports something typed. */
@@ -347,9 +351,15 @@ export function StoryDetailPage({ id }: { id: string }) {
     // goes back to) or, with anything unsaved, not at all. Our own saves leave the text alone.
     // An effect event, so toggling edit mode doesn't itself re-sync.
     const syncFromStory = useEffectEvent((loaded: NonNullable<typeof story>) => {
+        const editing = isEditMode && contentReady;
+        // Only the user's own photos are new: the next save builds on this copy, and Discard still
+        // goes back to where the session started
+        if (editing && !isSaving && !conflict && uploadsRef.current.size === 0
+            && ownCopyRef.current && sameText(loaded, ownCopyRef.current)) {
+            editBase.reset(loaded._version);
+        }
         // Unsaved title/date/place edits are the user's text too: never overwrite them
         if (isEditMode && isDirty) return;
-        const editing = isEditMode && contentReady;
         const changedElsewhere = editing && (loaded._version ?? null) !== editBase.get();
         if (changedElsewhere) {
             if (isSaving || conflict || uploadsRef.current.size > 0 || reportsTyping()) return;
@@ -394,8 +404,8 @@ export function StoryDetailPage({ id }: { id: string }) {
                 // With one missing, save the text but stay, so it can be added again
                 if ((await Promise.all(uploadsRef.current)).includes(false)) navigateAfter = false;
             }
-            if (signal.aborted) return;
             await creatingRef.current?.catch(() => {});
+            if (signal.aborted) return;
             // `content` trails the editor by Milkdown's onChange debounce
             const latestContent = editorRef.current?.getMarkdown() ?? contentRef2.current;
             setContent(latestContent);
@@ -423,6 +433,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             if (isNew && silentlyCreatedIdRef.current) {
                 const createdId = silentlyCreatedIdRef.current;
                 await updateStory.mutateAsync({ id: createdId, data: payload, baseVersion: baseFor(createdId) });
+                if (signal.aborted) return;
                 if (!markSaved() && navigateAfter) return await doSave();
                 if (leaves()) {
                     toast.success('Story created');
@@ -432,6 +443,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 }
             } else if (isNew) {
                 const created = await createDraft({ ...payload, title: fm.title });
+                if (signal.aborted) return;
                 if (!markSaved() && navigateAfter) return await doSave();
                 if (leaves()) {
                     toast.success('Story created');
@@ -440,7 +452,9 @@ export function StoryDetailPage({ id }: { id: string }) {
                     navigate({ to: '/stories/$id', params: { id: created.id } });
                 }
             } else {
-                await updateStory.mutateAsync({ id, data: payload, baseVersion: baseFor(id) });
+                ownCopyRef.current = await updateStory.mutateAsync({ id, data: payload, baseVersion: baseFor(id) });
+                // Discarded meanwhile: what was typed since must not be saved after the revert
+                if (signal.aborted) return;
                 if (!markSaved() && navigateAfter) return await doSave();
                 if (leaves()) {
                     userExplicitlySavedRef.current = true;
@@ -507,8 +521,6 @@ export function StoryDetailPage({ id }: { id: string }) {
         // In the blocker case we call proceed() and the router takes the user to their
         // intended destination. In the toolbar case we navigate explicitly.
         const viaBlocker = blocker.status === 'blocked';
-        const lastSeen = queryClient.getQueryData<FullStory>(['story', id]);
-        const ownCopy = lastSeen && lastSeen._version === editBase.get() ? lastSeen : null;
         stopUploadsRef.current.abort();
         stopUploadsRef.current = new AbortController();
 
@@ -555,6 +567,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                         // A stopped upload can have reached the server, which only adds a photo. With
                         // everything a revert writes still as we left it, nobody's change is lost
                         const current = conflictOf<FullStory>(error)?.current;
+                        const ownCopy = ownCopyRef.current;
                         if (!current || !ownCopy || !sameText(current, ownCopy)) throw error;
                         await revert(current._version);
                     }
