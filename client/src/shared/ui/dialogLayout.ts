@@ -7,7 +7,10 @@
 export type DialogSize = 'full' | 'fit' | 'top';
 
 const BASE =
-  'bg-background fixed inset-x-0 z-50 flex flex-col gap-4 break-words px-4 shadow-lg duration-200 outline-none ' +
+  'bg-background fixed inset-x-0 z-50 flex flex-col gap-4 break-words px-4 shadow-lg outline-none ' +
+  // The duration is the open and close animation's: without transition-none it would also delay
+  // every change of size, such as making room for the keyboard
+  'duration-200 transition-none ' +
   'max-h-[calc(100dvh-var(--keyboard-inset,0px))] ' +
   'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 ' +
   'md:inset-x-auto md:bottom-auto md:top-[calc((100dvh-var(--keyboard-inset,0px))/2)] md:left-1/2 md:h-auto ' +

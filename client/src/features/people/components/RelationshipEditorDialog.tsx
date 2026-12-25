@@ -12,6 +12,7 @@ import {
     Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '@/shared/ui/dialog';
 import { Button } from '@/shared/ui/button';
+import { useDropdownInDialog } from '@/shared/lib/scrollReveal';
 import { Input } from '@/shared/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import { toast } from 'sonner';
@@ -77,6 +78,7 @@ function PersonSearchCombobox({
 
     const showCreate = !!onCreateNew && !!debouncedQuery;
     const showDropdownPanel = showDropdown && debouncedQuery && (people.length > 0 || showCreate);
+    const listRef = useDropdownInDialog<HTMLDivElement>(!!showDropdownPanel, people.length);
 
     return (
         <div className="relative">
@@ -89,7 +91,7 @@ function PersonSearchCombobox({
                 className="md:h-8"
             />
             {showDropdownPanel && (
-                <div className="absolute z-50 w-full mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
+                <div ref={listRef} data-dropdown className="absolute z-50 w-full mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
                     {people.map((p) => {
                         const primaryName = p.names?.[0];
                         const first = primaryName?.first || primaryName?.given || '';
@@ -450,7 +452,9 @@ export function RelationshipEditorDialog({
 
                         {/* ── Parents tab ── */}
                         <TabsContent value="parents" className="flex min-h-0 flex-col gap-4">
-                            <DialogBody className="space-y-4">
+                            <DialogBody>
+                                {/* From md up the dialog is as tall as this: room for the search list */}
+                                <div className="space-y-4 md:min-h-72">
                                 {currentParents.length > 0 && (
                                     <div className="space-y-1">
                                         <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current parents</p>
@@ -485,6 +489,7 @@ export function RelationshipEditorDialog({
                                         <TypePicker options={RELATIONSHIP_TYPES} value={newParentType} onChange={setNewParentType} />
                                     </div>
                                 </div>
+                                </div>
                             </DialogBody>
                             <DialogFooter>
                                 <Button variant="outline" onClick={onClose} size="sm">Cancel</Button>
@@ -496,7 +501,9 @@ export function RelationshipEditorDialog({
 
                         {/* ── Children tab ── */}
                         <TabsContent value="children" className="flex min-h-0 flex-col gap-4">
-                            <DialogBody className="space-y-4">
+                            <DialogBody>
+                                {/* From md up the dialog is as tall as this: room for the search list */}
+                                <div className="space-y-4 md:min-h-72">
                                 {currentChildIds.length > 0 && (
                                     <div className="space-y-1">
                                         <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current children</p>
@@ -530,6 +537,7 @@ export function RelationshipEditorDialog({
                                         <TypePicker options={RELATIONSHIP_TYPES} value={newChildType} onChange={setNewChildType} />
                                     </div>
                                 </div>
+                                </div>
                             </DialogBody>
                             <DialogFooter>
                                 <Button variant="outline" onClick={onClose} size="sm">Cancel</Button>
@@ -541,7 +549,9 @@ export function RelationshipEditorDialog({
 
                         {/* ── Spouses tab ── */}
                         <TabsContent value="spouses" className="flex min-h-0 flex-col gap-4">
-                            <DialogBody className="space-y-4">
+                            <DialogBody>
+                                {/* From md up the dialog is as tall as this: room for the search list */}
+                                <div className="space-y-4 md:min-h-72">
                                 {allSpouses.length > 0 && (
                                     <div className="space-y-1">
                                         <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current spouses</p>
@@ -584,6 +594,7 @@ export function RelationshipEditorDialog({
                                         />
                                     </div>
                                 </div>
+                                </div>
                             </DialogBody>
                             <DialogFooter>
                                 <Button variant="outline" onClick={onClose} size="sm">Cancel</Button>
@@ -600,7 +611,9 @@ export function RelationshipEditorDialog({
 
                         {/* ── Siblings tab ── */}
                         <TabsContent value="siblings" className="flex min-h-0 flex-col gap-4">
-                            <DialogBody className="space-y-4">
+                            <DialogBody>
+                                {/* From md up the dialog is as tall as this: room for the search list */}
+                                <div className="space-y-4 md:min-h-72">
                                 {siblings.length > 0 && (
                                     <div className="space-y-1">
                                         <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current siblings</p>
@@ -661,6 +674,7 @@ export function RelationshipEditorDialog({
                                         </p>
                                     </div>
                                 )}
+                                </div>
                             </DialogBody>
                             <DialogFooter>
                                 <Button variant="outline" onClick={onClose} size="sm">Close</Button>

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { revealFocused } from '@/shared/lib/scrollReveal';
 
 // The height the on-screen keyboard takes from the page (SPECIFICATION.md §6.2.2 Dialogs).
 // Phones lay the keyboard over the page: neither `dvh` nor `position: fixed` moves for it, only
@@ -20,8 +21,9 @@ export interface ViewportSizes {
  *  the visual viewport is small for another reason. */
 export function keyboardInset({ layoutHeight, height, offsetTop, scale }: ViewportSizes): number {
     if (scale > 1.01) return 0;
-    const covered = Math.round(layoutHeight - offsetTop - height);
-    return covered >= SMALLEST_KEYBOARD_PX ? covered : 0;
+    if (layoutHeight - height < SMALLEST_KEYBOARD_PX) return 0;
+    // Less than the keyboard's height once the browser has moved the page up to show a field
+    return Math.max(0, Math.round(layoutHeight - offsetTop - height));
 }
 
 /** Keeps `--keyboard-inset` on <html> up to date. Used once, by the app's root. */
@@ -30,12 +32,16 @@ export function useKeyboardInset(): void {
         const viewport = window.visualViewport;
         if (!viewport) return;
         const root = document.documentElement;
+        let last = 0;
         const update = () => {
             const inset = keyboardInset({
                 layoutHeight: Math.max(window.innerHeight, root.clientHeight),
                 height: viewport.height, offsetTop: viewport.offsetTop, scale: viewport.scale,
             });
             root.style.setProperty('--keyboard-inset', `${inset}px`);
+            // What scrolls has just become shorter
+            if (inset > last) revealFocused();
+            last = inset;
         };
         update();
         viewport.addEventListener('resize', update);

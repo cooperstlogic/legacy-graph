@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { nearestScroller } from '@/shared/lib/scrollReveal';
 
 /** Where the "@" being typed is on the screen. */
 export interface MentionAnchor {
@@ -9,15 +10,6 @@ export interface MentionAnchor {
 
 const GAP = 4;
 const EDGE = 8;
-
-/** The nearest ancestor that scrolls: the list must not cover what is outside it (the story
- *  editor's footer on phones). */
-function scrollerOf(el: HTMLElement | null): HTMLElement | null {
-    for (let e = el?.parentElement ?? null; e; e = e.parentElement) {
-        if (/auto|scroll/.test(getComputedStyle(e).overflowY)) return e;
-    }
-    return null;
-}
 
 /**
  * Keeps the @mention suggestions on screen (SPECIFICATION.md §6.9.3): inside the width, and
@@ -37,7 +29,9 @@ export function MentionPopup({ anchor, within, children }: {
             const popup = ref.current;
             const at = anchor();
             if (!popup || !at) return;
-            const area = scrollerOf(within.current)?.getBoundingClientRect();
+            // The list must not cover what is outside the part that scrolls (the story editor's
+            // footer on phones)
+            const area = nearestScroller(within.current)?.getBoundingClientRect();
             const viewport = window.visualViewport;
             const viewTop = viewport?.offsetTop ?? 0;
             const viewBottom = viewTop + (viewport?.height ?? window.innerHeight);

@@ -142,6 +142,7 @@ client/src/
                  TopBarSlot: private to TopBar and PageShell)
     lib/         assets, avatarCrop, breakpoint (useBreakpoint), cn,
                  keyboardInset (on-screen keyboard's height),
+                 scrollReveal (fields and dropdowns kept in view),
                  names, navStatus, places, sexColors, useContentWidth,
                  virtualRows (virtualized lists whose layout changes
                  with the width)

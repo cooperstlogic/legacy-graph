@@ -2,6 +2,7 @@ import { useRef, type ReactNode, type Ref } from 'react';
 import { Link } from '@tanstack/react-router';
 import { ArrowLeft, MoreHorizontal, type LucideIcon } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
+import { actionKeys } from '@/shared/lib/returnFocus';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { Button } from '@/shared/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu';
@@ -99,6 +100,7 @@ export function PageShell({
                 {!mobile && barSecondary.map(action => (
                     <Button
                         key={action.label}
+                        {...actionKeys(action.label)}
                         variant="ghost"
                         size="sm"
                         className={cn('shrink-0 text-muted-foreground', action.destructive && 'hover:text-destructive')}
@@ -111,6 +113,7 @@ export function PageShell({
                 ))}
                 {barPrimary && (
                     <Button
+                        {...actionKeys(barPrimary.label)}
                         size={mobile ? 'icon' : 'sm'}
                         className="shrink-0"
                         onClick={barPrimary.onClick}
@@ -124,7 +127,7 @@ export function PageShell({
                 {mobile && barSecondary.length > 0 && (
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="shrink-0" aria-label="More actions">
+                            <Button {...actionKeys(...barSecondary.map(a => a.label))} variant="ghost" size="icon" className="shrink-0" aria-label="More actions">
                                 <MoreHorizontal className="h-5 w-5" />
                             </Button>
                         </DropdownMenuTrigger>
@@ -180,6 +183,7 @@ export function PageShell({
                     {footerActions.map(action => (
                         <Button
                             key={action.label}
+                            {...actionKeys(action.label)}
                             variant={action === primaryAction ? 'default' : 'outline'}
                             className="flex-1"
                             onClick={action.onClick}

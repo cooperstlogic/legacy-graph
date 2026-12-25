@@ -557,7 +557,6 @@ export function PersonDetailPage({ id }: { id: string }) {
             />
         )}
 
-        {/* Asset remove confirmation */}
         {restoring && (
             <RestoreDialog
                 scope="person"
@@ -568,6 +567,7 @@ export function PersonDetailPage({ id }: { id: string }) {
             />
         )}
 
+        {/* Asset remove confirmation */}
         <ConfirmDialog open={!!deleteConfirmAsset} onOpenChange={(o) => !o && setDeleteConfirmAsset(null)}>
             <ConfirmDialogContent size="fit">
                 <ConfirmDialogHeader>

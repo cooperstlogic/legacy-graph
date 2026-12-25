@@ -14,6 +14,7 @@ import {
     Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter,
 } from '@/shared/ui/dialog';
 import { Button } from '@/shared/ui/button';
+import { useDropdownInDialog } from '@/shared/lib/scrollReveal';
 import { Input } from '@/shared/ui/input';
 import {
     Sunrise, Sunset, Heart, MapPin, GraduationCap, Briefcase, Church, Ship,
@@ -89,6 +90,9 @@ function PersonSearchCombobox({
     const { data: searchResults } = useSearch(debouncedQuery, { limit: 8 });
     const people = (searchResults?.people ?? []) as Array<{ id: string; names?: Array<{ first?: string; given?: string; last?: string; surname?: string }>; birthDate?: string; sex?: string }>;
 
+    const listOpen = showDropdown && !!debouncedQuery && people.length > 0;
+    const listRef = useDropdownInDialog<HTMLDivElement>(listOpen, people.length);
+
     const handleSelect = (id: string, displayName?: string) => {
         onChange(id);
         setQuery(displayName ?? id);
@@ -105,8 +109,8 @@ function PersonSearchCombobox({
                 onBlur={() => setTimeout(() => setShowDropdown(false), 150)}
                 className="md:h-8"
             />
-            {showDropdown && debouncedQuery && people.length > 0 && (
-                <div className="absolute z-50 w-full mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
+            {listOpen && (
+                <div ref={listRef} data-dropdown className="absolute z-50 w-full mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
                     {people.map((p) => {
                         const primaryName = p.names?.[0];
                         const first = primaryName?.first || primaryName?.given || '';
@@ -139,6 +143,7 @@ function PersonSearchCombobox({
 function EventTypeSelector({ value, onChange }: { value: EventType; onChange: (t: EventType) => void }) {
     const [open, setOpen] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
+    const listRef = useDropdownInDialog<HTMLDivElement>(open, null);
     const meta = EVENT_META[value];
     const Icon = meta.icon;
 
@@ -164,7 +169,7 @@ function EventTypeSelector({ value, onChange }: { value: EventType; onChange: (t
                 <ChevronDown className={`h-3.5 w-3.5 text-muted-foreground shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
             </button>
             {open && (
-                <div className="absolute z-50 w-full mt-1 rounded-md border border-border bg-popover shadow-md">
+                <div ref={listRef} data-dropdown className="absolute z-50 w-full mt-1 rounded-md border border-border bg-popover shadow-md">
                     <Command className="rounded-md">
                         <CommandInput placeholder="Search event types..." className="md:h-8" />
                         <CommandList className="max-h-56">

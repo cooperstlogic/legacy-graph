@@ -69,6 +69,7 @@ function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        data-dialog-size={size}
         className={cn(
           dialogContentClass(size),
           className

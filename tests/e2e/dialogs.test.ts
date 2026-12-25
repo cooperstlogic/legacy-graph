@@ -412,13 +412,14 @@ test('a dialog the palette opens is a sheet too, and returns focus to the search
 // ── The on-screen keyboard ────────────────────────────────────────────────
 
 /** Makes the browser report a keyboard: the visual viewport ends `height` px above the page's end. */
-async function showKeyboard(page: Page, height: number, scale = 1) {
-    await page.evaluate(({ height, scale }) => {
+async function showKeyboard(page: Page, height: number, scale = 1, panned = 0) {
+    await page.evaluate(({ height, scale, panned }) => {
         const vv = window.visualViewport!;
         Object.defineProperty(vv, 'height', { configurable: true, get: () => (window.innerHeight - height) / scale });
+        Object.defineProperty(vv, 'offsetTop', { configurable: true, get: () => panned });
         Object.defineProperty(vv, 'scale', { configurable: true, get: () => scale });
         vv.dispatchEvent(new Event('resize'));
-    }, { height, scale });
+    }, { height, scale, panned });
     await still(page);
 }
 const bottomOf = (l: Locator) => l.evaluate(e => Math.round(e.getBoundingClientRect().bottom));
@@ -452,6 +453,107 @@ test('sheets, the palette and the story footer stay above the keyboard; pinch zo
     await expect(page.getByRole('option', { name: /Person7/ })).toBeAttached();
     await still(page);
     expect(await bottomOf(dialog(page))).toBeLessThanOrEqual(PHONE.height - 340);
+});
+
+test('sheets stay above the keyboard when the browser has moved the page up', async ({ page }) => {
+    await fakeApi(page);
+    await page.setViewportSize(PHONE);
+    await openEvent(page);
+    for (const panned of [270, 300, 336]) {
+        await showKeyboard(page, 336, 1, panned);
+        expect(await bottomOf(dialog(page)), `moved up ${panned} px`).toBe(PHONE.height - 336 + panned);
+    }
+});
+
+test('the field being typed in stays in view when the keyboard opens', async ({ page }) => {
+    await fakeApi(page);
+    await page.setViewportSize(PHONE);
+    await openEvent(page);
+    const field = dialog(page).getByPlaceholder('Optional notes...');
+    const organization = dialog(page).locator('input:visible').last();
+    for (const f of [organization, field]) {
+        await showKeyboard(page, 0);
+        await f.focus();
+        await showKeyboard(page, 400);
+        const body = (await dialog(page).locator('[data-slot=dialog-body]').boundingBox())!;
+        const box = (await f.boundingBox())!;
+        expect(box.y).toBeGreaterThanOrEqual(body.y);
+        expect(box.y + box.height).toBeLessThanOrEqual(body.y + body.height);
+    }
+
+    // The story's cursor, in one long editable area
+    await editStory(page);
+    await cursorAtEnd(page.locator('[contenteditable="true"]').getByText('Line 7 of'));
+    await showKeyboard(page, 400);
+    const caret = await page.evaluate(() => window.getSelection()!.getRangeAt(0).getBoundingClientRect().bottom);
+    expect(caret).toBeGreaterThan(0);
+    expect(caret).toBeLessThanOrEqual((await footer(page).boundingBox())!.y);
+});
+
+test('lists that open in a dialog can be seen: people to relate, and places', async ({ page }) => {
+    await fakeApi(page);
+    await page.route(url => url.pathname === `/api/people/${PERSON_ID}`, route => route.fulfill({ json: person(PERSON_ID, 'Ottilie', 'Dialogue') }));
+    for (const size of [DESKTOP, PHONE, PHONE_TURNED]) {
+        await page.setViewportSize(DESKTOP);
+        await gotoPerson(page);
+        await button(page, 'Manage Relationships').click();
+        await resize(page, size);
+        for (const tab of ['Parents', 'Children', 'Spouses']) {
+            await page.getByRole('tab', { name: tab }).click();
+            await dialog(page).getByPlaceholder(/Search/).fill('Found');
+            const list = dialog(page).locator('[data-dropdown]');
+            await expect(list).toContainText('Person7');
+            await still(page);
+            const shown = await list.evaluate((e) => {
+                const [l, b] = [e.getBoundingClientRect(), e.closest('[data-slot=dialog-body]')!.getBoundingClientRect()];
+                return Math.min(l.bottom, b.bottom) - Math.max(l.top, b.top);
+            });
+            const where = `${tab} at ${size.width}×${size.height}`;
+            expect(shown, where).toBeGreaterThanOrEqual(size.height < 500 ? 85 : 190);
+            await expect(dialog(page).getByPlaceholder(/Search/), where).toBeInViewport({ ratio: 1 });
+        }
+    }
+});
+
+test('Escape in a confirmation over the lightbox closes only the confirmation', async ({ page }) => {
+    await fakeApi(page);
+    await page.setViewportSize(PHONE);
+    await openEvent(page);
+    await resize(page, DESKTOP);
+    const editor = page.getByRole('dialog', { name: 'Edit Event' });
+    await editor.locator(`img[src="/assets/${PHOTO}"]`).hover();
+    await editor.locator('.group', { has: page.locator(`img[src="/assets/${PHOTO}"]`) }).last().locator('button').first().click();
+    const details = page.getByTestId('lightbox-details');
+    await expect(details).toBeVisible();
+    await details.getByRole('button', { name: /^Delete asset/ }).click();
+    const confirm = page.getByRole('dialog', { name: /Remove asset/i });
+    await expect(confirm).toBeVisible();
+    await still(page);
+    await page.keyboard.press('Escape');
+    await expect(confirm).toHaveCount(0);
+    await expect(details).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+    await expect(editor).toBeVisible();
+});
+
+test('long text without a break stays inside the lightbox\'s parts', async ({ page }) => {
+    await fakeApi(page);
+    const odd = `${UNBROKEN.slice(0, 90)}.zip`;
+    await page.route(url => url.pathname === '/api/assets', route => route.fulfill({ json: { assets: [{ ...asset(odd), mimeType: 'application/zip', metadata: { description: UNBROKEN } }], totalCount: 1 } }));
+    await page.setViewportSize(DESKTOP);
+    await page.goto('/assets');
+    const open = page.getByTitle('View details');
+    await open.hover();
+    await open.click();
+    for (const size of [DESKTOP, PHONE]) {
+        await resize(page, size);
+        for (const part of ['lightbox-asset', 'lightbox-details']) {
+            expect(await page.getByTestId(part).evaluate(root => [root, ...root.querySelectorAll('*')]
+                .filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).textOverflow !== 'ellipsis' && getComputedStyle(e).display !== 'inline')
+                .map(e => e.className.toString().slice(0, 60))), `${part} at ${size.width}`).toEqual([]);
+        }
+    }
 });
 
 // ── Command Palette ───────────────────────────────────────────────────────
@@ -581,6 +683,12 @@ test.describe('story editor', () => {
         await button(footer(page), 'Discard').click();
         await button(page.getByRole('dialog', { name: 'Discard changes?' }), 'Keep editing').click();
         await expect(button(footer(page), 'Discard')).toBeFocused();
+
+        // Turned while the question is open: focus goes to the same action, now in the top bar
+        await button(footer(page), 'Discard').click();
+        await resize(page, PHONE_TURNED);
+        await button(page.getByRole('dialog', { name: 'Discard changes?' }), 'Keep editing').click();
+        await expect(button(topBar(page), 'Discard')).toBeFocused();
 
         await resize(page, MD);
         await expect(footer(page)).toHaveCount(0);

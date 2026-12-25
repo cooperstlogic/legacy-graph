@@ -108,6 +108,8 @@ export function AssetLightbox({
     useEffect(() => {
         const handler = (e: KeyboardEvent) => {
             if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+            // A confirmation open over the lightbox gets the keys
+            if (e.target instanceof Element && e.target.closest('[data-dialog-size=fit]')) return;
             if (e.key === 'Escape') { onClose(); return; }
             if (e.key === 'ArrowLeft') { e.preventDefault(); if (hasPrev) onNavigate(allFilenames[currentIdx - 1]); }
             if (e.key === 'ArrowRight') { e.preventDefault(); if (hasNext) onNavigate(allFilenames[currentIdx + 1]); }
@@ -228,9 +230,9 @@ export function AssetLightbox({
                             className="max-w-full max-h-full object-contain"
                         />
                     ) : (
-                        <div className="flex flex-col items-center gap-4 text-white p-8">
+                        <div className="flex max-w-full flex-col items-center gap-4 text-white p-8">
                             <FileText className="h-24 w-24 opacity-40" />
-                            <p className="text-sm opacity-70">{displayName}</p>
+                            <p className="max-w-full text-center text-sm opacity-70 wrap-anywhere">{displayName}</p>
                             <a
                                 href={`/assets/${filename}`}
                                 target="_blank"
@@ -295,7 +297,7 @@ export function AssetLightbox({
                         </button>
                     </div>
 
-                    <div className="min-h-0 flex-1 p-3 space-y-4 overflow-y-auto overscroll-contain">
+                    <div data-dropdown-scroller className="min-h-0 flex-1 p-3 space-y-4 overflow-y-auto overscroll-contain">
                         {/* Name */}
                         <div>
                             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Name</p>
@@ -449,7 +451,7 @@ export function AssetLightbox({
                                 </div>
                             ) : (
                                 <button type="button" disabled={!canEdit} onClick={() => setEditingDesc(true)}
-                                    className="w-full text-left text-xs text-muted-foreground hover:text-foreground transition-colors">
+                                    className="w-full text-left text-xs text-muted-foreground hover:text-foreground transition-colors wrap-anywhere">
                                     {description || <span className="italic opacity-50">Add description…</span>}
                                 </button>
                             )}
