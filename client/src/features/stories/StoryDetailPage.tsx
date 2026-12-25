@@ -42,6 +42,15 @@ interface FrontmatterState {
     isPrivate: boolean;
 }
 
+function frontmatterOf({ metadata }: FullStory): FrontmatterState {
+    return {
+        title: metadata.title ?? '',
+        date: metadata.date ?? '',
+        place: metadata.place,
+        isPrivate: metadata.private ?? false,
+    };
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 const STORIES_BACK = { label: 'Stories', to: '/stories' } as const;
@@ -216,7 +225,14 @@ export function StoryDetailPage({ id }: { id: string }) {
     // navigation blocker (e.g. after save, or after toolbar-initiated discard).
     const allowNavigationRef = useRef(false);
     // Snapshot of content+fm at the moment edit mode was entered (for Discard).
-    const snapRef = useRef<{ content: string; fm: FrontmatterState } | null>(null);
+    const snapRef = useRef<{ content: string; fm: FrontmatterState; version: string | null } | null>(null);
+    /** What an edit session starts from: the base version of its saves, and what Discard goes back to. */
+    const startSessionFrom = (from: FullStory) => {
+        editBase.reset(from._version);
+        snapRef.current = { content: from.content ?? '', fm: frontmatterOf(from), version: from._version ?? null };
+    };
+    /** Set whenever the editor reports something typed. */
+    const typedRef = useRef(false);
 
     // Confirmation dialog for Discard / back-button navigation in edit mode
     const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
@@ -227,21 +243,14 @@ export function StoryDetailPage({ id }: { id: string }) {
     // The guard prevents re-snapshotting after auto-save updates the cache.
     useEffect(() => {
         if (!isEditMode || isNew || !story || snapRef.current) return;
-        editBase.reset(story._version);
-        snapRef.current = {
-            content: story.content ?? '',
-            fm: {
-                title: story.metadata.title ?? '',
-                date: story.metadata.date ?? '',
-                place: story.metadata.place,
-                isPrivate: story.metadata.private ?? false,
-            },
-        };
+        startSessionFrom(story);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isEditMode, isNew, story?.id]);
 
     // Clear snapshot when leaving edit mode (so the next edit session gets a fresh one)
     useEffect(() => {
+        // The save or discard that was let through has left edit mode: the next one asks again
+        allowNavigationRef.current = false;
         if (!isEditMode) {
             snapRef.current = null;
             editBase.reset(null);
@@ -286,21 +295,26 @@ export function StoryDetailPage({ id }: { id: string }) {
     }, [fm, content]);
 
     // Sync story data → local state on load
-    // In edit mode, skip content/dirty reset so in-progress edits aren't clobbered
-    // (e.g. after auto-save triggers a cache update). An effect event, so toggling
-    // edit mode doesn't itself re-sync.
+    // While editing, someone else's change is taken whole (text, fields, base version, what Discard
+    // goes back to) or, with anything unsaved, not at all. Our own saves leave the text alone.
+    // An effect event, so toggling edit mode doesn't itself re-sync.
     const syncFromStory = useEffectEvent((loaded: NonNullable<typeof story>) => {
         // Unsaved title/date/place edits are the user's text too: never overwrite them
         if (isEditMode && isDirty) return;
-        setFm({
-            title: loaded.metadata.title ?? '',
-            date: loaded.metadata.date ?? '',
-            place: loaded.metadata.place,
-            isPrivate: loaded.metadata.private ?? false,
-        });
+        const editing = isEditMode && contentReady;
+        const changedElsewhere = editing && (loaded._version ?? null) !== editBase.get();
+        if (changedElsewhere) {
+            if (isSaving || conflict) return;
+            // The editor reports typing after a delay: ask it for any it hasn't reported yet
+            typedRef.current = false;
+            editorRef.current?.flush();
+            if (typedRef.current) return;
+            startSessionFrom(loaded);
+        }
+        setFm(frontmatterOf(loaded));
         // The first copy to arrive always fills the editor, in edit mode too: saving an empty body
         // would empty the story
-        if (!isEditMode || !contentReady) {
+        if (!editing || changedElsewhere) {
             const text = loaded.content ?? '';
             // The editor on screen has the text it was mounted with
             if (contentReady && text !== content) setEditorResetKey((k) => k + 1);
@@ -336,6 +350,7 @@ export function StoryDetailPage({ id }: { id: string }) {
         try {
             // `content` trails the editor by Milkdown's onChange debounce
             const latestContent = editorRef.current?.getMarkdown() ?? content;
+            setContent(latestContent);
             const mentionedPeople = extractMentionIds(latestContent);
             const isoDate = parseToISO(fm.date) || undefined;
             const sentFm = fm;
@@ -418,19 +433,20 @@ export function StoryDetailPage({ id }: { id: string }) {
         if (!current) return;
         const targetId = isNew ? silentlyCreatedIdRef.current ?? id : id;
         queryClient.setQueryData(['story', targetId], current);
-        editBase.reset(current._version);
+        startSessionFrom(current);
         setContent(current.content ?? '');
-        setFm({
-            title: current.metadata.title ?? '',
-            date: current.metadata.date ?? '',
-            place: current.metadata.place,
-            isPrivate: current.metadata.private ?? false,
-        });
+        setFm(frontmatterOf(current));
         setIsDirty(false);
         setEditorResetKey((k) => k + 1);
     };
 
     // ── Discard ───────────────────────────────────────────────────────────────
+
+    // However the dialog is closed, a blocked navigation is called off, so the next one asks again
+    const keepEditing = () => {
+        if (blocker.status === 'blocked') blocker.reset?.();
+        setShowDiscardConfirm(false);
+    };
 
     const handleDiscard = async () => {
         leavingRef.current = true;
@@ -487,17 +503,19 @@ export function StoryDetailPage({ id }: { id: string }) {
                         if (current) {
                             shown = {
                                 content: current.content ?? '',
-                                fm: {
-                                    title: current.metadata.title ?? '',
-                                    date: current.metadata.date ?? '',
-                                    place: current.metadata.place,
-                                    isPrivate: current.metadata.private ?? false,
-                                },
+                                fm: frontmatterOf(current),
                             };
                         } else {
                             void queryClient.invalidateQueries({ queryKey: ['story', id] });
                         }
+                    } else if (editBase.get() !== snap.version) {
+                        // The server has auto-saved edits and still does: keep showing them
+                        leavingRef.current = false;
+                        if (viaBlocker) blocker.reset?.();
+                        toastFailure('Failed to discard changes', error);
+                        return;
                     }
+                    // Otherwise nothing was saved since editing started: there is nothing to revert
                 } finally {
                     setIsSaving(false);
                 }
@@ -791,7 +809,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             />
 
             {/* Discard confirmation */}
-            <Dialog open={showDiscardConfirm} onOpenChange={setShowDiscardConfirm}>
+            <Dialog open={showDiscardConfirm} onOpenChange={(open) => { if (!open) keepEditing(); }}>
                 <DialogContent size="fit" onCloseAutoFocus={keepFocusIfLeaving}>
                     <DialogHeader>
                         <DialogTitle>Discard changes?</DialogTitle>
@@ -805,10 +823,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                        <Button variant="ghost" onClick={() => {
-                            if (blocker.status === 'blocked') blocker.reset?.();
-                            setShowDiscardConfirm(false);
-                        }}>
+                        <Button variant="ghost" onClick={keepEditing}>
                             Keep editing
                         </Button>
                         <Button variant="destructive" onClick={handleDiscard} disabled={isSaving}>
@@ -1018,7 +1033,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                                 ref={editorRef}
                                 key={`editor-${editorResetKey}`}
                                 content={content}
-                                onChange={(md) => { setContent(md); setIsDirty(true); }}
+                                onChange={(md) => { typedRef.current = true; setContent(md); setIsDirty(true); }}
                                 onImageUpload={handleImageUpload}
                                 enableMentions={true}
                                 readOnly={!isEditMode}

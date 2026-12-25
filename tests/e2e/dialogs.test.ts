@@ -879,6 +879,216 @@ test.describe('story editor', () => {
         await expect(page.locator('[contenteditable="true"]')).toHaveText('New text');
     });
 
+    /** A story kept as the server keeps it: a version per write, and a conflict for an old one. */
+    async function storyServer(page: Page, content: string) {
+        const server = { content, title: 'The mill story', version: 1, fail: false, puts: [] as string[], hold: null as Promise<void> | null };
+        const story = () => ({ ...STORY, content: server.content, _version: `v${server.version}`, metadata: { ...STORY.metadata, title: server.title, assets: [] } });
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}`, async (route) => {
+            const request = route.request();
+            if (request.method() !== 'PUT') {
+                const json = story();
+                await server.hold;
+                return route.fulfill({ json }).catch(() => {});
+            }
+            if (server.fail) return route.fulfill({ status: 500, json: { error: 'disk full' } });
+            const previous = `v${server.version}`;
+            if (request.headers()['if-match'] !== `"${previous}"`) {
+                return route.fulfill({ status: 409, json: { error: 'Conflict', code: 'CONFLICT', current: story(), current_version: previous, modified_by: 'other', modified_at: new Date().toISOString() } });
+            }
+            const data = request.postDataJSON();
+            server.puts.push(data.content);
+            server.content = data.content;
+            server.title = data.title;
+            server.version++;
+            return route.fulfill({ json: story(), headers: { ETag: `"v${server.version}"`, 'X-Previous-Version': `"${previous}"` } });
+        });
+        await page.route(url => url.pathname === '/api/stories', route => route.fulfill({ json: {
+            stories: [{ id: STORY.id, title: 'In the list', date: '1901', people: [], excerpt: 'An excerpt', private: false }], totalCount: 1,
+        } }));
+        await page.setViewportSize(DESKTOP);
+        return server;
+    }
+    const byOther = (server: { content: string; title: string; version: number }, content: string) => { Object.assign(server, { content, title: 'Their title' }); server.version++; };
+    const discard = async (page: Page) => {
+        await openDiscard(page);
+        await button(page.getByRole('dialog', { name: 'Discard changes?' }), 'Discard').click();
+    };
+
+    test('a story changed elsewhere is edited from its new copy, unless something is unsaved', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        await page.clock.install();
+        const editor = page.locator('[contenteditable="true"]');
+        const title = page.getByPlaceholder('Story title…');
+        const leaveAndReturn = async (typed?: string) => {
+            await page.goto(`/stories/${STORY.id}`);
+            await expect(page.getByText(server.content)).toBeVisible();
+            await topBar(page).getByRole('link', { name: 'Back to Stories' }).click();
+            await expect(page.getByText('An excerpt')).toBeVisible();
+            byOther(server, 'Their text');
+            let release = () => {};
+            server.hold = new Promise<void>((r) => { release = r; });
+            await page.clock.fastForward('02:00');
+            await page.getByText('In the list', { exact: true }).click();
+            await button(page, 'Edit Story').click();
+            await expect(editor).toHaveText('Old text');
+            if (typed) {
+                await editor.click();
+                await page.keyboard.type(typed);
+            }
+            release();
+            server.hold = null;
+        };
+        await leaveAndReturn();
+        await expect(title).toHaveValue('Their title');
+        await expect(editor).toHaveText('Their text');
+        // No false conflict, and Discard goes back to their text
+        await editor.click();
+        await page.keyboard.type('X');
+        await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
+        await page.clock.fastForward('00:04');
+        await expect.poll(() => server.puts.length).toBe(1);
+        await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+        await discard(page);
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        await expect.poll(() => server.content.trim()).toBe('Their text');
+        expect(server.title).toBe('Their title');
+
+        // Typed before the new copy came: all of it stays, and saving asks
+        Object.assign(server, { content: 'Old text', title: 'The mill story' });
+        await leaveAndReturn('Mine ');
+        await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
+        await page.clock.runFor(500);
+        await expect(editor).toContainText('Mine');
+        await expect(title).toHaveValue('The mill story');
+        await page.clock.fastForward('00:04');
+        await expect(page.getByRole('dialog', { name: /conflict|changed/i })).toBeVisible();
+        expect(server.content).toBe('Their text');
+    });
+
+    test('a copy asked for before a save does not put the old text back after it', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        await page.clock.install();
+        await page.goto(`/stories/${STORY.id}`);
+        await expect(page.getByText('Old text')).toBeVisible();
+        await topBar(page).getByRole('link', { name: 'Back to Stories' }).click();
+        await expect(page.getByText('An excerpt')).toBeVisible();
+        let release = () => {};
+        server.hold = new Promise<void>((r) => { release = r; });
+        await page.clock.fastForward('02:00');
+        await page.getByText('In the list', { exact: true }).click();
+        await button(page, 'Edit Story').click();
+        const editor = page.locator('[contenteditable="true"]');
+        await editor.click();
+        await page.keyboard.type('Mine ');
+        await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
+        await page.clock.fastForward('00:04');
+        await expect.poll(() => server.puts.length).toBe(1);
+        await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+        release();
+        await page.clock.runFor(500);
+        await expect(editor).toContainText('Mine');
+        await page.waitForTimeout(300);
+        await expect(editor).toContainText('Mine');
+    });
+
+    test('leaving with something unsaved asks, after an earlier save too, and again after Escape', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const editor = page.locator('[contenteditable="true"]');
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        for (const word of ['One ', 'Two ']) {
+            await editor.click();
+            await page.keyboard.type(word);
+            await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
+            if (word === 'One ') {
+                await button(page, 'Save').click();
+                await button(page, 'Edit Story').click();
+            }
+        }
+        for (let i = 0; i < 2; i++) {
+            await topBar(page).getByRole('link', { name: 'Back to Stories' }).click();
+            await expect(page.getByRole('dialog', { name: 'Discard changes?' })).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(page.getByRole('dialog')).toHaveCount(0);
+        }
+        await expect(editor).toContainText('Two');
+        expect(server.puts[0]).toContain('One');
+    });
+
+    test('a Discard that fails says so and keeps what is shown; with nothing saved yet it needs no server', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const editor = page.locator('[contenteditable="true"]');
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await editor.click();
+        await page.keyboard.type('Mine ');
+        await expect.poll(() => server.puts.length, { timeout: 8000 }).toBe(1);
+        await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+        server.fail = true;
+        await discard(page);
+        await expect(page.locator('[data-sonner-toast]').first()).toContainText('Failed to discard');
+        await expect(editor).toContainText('Mine');
+        server.fail = false;
+        await discard(page);
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        await expect.poll(() => server.content.trim()).toBe('Old text');
+
+        await button(page, 'Edit Story').click();
+        await editor.click();
+        await page.keyboard.type('Never saved ');
+        await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
+        server.fail = true;
+        await discard(page);
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        await expect(page.getByText('Never saved')).toHaveCount(0);
+    });
+
+    test('text saved right after it is typed in an empty story is shown', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, '');
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await page.locator('[contenteditable="true"]').click();
+        await page.keyboard.insertText('Quick words');
+        await button(page, 'Save').click();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        expect(server.content).toContain('Quick words');
+        await expect(page.getByText('Quick words')).toBeVisible();
+    });
+
+    test('typing after the person a new story starts with keeps the mention whole', async ({ page }) => {
+        await fakeApi(page);
+        let created: { content: string; people: string[] } | null = null;
+        await page.route(url => url.pathname === '/api/stories', (route) => {
+            if (route.request().method() !== 'POST') return route.fulfill({ json: { stories: [], totalCount: 0 } });
+            created = route.request().postDataJSON();
+            return route.fulfill({ status: 201, json: { ...STORY, content: created!.content } });
+        });
+        await page.goto(`/stories/new?person=${RELATIVES[0]}`);
+        const editor = page.locator('[contenteditable="true"]');
+        await expect(editor.locator('[data-mention-id]')).toBeVisible();
+        await page.getByPlaceholder('Story title…').fill('A title');
+        await editor.focus();
+        await page.keyboard.press('ControlOrMeta+ArrowDown');
+        await page.keyboard.press('ControlOrMeta+ArrowRight');
+        await page.keyboard.type('went home');
+        await expect(editor.locator('[data-mention-id]')).toHaveAttribute('data-mention-id', RELATIVES[0]);
+        await button(page, 'Create').click();
+        await expect.poll(() => created).not.toBeNull();
+        expect(created!.people).toEqual([RELATIVES[0]]);
+        expect(created!.content.trim()).toBe(`@${RELATIVES[0]} went home`);
+
+        // With nothing typed after it, only the mention is saved
+        created = null;
+        await page.goto(`/stories/new?person=${RELATIVES[0]}`);
+        await expect(editor.locator('[data-mention-id]')).toBeVisible();
+        await page.getByPlaceholder('Story title…').fill('A title');
+        await button(page, 'Create').click();
+        await expect.poll(() => created).not.toBeNull();
+        expect(created!.content.trim()).toBe(`@${RELATIVES[0]}`);
+    });
+
     test('opening a story to edit it changes and saves nothing until something is typed', async ({ page }) => {
         await fakeApi(page);
         const content = [

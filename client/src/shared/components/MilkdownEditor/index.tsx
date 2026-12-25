@@ -13,7 +13,7 @@ import "./MilkdownEditor.css";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
 import { editorViewCtx, prosePluginsCtx } from "@milkdown/core";
-import { Plugin, PluginKey } from "@milkdown/prose/state";
+import { Plugin, PluginKey, Selection } from "@milkdown/prose/state";
 import { Decoration, DecorationSet } from "@milkdown/prose/view";
 import { createPortal } from "react-dom";
 import { MentionPopup, type MentionAnchor } from "./MentionPopup";
@@ -58,6 +58,8 @@ export interface MilkdownEditorHandle {
    * the editor has initialised.
    */
   getMarkdown: () => string | null;
+  /** Calls onChange now for anything typed that it hasn't been told of yet. */
+  flush: () => void;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -356,6 +358,7 @@ export function MilkdownEditor({
   const crepeRef = useRef<Crepe | null>(null);
   useImperativeHandle(ref, () => ({
     getMarkdown: () => crepeRef.current?.getMarkdown() ?? null,
+    flush: () => { crepeRef.current?.on((listener) => listener.flush()); },
   }), []);
   // Latest props for editor callbacks that outlive the render they came from
   const onChangeRef = useRef(onChange);
@@ -472,6 +475,16 @@ export function MilkdownEditor({
       crepeRef.current = crepe;
       crepeReadyRef.current = true;
       crepe.setReadonly(readOnlyRef.current);
+
+      // Markdown drops a space at the end. After a mention it is needed: what is typed next
+      // would become part of the person's ID. Not in the undo history, nor reported as typed
+      if (/@N_\S+ $/.test(initialContentRef.current)) {
+        crepe.editor.action((ctx) => {
+          const view = ctx.get(editorViewCtx);
+          const end = Selection.atEnd(view.state.doc).from;
+          view.dispatch(view.state.tr.insertText(" ", end).setMeta("addToHistory", false));
+        });
+      }
 
       // If names were cached before Crepe was ready (fast-fetch path), patch chips now
       if (nameCacheRef.current.size > 0) {
