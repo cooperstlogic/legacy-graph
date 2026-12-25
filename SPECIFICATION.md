@@ -918,7 +918,7 @@ Rich WYSIWYG editing experience powered by **Milkdown Crepe**.
 
 Universal gallery of all files in the `/assets` directory.
 
-- **Layout**: Grid of 4:3 aspect ratio cards (`object-contain`), its column count set by the width: 2 columns on mobile, 3 on tablet, 4–6 on desktop (as many as fit a minimum card width of 240 px; a container rule, so collapsing the navigation can add a column). Cards never overflow their column. Virtualized via `@tanstack/react-virtual`, with each row as tall as its tallest card; when the column count changes, the picture at the top stays in view.
+- **Layout**: Grid of 4:3 aspect ratio cards (`object-contain`), its column count set by the width: 2 columns on mobile, 3 on tablet, 4–6 on desktop (as many as fit a minimum card width of 240 px; a container rule, so collapsing the navigation can add a column). Cards never overflow their column. Virtualized via `@tanstack/react-virtual`, with each row as tall as its tallest card; when the width changes, the rows are measured afresh and the picture at the top stays in view.
 - **Each asset card**: Thumbnail, filename overlay.
 - **AssetDetailModal** (`AssetLightbox`): Click card to open the image with its metadata panel: side by side from `md` up, stacked (image above, metadata below, scrolling) on mobile (*Target, plan step 5*). Keyboard navigation (←/→). Description edit, date_taken edit, person tag/untag via `PersonSearchCombobox`, orphan delete.
 - **Toolbar** (the page toolbar, Section 6.2.2): Type filter (`all`/`image`/`document`), sort (name/size/date) with asc/desc toggle, backend-driven search (`?q=` searches filename, description, person names, story titles; the page's search field). **Upload** is the primary action.

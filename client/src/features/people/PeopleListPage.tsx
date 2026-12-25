@@ -110,7 +110,8 @@ export function PeopleListPage() {
     const parentRef = useRef<HTMLDivElement>(null);
 
     const isLoading = isSearchMode ? searchLoading : peopleLoading;
-    const isError = isSearchMode ? searchError : peopleError;
+    // A failed refresh leaves the people it already has
+    const isError = isSearchMode ? searchError && !searchData : peopleError && !peopleData;
 
     const people: SlimPersonSummary[] = isSearchMode
         ? (searchData?.people ?? [])

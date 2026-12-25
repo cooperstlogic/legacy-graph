@@ -400,7 +400,8 @@ export function AssetsPage() {
             search={search}
             toolbar={toolbar}
             primaryAction={canEdit ? { label: 'Upload', icon: Upload, onClick: () => setUploadOpen(true) } : undefined}
-            bodyClassName="p-4"
+            // The cards' size follows the width, so a scrollbar coming or going mustn't change it
+            bodyClassName="p-4 [scrollbar-gutter:stable]"
             bodyRef={parentRef}
             overlays={overlays}
         >

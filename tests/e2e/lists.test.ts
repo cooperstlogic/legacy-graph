@@ -45,6 +45,25 @@ async function settled(page: Page) {
     });
 }
 
+/** Errors the page logs from now on. */
+function consoleErrors(page: Page) {
+    const errors: string[] = [];
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    return errors;
+}
+
+/** Goes offline and back once what the page has is stale, with `path` failing from now on, and
+ *  waits until the client has given up on it. */
+async function failRefresh(page: Page, path: string) {
+    let failed = 0;
+    await page.route(url => url.pathname === path, route => { failed++; return route.fulfill({ status: 400, json: { error: 'no', code: 'VALIDATION_ERROR' } }); });
+    await page.clock.install();
+    await page.clock.fastForward(61_000);
+    await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); });
+    await expect.poll(async () => { await page.clock.fastForward(5_000); return failed; }).toBeGreaterThanOrEqual(4);
+    await page.clock.fastForward(5_000);
+}
+
 // ── People ────────────────────────────────────────────────────────────────
 
 const PEOPLE_COUNT = 120;
@@ -287,6 +306,31 @@ test.describe('People', () => {
         expect(await topPerson(page)).toBe(30);
     });
 
+    test('a new sort or page stays at the top when the layout changes next', async ({ page }) => {
+        await fakePeople(page);
+        await openPeople(page, PHONE);
+        await scrollPeople(page, 25);
+        await button(page, 'Name').click();
+        await expect(row(page, 0)).toContainText('name asc');
+        await settled(page);
+        await resize(page, PHONE_TURNED);
+        expect(await topPerson(page)).toBe(0);
+        await scrollPeople(page, 25);
+        await button(page, 'Next').click();
+        await expect(row(page, 0)).toContainText('Number50');
+        await settled(page);
+        await resize(page, DESKTOP);
+        expect(await topPerson(page)).toBe(0);
+    });
+
+    test('a loaded list stays when a later refresh fails', async ({ page }) => {
+        await fakePeople(page);
+        await openPeople(page, DESKTOP);
+        await failRefresh(page, '/api/people');
+        await expect(page.getByText('Failed to load people. Is the backend running?')).toHaveCount(0);
+        await expect(row(page, 0)).toBeVisible();
+    });
+
     test('turning the page or changing the sort starts from the top', async ({ page }) => {
         await fakePeople(page);
         for (const size of [PHONE, DESKTOP]) {
@@ -456,6 +500,7 @@ test.describe('Assets', () => {
         await settled(page);
         const first = (await assetsInView(page))[0];
         expect(first).toBeGreaterThan(30);
+        const errors = consoleErrors(page);
         const steps: Array<[Size, number]> = [
             [PHONE_TURNED, 3], [PHONE, 2], [PHONE_TURNED, 3], [PHONE, 2], [TABLET, 3], [WIDE, 6], [DESKTOP, 4], [PHONE, 2],
         ];
@@ -466,6 +511,7 @@ test.describe('Assets', () => {
             expect(inView, `step ${i}, ${size.width}px: the first picture is still in view`).toContain(first);
             expect(inView[0], `step ${i}, ${size.width}px: near the top`).toBeGreaterThan(first - columns);
         }
+        expect(errors).toEqual([]);
     });
 
     test('the scroll height is right for the width, whatever widths came before', async ({ page }) => {
@@ -499,17 +545,34 @@ test.describe('Assets', () => {
         await expectGrid(page, 3, 'after seeing every row at another width');
     });
 
+    test('a new sort or filter stays at the top when the layout changes next', async ({ page }) => {
+        await fakeAssets(page);
+        await openAssets(page, PHONE);
+        const scrollDown = async () => {
+            await body(page).evaluate(e => { e.scrollTop = e.scrollHeight / 2; });
+            await settled(page);
+            expect((await assetsInView(page))[0]).toBeGreaterThan(30);
+        };
+        await scrollDown();
+        await button(page, 'Size').click();
+        await expect(body(page).locator('img').first()).toBeVisible();
+        await settled(page);
+        await resize(page, PHONE_TURNED);
+        expect((await assetsInView(page))[0]).toBe(0);
+        await scrollDown();
+        await button(page, 'Unlinked').click();
+        await expect(page.getByText('No assets match the current filter.')).toBeVisible();
+        await button(page, 'Unlinked').click();
+        await expect(body(page).locator('img').first()).toBeVisible();
+        await settled(page);
+        await resize(page, PHONE);
+        expect((await assetsInView(page))[0]).toBe(0);
+    });
+
     test('a loaded gallery stays when a later refresh fails', async ({ page }) => {
         await fakeAssets(page);
         await openAssets(page, DESKTOP);
-        let failed = 0;
-        await page.route(url => url.pathname === '/api/assets', route => { failed++; return route.fulfill({ status: 400, json: { error: 'no', code: 'VALIDATION_ERROR' } }); });
-        // Going offline and back refetches what is stale; the gallery is stale after 30 s
-        await page.clock.install();
-        await page.clock.fastForward(31_000);
-        await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); });
-        await expect.poll(async () => { await page.clock.fastForward(5_000); return failed; }).toBeGreaterThanOrEqual(4);
-        await page.clock.fastForward(5_000);
+        await failRefresh(page, '/api/assets');
         await expect(page.getByText('Failed to load assets. Is the backend running?')).toHaveCount(0);
         await expect(body(page).locator('img').first()).toBeVisible();
     });

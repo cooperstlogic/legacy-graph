@@ -71,6 +71,13 @@ export function useVirtualRows({
         return () => scroller.removeEventListener('scroll', onScroll);
     }, [scrollRef, virtualizer, before, rowCount, itemsPerRow]);
 
+    // An emptied list is on its way to showing something else, from the top (a new sort or page)
+    useLayoutEffect(() => {
+        if (rowCount > 0) return;
+        anchor.current = 0;
+        restoring.current = null;
+    }, [rowCount]);
+
     const shown = useRef({ layoutKey, estimateHeight });
     useLayoutEffect(() => {
         if (shown.current.layoutKey === layoutKey && shown.current.estimateHeight === estimateHeight) return;
@@ -81,9 +88,12 @@ export function useVirtualRows({
         if (rowCount === 0) return;
         const restore = Symbol();
         restoring.current = restore;
+        // The scroll below makes up for what these change, so they needn't each move the scroller
+        virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false;
         for (const element of [...virtualizer.elementsCache.values()] as HTMLElement[]) {
             if (element.isConnected) virtualizer.resizeItem(virtualizer.indexFromElement(element), element.offsetHeight);
         }
+        virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined;
         virtualizer.scrollToIndex(Math.floor(anchor.current / itemsPerRow), {
             align: 'start',
             // Also called when the user scrolls away from it, or a later one replaces it
