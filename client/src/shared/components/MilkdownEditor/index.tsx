@@ -12,9 +12,10 @@ import "./MilkdownEditor.css";
 
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
-import { editorViewCtx, markdownSourceKey, prosePluginsCtx, sourceParserCtx } from "@milkdown/core";
-import { Slice } from "@milkdown/prose/model";
-import { Plugin, PluginKey } from "@milkdown/prose/state";
+import { editorViewCtx, prosePluginsCtx } from "@milkdown/core";
+import { replaceAll } from "@milkdown/utils";
+import { Plugin, PluginKey, Selection } from "@milkdown/prose/state";
+import type { EditorView } from "@milkdown/prose/view";
 import { Decoration, DecorationSet } from "@milkdown/prose/view";
 import { createPortal } from "react-dom";
 import { MentionPopup, type MentionAnchor } from "./MentionPopup";
@@ -62,7 +63,7 @@ export interface MilkdownEditorHandle {
   /** Calls onChange now for anything typed that it hasn't been told of yet. */
   flush: () => void;
   /** Shows another text, as if the editor had been mounted with it: not reported as typed, and
-   *  undo stops at it. Keeps the focus. False when the editor isn't ready yet. */
+   *  undo stops at it. Keeps the focus and the cursor's place. False when the editor isn't ready yet. */
   replaceText: (markdown: string) => boolean;
 }
 
@@ -85,6 +86,8 @@ function insertImage(
   src: string,
   alt: string,
 ) {
+  // The editor may be gone by the time an upload ends
+  if (view.isDestroyed) return;
   const { schema } = view.state;
   if (schema.nodes["image-block"]) {
     const node = schema.nodes["image-block"].createAndFill({ src, caption: "" });
@@ -267,11 +270,14 @@ function makeMentionBackspacePlugin(): Plugin {
 const mentionIdsIn = (markdown: string) =>
   new Set(Array.from(markdown.replace(/\\_/g, "_").matchAll(/@(N_[a-zA-Z0-9_-]+)/g), (m) => m[1]));
 
-function makeMentionSpacePlugin(isPerson: (id: string) => boolean): Plugin {
+type IsPerson = (id: string) => boolean;
+
+function makeMentionSpacePlugin(isPerson: IsPerson, composedRef: React.MutableRefObject<boolean>): Plugin {
   return new Plugin({
     props: {
       handleTextInput(view, from, to, text) {
-        if (!/^[a-zA-Z0-9_-]/.test(text)) return false;
+        // Changing the text during a composition (a phone's keyboard) garbles it: wait for its end
+        if (view.composing || !/^[a-zA-Z0-9_-]/.test(text)) return false;
         const $from = view.state.doc.resolve(from);
         const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 200), $from.parentOffset);
         const mention = /@(N_[a-zA-Z0-9_-]+)$/.exec(before);
@@ -279,8 +285,35 @@ function makeMentionSpacePlugin(isPerson: (id: string) => boolean): Plugin {
         view.dispatch(view.state.tr.insertText(` ${text}`, from, to));
         return true;
       },
+      handleDOMEvents: {
+        compositionend(view) {
+          composedRef.current = true;
+          // Once ProseMirror has taken in the composed text
+          setTimeout(() => { if (!view.isDestroyed) separateComposedText(view, isPerson, composedRef); }, 50);
+          return false;
+        },
+      },
     },
   });
+}
+
+/** Puts the missing space between a mention and text composed straight after it. */
+function separateComposedText(view: EditorView, isPerson: IsPerson, composedRef: React.MutableRefObject<boolean>) {
+  if (!composedRef.current || view.composing) return;
+  composedRef.current = false;
+  const { $from } = view.state.selection;
+  if (!$from.parent.isTextblock) return;
+  const text = $from.parent.textBetween(0, $from.parent.content.size, undefined, "\ufffc");
+  for (const match of text.matchAll(/@(N_[a-zA-Z0-9_-]+)/g)) {
+    const token = match[1];
+    const start = match.index + 1;
+    if ($from.parentOffset < start || $from.parentOffset > start + token.length || isPerson(token)) continue;
+    for (let length = token.length - 1; length > 2; length--) {
+      if (!isPerson(token.slice(0, length))) continue;
+      view.dispatch(view.state.tr.insertText(" ", $from.start() + start + length));
+      return;
+    }
+  }
 }
 
 // ── Mention decoration plugin ────────────────────────────────────────────────
@@ -385,23 +418,31 @@ export function MilkdownEditor({
   const crepeRef = useRef<Crepe | null>(null);
   /** People mentioned in the text the editor was given (others are in nameCacheRef). */
   const loadedMentionsRef = useRef<Set<string>>(new Set());
+  const isPersonRef = useRef<IsPerson>((id) => nameCacheRef.current.has(id) || loadedMentionsRef.current.has(id));
+  /** Text was composed and not yet checked by separateComposedText. */
+  const composedRef = useRef(false);
   useImperativeHandle(ref, () => ({
-    getMarkdown: () => crepeRef.current?.getMarkdown() ?? null,
+    getMarkdown: () => {
+      // A save can come right after a composition ends (tapping Save ends it)
+      crepeRef.current?.editor.action((ctx) => separateComposedText(ctx.get(editorViewCtx), isPersonRef.current, composedRef));
+      return crepeRef.current?.getMarkdown() ?? null;
+    },
     flush: () => { crepeRef.current?.on((listener) => listener.flush()); },
     replaceText: (markdown) => {
       if (!crepeRef.current) return false;
       loadedMentionsRef.current = mentionIdsIn(markdown);
-      // As Milkdown's replaceAll, but not in the undo history (which also keeps it from being
-      // reported). Its own way to do that rebuilds every plugin, and the focus is lost
-      return crepeRef.current.editor.action((ctx) => {
+      crepeRef.current.editor.action((ctx) => {
         const view = ctx.get(editorViewCtx);
-        const { doc, source } = ctx.get(sourceParserCtx)(markdown);
-        if (!doc) return false;
-        const tr = view.state.tr.replace(0, view.state.doc.content.size, new Slice(doc.content, 0, 0));
-        if (markdownSourceKey.getState(view.state)) tr.setMeta(markdownSourceKey, { source });
-        view.dispatch(tr.setMeta("addToHistory", false));
-        return true;
+        const cursor = view.state.selection.from;
+        const focused = view.hasFocus();
+        // A new document state: no undo history, and changes are reported against the new text.
+        // It also rebuilds the plugins' elements, which drops the focus and the cursor
+        replaceAll(markdown, true)(ctx);
+        const { doc, tr } = view.state;
+        view.dispatch(tr.setSelection(Selection.near(doc.resolve(Math.min(cursor, doc.content.size)))));
+        if (focused) view.focus();
       });
+      return true;
     },
   }), []);
   // Latest props for editor callbacks that outlive the render they came from
@@ -490,7 +531,7 @@ export function MilkdownEditor({
     const imageDropPlugin = makeImageDropPlugin(onImageUploadRef);
     const afterPlugins: Plugin[] = [
       makeMentionBackspacePlugin(),
-      makeMentionSpacePlugin((id) => nameCacheRef.current.has(id) || loadedMentionsRef.current.has(id)),
+      makeMentionSpacePlugin(isPersonRef.current, composedRef),
       makeMentionDecorPlugin(nameCacheRef),
     ];
     if (enableMentions) afterPlugins.push(makeMentionPlugin(setMentionUIRef, mentionKeyDownRef));

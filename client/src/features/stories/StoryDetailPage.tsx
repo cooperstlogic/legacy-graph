@@ -28,7 +28,7 @@ import {
 import { toast } from 'sonner';
 import { toastFailure } from '@/shared/lib/errorToast';
 import { ApiError } from '@/shared/api/errors';
-import type { UpdateStoryInput, FullStory } from '@/shared/api/stories';
+import type { CreateStoryInput, UpdateStoryInput, FullStory } from '@/shared/api/stories';
 import type { Place } from '@/shared/api/people';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
 import { PlaceSearchCombobox as PlaceSearchComboboxBase } from '@/shared/components/PlaceSearchCombobox';
@@ -234,8 +234,26 @@ export function StoryDetailPage({ id }: { id: string }) {
     };
     /** Set whenever the editor reports something typed. */
     const typedRef = useRef(false);
-    /** Photos on their way into the text: unsaved work, though nothing is typed. */
-    const pendingUploadsRef = useRef(0);
+    /** Anything typed that the editor, which reports it after a delay, hasn't reported yet? */
+    const reportsTyping = () => {
+        typedRef.current = false;
+        editorRef.current?.flush();
+        return typedRef.current;
+    };
+    /** Photos on their way into the text: unsaved work, though nothing is typed. Each settles once
+     *  the photo is in the text, or has failed. */
+    const uploadsRef = useRef(new Set<Promise<void>>());
+    const [uploading, setUploading] = useState(0);
+    /** The draft of a new story being created: a photo and a save share one. */
+    const creatingRef = useRef<Promise<FullStory> | null>(null);
+    const createDraft = (input: CreateStoryInput) => {
+        creatingRef.current ??= createStory.mutateAsync(input).then((created) => {
+            silentlyCreatedIdRef.current = created.id;
+            editBase.reset(created._version);
+            return created;
+        }).finally(() => { creatingRef.current = null; });
+        return creatingRef.current;
+    };
     /** Counts up to have auto-save try again without anything new typed. */
     const [autoSaveRetry, setAutoSaveRetry] = useState(0);
 
@@ -243,6 +261,16 @@ export function StoryDetailPage({ id }: { id: string }) {
     const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
     // Incrementing this key forces the editor to remount after Discard resets content
     const [editorResetKey, setEditorResetKey] = useState(0);
+
+    const showCopy = (copy: FullStory) => {
+        const text = copy.content ?? '';
+        setFm(frontmatterOf(copy));
+        // The editor on screen has the text it was mounted with
+        if (contentReady && text !== content && !editorRef.current?.replaceText(text)) setEditorResetKey((k) => k + 1);
+        setContent(text);
+        setContentReady(true);
+        setIsDirty(false);
+    };
 
     // Take a snapshot when first entering edit mode for an existing story.
     // The guard prevents re-snapshotting after auto-save updates the cache.
@@ -253,15 +281,21 @@ export function StoryDetailPage({ id }: { id: string }) {
     }, [isEditMode, isNew, story?.id]);
 
     // Clear snapshot when leaving edit mode (so the next edit session gets a fresh one)
+    const leaveSession = useEffectEvent(() => {
+        const shown = editBase.get();
+        snapRef.current = null;
+        editBase.reset(null);
+        setAutoSavePaused(false);
+        // A copy that came while editing may not have been taken. The next session's base is the
+        // cached copy, so that must be the one shown, or its save would overwrite it unseen
+        const latest = queryClient.getQueryData<FullStory>(['story', id]);
+        if (shown && latest && latest._version !== shown) showCopy(latest);
+    });
     useEffect(() => {
         // The save or discard that was let through has left edit mode: the next one asks again
         allowNavigationRef.current = false;
-        if (!isEditMode) {
-            snapRef.current = null;
-            editBase.reset(null);
-            setAutoSavePaused(false);
-        }
-    }, [isEditMode, editBase]);
+        if (!isEditMode) leaveSession();
+    }, [isEditMode]);
 
     // ── Navigation guard ──────────────────────────────────────────────────────
     // Block all router navigation (sidebar, back, programmatic) when there are
@@ -270,7 +304,7 @@ export function StoryDetailPage({ id }: { id: string }) {
     const blocker = useBlocker({
         shouldBlockFn: useCallback(() => {
             if (allowNavigationRef.current) return false;
-            return isEditMode && (isDirty || !!silentlyCreatedIdRef.current);
+            return isEditMode && (isDirty || !!silentlyCreatedIdRef.current || !!creatingRef.current || uploadsRef.current.size > 0 || reportsTyping());
         }, [isEditMode, isDirty]),
         withResolver: true,
         enableBeforeUnload: true,
@@ -309,28 +343,18 @@ export function StoryDetailPage({ id }: { id: string }) {
         const editing = isEditMode && contentReady;
         const changedElsewhere = editing && (loaded._version ?? null) !== editBase.get();
         if (changedElsewhere) {
-            if (isSaving || conflict || pendingUploadsRef.current > 0) return;
-            // The editor reports typing after a delay: ask it for any it hasn't reported yet
-            typedRef.current = false;
-            editorRef.current?.flush();
-            if (typedRef.current) return;
+            if (isSaving || conflict || uploadsRef.current.size > 0 || reportsTyping()) return;
             startSessionFrom(loaded);
         }
-        setFm(frontmatterOf(loaded));
         // The first copy to arrive always fills the editor, in edit mode too: saving an empty body
         // would empty the story
-        if (!editing || changedElsewhere) {
-            const text = loaded.content ?? '';
-            // The editor on screen has the text it was mounted with
-            if (contentReady && text !== content && !editorRef.current?.replaceText(text)) setEditorResetKey((k) => k + 1);
-            setContent(text);
-            setContentReady(true);
-            setIsDirty(false);
-        }
+        if (!editing || changedElsewhere) showCopy(loaded);
+        else setFm(frontmatterOf(loaded));
     });
     useEffect(() => {
+        // Also once uploads are over, for a copy that came during them
         if (story) syncFromStory(story);
-    }, [story]);
+    }, [story, uploading]);
 
     // Auto-save (3s debounce) while in edit mode — covers both new and existing stories.
     // New stories require a title before the first auto-save creates the draft.
@@ -355,6 +379,9 @@ export function StoryDetailPage({ id }: { id: string }) {
         }
         setIsSaving(true);
         try {
+            // Save and Create leave the editor, so photos must be in the text first
+            if (navigateAfter) await Promise.all(uploadsRef.current);
+            await creatingRef.current?.catch(() => {});
             // `content` trails the editor by Milkdown's onChange debounce
             const latestContent = editorRef.current?.getMarkdown() ?? contentRef2.current;
             setContent(latestContent);
@@ -388,9 +415,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                     navigate({ to: '/stories/$id', params: { id: createdId } });
                 }
             } else if (isNew) {
-                const created = await createStory.mutateAsync({ ...payload, title: fm.title });
-                silentlyCreatedIdRef.current = created.id;
-                editBase.reset(created._version);
+                const created = await createDraft({ ...payload, title: fm.title });
                 if (!markSaved() && navigateAfter) return await doSave();
                 if (navigateAfter) {
                     toast.success('Story created');
@@ -466,7 +491,8 @@ export function StoryDetailPage({ id }: { id: string }) {
         const viaBlocker = blocker.status === 'blocked';
 
         if (isNew) {
-            // Delete the draft, then allow navigation
+            // Delete the draft, also one still being created, then allow navigation
+            await creatingRef.current?.catch(() => {});
             const draftId = silentlyCreatedIdRef.current;
             if (draftId) {
                 try {
@@ -515,6 +541,17 @@ export function StoryDetailPage({ id }: { id: string }) {
                         } else {
                             void queryClient.invalidateQueries({ queryKey: ['story', id] });
                         }
+                    } else if (error instanceof ApiError && error.status === 404) {
+                        // Deleted elsewhere: nothing to revert, and nothing to go back to
+                        toast.warning('This story has been deleted. Your changes were not saved.');
+                        void queryClient.invalidateQueries({ queryKey: ['stories'] });
+                        if (viaBlocker) {
+                            blocker.proceed?.();
+                        } else {
+                            allowNavigationRef.current = true;
+                            navigate({ to: '/stories' });
+                        }
+                        return;
                     } else if (editBase.get() !== snap.version) {
                         // The server has auto-saved edits and still does: keep showing them
                         leavingRef.current = false;
@@ -544,7 +581,7 @@ export function StoryDetailPage({ id }: { id: string }) {
 
     // ── Image upload handler ──────────────────────────────────────────────────
 
-    const handleImageUpload = useCallback(async (file: File): Promise<string> => {
+    const uploadImage = async (file: File): Promise<string> => {
         let targetId: string;
 
         if (isNew) {
@@ -559,7 +596,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 }
                 // Auto-create the story so we have an ID to attach media to
                 const isoDate = parseToISO(currentFm.date) || undefined;
-                const created = await createStory.mutateAsync({
+                const created = await createDraft({
                     title: currentFm.title,
                     content: contentRef2.current,
                     date: isoDate,
@@ -567,7 +604,6 @@ export function StoryDetailPage({ id }: { id: string }) {
                     people: extractMentionIds(contentRef2.current),
                     private: currentFm.isPrivate,
                 });
-                silentlyCreatedIdRef.current = created.id;
                 targetId = created.id;
                 toast.info('Uploading image — click Create to keep this story');
             }
@@ -575,15 +611,27 @@ export function StoryDetailPage({ id }: { id: string }) {
             targetId = id;
         }
 
-        pendingUploadsRef.current++;
         try {
             const updated = await uploadMedia.mutateAsync({ id: targetId, file });
             return updated.metadata.assets[updated.metadata.assets.length - 1];
-        } finally {
-            // Once the editor, which is waiting for the name, has put the photo in
-            setTimeout(() => { pendingUploadsRef.current--; });
+        } catch (error) {
+            toastFailure('Failed to upload photo', error);
+            throw error;
         }
-    }, [id, isNew, createStory, uploadMedia]);
+    };
+
+    const handleImageUpload = (file: File): Promise<string> => {
+        const upload = uploadImage(file);
+        // Over once the editor, which waits for the name, has put the photo in: a moment later
+        const over = upload.then(() => {}, () => {}).then(() => new Promise<void>((resolve) => { setTimeout(resolve); }));
+        uploadsRef.current.add(over);
+        setUploading((n) => n + 1);
+        void over.then(() => {
+            uploadsRef.current.delete(over);
+            setUploading((n) => n - 1);
+        });
+        return upload;
+    };
 
     // ── Lightbox for filmstrip ────────────────────────────────────────────────
 
@@ -692,7 +740,7 @@ export function StoryDetailPage({ id }: { id: string }) {
     ];
     const saveStatus = isEditMode ? (
         <span className="text-xs text-muted-foreground italic">
-            {isSaving ? 'Saving…' : isDirty ? 'Unsaved' : 'Saved'}
+            {isSaving ? 'Saving…' : isDirty || uploading > 0 ? 'Unsaved' : 'Saved'}
         </span>
     ) : undefined;
 
