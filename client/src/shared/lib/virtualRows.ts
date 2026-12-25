@@ -33,9 +33,9 @@ interface VirtualRowsOptions {
 }
 
 /**
- * A virtualizer for such a list. Rows must have their virtual row's `key` in their React key, and be measured
- * (`ref={measureElement}`, `data-index`). When the layout, the items per row or the estimated
- * height change, every row is measured afresh and the item that was on top stays there.
+ * A virtualizer for such a list. Rows must have their virtual row's `key` in their React key, and
+ * be measured (`ref={measureElement}`, `data-index`). When the layout, the items per row or the
+ * estimated height change, every row is measured afresh and the item that was on top stays there.
  */
 export function useVirtualRows({
     scrollRef, itemCount, itemsPerRow = 1, layout, estimateHeight, before = 0, overscan,

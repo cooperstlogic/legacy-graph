@@ -569,6 +569,25 @@ test.describe('Assets', () => {
         expect((await assetsInView(page))[0]).toBe(0);
     });
 
+    test('a sort or filter starts from the top, also when its files are there at once', async ({ page }) => {
+        await fakeAssets(page);
+        await openAssets(page, PHONE);
+        // Visited once, so that coming back to them is instant (cached)
+        await button(page, 'Images').click();
+        await expect(body(page).locator('img').first()).toBeVisible();
+        await button(page, 'All').click();
+        await button(page, 'Size').click();
+        await expect(body(page).locator('img').first()).toBeVisible();
+        for (const name of ['Name', 'Size', 'Images', 'All']) {
+            await body(page).evaluate(e => { e.scrollTop = e.scrollHeight / 2; });
+            await settled(page);
+            expect((await assetsInView(page))[0], `before ${name}`).toBeGreaterThan(30);
+            await button(page, name).click();
+            await settled(page);
+            expect((await assetsInView(page))[0], name).toBe(0);
+        }
+    });
+
     test('a loaded gallery stays when a later refresh fails', async ({ page }) => {
         await fakeAssets(page);
         await openAssets(page, DESKTOP);
