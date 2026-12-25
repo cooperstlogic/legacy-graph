@@ -55,8 +55,9 @@ export interface CreateStoryInput {
 export interface UpdateStoryInput {
     title?: string;
     content?: string;
-    date?: string;
-    place?: Place;
+    /** null removes the date or place; left out, the story keeps what it has. */
+    date?: string | null;
+    place?: Place | null;
     people?: string[];
     tags?: string[];
     assets?: string[];

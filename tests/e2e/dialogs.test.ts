@@ -337,6 +337,24 @@ test.describe('every dialog', () => {
     });
 });
 
+test('after a bulk upload, the refused files are named and no file is left to be sent twice', async ({ page }) => {
+    await fakeApi(page);
+    await page.route(url => url.pathname === '/api/assets/upload', route => route.fulfill({ json: {
+        uploaded: [{ filename: 'one.txt', originalName: 'one.txt' }],
+        rejected: [{ originalName: 'big.png', reason: 'Larger than 50 MB' }],
+    } }));
+    await page.goto('/assets');
+    await button(page, 'Upload').click();
+    const upload = page.getByRole('dialog', { name: 'Upload Files' });
+    await upload.locator('input[type=file]').setInputFiles([
+        { name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from('one') }, { name: 'big.png', mimeType: 'image/png', buffer: PNG_BYTES },
+    ]);
+    await upload.getByRole('button', { name: 'Upload (2 files)' }).click();
+    await expect(upload.getByText('big.png — Larger than 50 MB')).toBeVisible();
+    await expect(upload.getByText('one.txt')).toHaveCount(0);
+    await expect(upload.getByRole('button', { name: /^Upload \(/ })).toBeDisabled();
+});
+
 // ── Forms kept, focus, closing ────────────────────────────────────────────
 
 test('turning the phone keeps what was typed in the event editor, and its scroll position', async ({ page }) => {
@@ -881,8 +899,8 @@ test.describe('story editor', () => {
 
     /** A story kept as the server keeps it: a version per write, and a conflict for an old one. */
     async function storyServer(page: Page, content: string) {
-        const server = { content, title: 'The mill story', version: 1, fail: false, puts: [] as string[], hold: null as Promise<void> | null, holdPut: null as Promise<void> | null, deleted: false };
-        const story = () => ({ ...STORY, content: server.content, _version: `v${server.version}`, metadata: { ...STORY.metadata, title: server.title, assets: [] } });
+        const server = { content, title: 'The mill story', date: '1901' as string | null, version: 1, fail: false, puts: [] as string[], hold: null as Promise<void> | null, holdPut: null as Promise<void> | null, deleted: false };
+        const story = () => ({ ...STORY, content: server.content, _version: `v${server.version}`, metadata: { ...STORY.metadata, title: server.title, date: server.date ?? undefined, assets: [] } });
         await page.route(url => url.pathname === `/api/stories/${STORY.id}`, async (route) => {
             const request = route.request();
             if (server.deleted) return route.fulfill({ status: 404, json: { error: 'Story not found' } });
@@ -901,6 +919,8 @@ test.describe('story editor', () => {
             server.puts.push(data.content);
             server.content = data.content;
             server.title = data.title;
+            // As the real server: null removes it, left out keeps it
+            if (data.date !== undefined) server.date = data.date;
             server.version++;
             return route.fulfill({ json: story(), headers: { ETag: `"v${server.version}"`, 'X-Previous-Version': `"${previous}"` } });
         });
@@ -1433,7 +1453,10 @@ test.describe('story editor', () => {
             await refetch(page);
             await (await answer).finished();
         };
-        for (const [name, broken, more] of [['no answer', false, false], ['broken', true, false], ['broken, then more typed', true, true]] as const) {
+        for (const [name, broken, again, more] of [
+            ['no answer', false, true, false], ['broken', true, true, false],
+            ['broken, then more typed', true, true, true], ['broken, more typed at once', true, false, true],
+        ] as const) {
             breaks = broken;
             server.content = 'Old text';
             await page.goto(`/stories/${STORY.id}?mode=edit`);
@@ -1448,7 +1471,7 @@ test.describe('story editor', () => {
             await paste(editor);
             await expect.poll(() => server.version, name).toBe(before + 1);
             if (broken) await expect(toasts.filter({ hasText: 'Failed to upload photo' })).toBeVisible();
-            await fetchedAgain();
+            if (again) await fetchedAgain();
             if (more) {
                 // Only a photo was added, by the user: the next save is no conflict either
                 await page.keyboard.type('More');
@@ -1463,6 +1486,49 @@ test.describe('story editor', () => {
             await expect(page.getByText('Old text')).toBeVisible();
             await expect(toasts.filter({ hasText: 'Not reverted' })).toHaveCount(0);
         }
+    });
+
+    test('Discard after a failed Overwrite leaves the other version alone', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const editor = page.locator('[contenteditable="true"]');
+        const toasts = page.locator('[data-sonner-toast]');
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await expect(editor).toHaveText('Old text');
+        await editor.click();
+        await page.keyboard.type('Mine');
+        byOther(server, 'Their text');
+        await button(page, 'Save').click();
+        const conflict = page.getByRole('dialog', { name: 'Someone else changed this story' });
+        await expect(conflict).toBeVisible();
+        server.fail = true;
+        await button(conflict, 'Overwrite with mine').click();
+        await expect(toasts.filter({ hasText: 'Failed to save story' })).toBeVisible();
+        server.fail = false;
+        await discard(page);
+        await expect(toasts.filter({ hasText: 'Not reverted' })).toBeVisible();
+        expect(server.content).toBe('Their text');
+        await expect(page.getByText('Their text')).toBeVisible();
+    });
+
+    test('a story\'s date can be removed, and Discard removes one that was added', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const date = page.getByPlaceholder('Date (e.g. 15 Jun 1944)');
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await expect(date).toHaveValue('1901');
+        await date.fill('');
+        await button(page, 'Save').click();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        expect(server.date).toBeNull();
+        await button(page, 'Edit Story').click();
+        await expect(date).toHaveValue('');
+        await date.fill('1950');
+        await expect.poll(() => server.date, { timeout: 8000 }).toContain('1950');
+        await status(page, 'Saved');
+        await discard(page);
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        await expect.poll(() => server.date).toBeNull();
     });
 
     test('a save under way when Discard is confirmed does not save again after the revert', async ({ page }) => {

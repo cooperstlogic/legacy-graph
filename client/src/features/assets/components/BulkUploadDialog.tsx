@@ -112,6 +112,8 @@ export function BulkUploadDialog({ open, onOpenChange, onSuccess }: BulkUploadDi
 
             if (result.rejected.length > 0) {
                 setRejectedFiles(result.rejected);
+                // The others are saved, and these would be refused again
+                setPendingFiles([]);
                 toast.warning(`${result.uploaded.length} uploaded, ${result.rejected.length} rejected`);
             } else {
                 const n = result.uploaded.length;

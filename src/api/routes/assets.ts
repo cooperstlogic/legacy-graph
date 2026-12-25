@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import matter from 'gray-matter';
-import { saveUpload } from '../saveUpload';
+import { saveUpload, UploadTooLargeError } from '../saveUpload';
 import { AssetMetadataSchema } from '../../schemas/AssetSchema';
 import { type Person, type SlimPerson } from '../../schemas/PersonSchema';
 import type { AppInstance } from '../types';
@@ -538,7 +538,8 @@ export async function assetsRoutes(server: FastifyInstance) {
         const rejected: Array<{ originalName: string; reason: string }> = [];
 
         try {
-            const parts = request.parts();
+            // A file over the size limit is refused by itself (below), not with the whole request
+            const parts = request.parts({ throwFileSizeLimit: false } as Parameters<typeof request.parts>[0]);
             for await (const part of parts) {
                 if (part.type !== 'file') continue;
 
@@ -569,7 +570,13 @@ export async function assetsRoutes(server: FastifyInstance) {
                 // files it holds; the rest become one "Upload N files" commit below.
                 setOperationHint({ kind: 'upload_assets', subject: uniqueFilename, count: 1 });
                 const destPath = path.join(assetsDir, uniqueFilename);
-                await saveUpload(part.file, destPath);
+                try {
+                    await saveUpload(part.file, destPath);
+                } catch (error) {
+                    if (!(error instanceof UploadTooLargeError)) throw error;
+                    rejected.push({ originalName, reason: 'Larger than 50 MB' });
+                    continue;
+                }
                 await txManager.trackFile(path.join('assets', uniqueFilename), `asset ${uniqueFilename}`);
 
                 const now = new Date().toISOString();

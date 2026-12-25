@@ -373,8 +373,9 @@ export async function storiesRoutes(server: FastifyInstance) {
         Body: {
             title?: string;
             content?: string;
-            date?: string;
-            place?: string;
+            /** null removes the date or place */
+            date?: string | null;
+            place?: string | null;
             people?: string[];
             tags?: string[];
             assets?: string[];
@@ -438,6 +439,8 @@ export async function storiesRoutes(server: FastifyInstance) {
                 ...(body.private !== undefined && { private: body.private }),
                 modified_at: new Date().toISOString(),
             };
+            if (body.date === null) delete metadata.date;
+            if (body.place === null) delete metadata.place;
             const content = body.content !== undefined ? body.content : existing.content;
 
             try {

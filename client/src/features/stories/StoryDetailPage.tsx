@@ -57,6 +57,12 @@ function frontmatterOf({ metadata }: FullStory): FrontmatterState {
     };
 }
 
+/** The date and place as a save sends them: null removes one from the story. A date that can't be
+ *  read is left out, so the story keeps it. */
+function dateAndPlaceOf(fm: FrontmatterState): Pick<UpdateStoryInput, 'date' | 'place'> {
+    return { date: fm.date.trim() ? parseToISO(fm.date) || undefined : null, place: fm.place ?? null };
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 const STORIES_BACK = { label: 'Stories', to: '/stories' } as const;
@@ -235,10 +241,27 @@ export function StoryDetailPage({ id }: { id: string }) {
     /** The story as this session last loaded or saved it. A newer copy with the same text differs
      *  only by photos the user added here, also when an upload's answer never came. */
     const ownCopyRef = useRef<FullStory | null>(null);
+    /** The version of someone else's copy the user chose to overwrite, until a save has done so. */
+    const overwritingRef = useRef<string | null>(null);
+    /** Saves the editor's text. A conflict in which everything a save writes is still as this session
+     *  left it is only a photo of the user's own, whose upload's answer never came: nobody's change
+     *  would be lost, so it is sent again. Not once `signal` says the session was discarded. */
+    const saveText = async (targetId: string, data: UpdateStoryInput, signal?: AbortSignal, baseVersion: BaseVersion = baseFor(targetId)) => {
+        try {
+            ownCopyRef.current = await updateStory.mutateAsync({ id: targetId, data, baseVersion });
+        } catch (error) {
+            const current = conflictOf<FullStory>(error)?.current;
+            const ownCopy = ownCopyRef.current;
+            if (signal?.aborted || !current || !ownCopy || !sameText(current, ownCopy)) throw error;
+            editBase.reset(current._version);
+            ownCopyRef.current = await updateStory.mutateAsync({ id: targetId, data, baseVersion: baseFor(targetId) });
+        }
+    };
     /** What an edit session starts from: the base version of its saves, and what Discard goes back to. */
     const startSessionFrom = (from: FullStory) => {
         editBase.reset(from._version);
         ownCopyRef.current = from;
+        overwritingRef.current = null;
         snapRef.current = { content: from.content ?? '', fm: frontmatterOf(from), version: from._version ?? null };
     };
     /** Set whenever the editor reports something typed. */
@@ -261,6 +284,7 @@ export function StoryDetailPage({ id }: { id: string }) {
         creatingRef.current ??= createStory.mutateAsync(input).then((created) => {
             silentlyCreatedIdRef.current = created.id;
             editBase.reset(created._version);
+            ownCopyRef.current = created;
             return created;
         }).finally(() => { creatingRef.current = null; });
         return creatingRef.current;
@@ -410,7 +434,6 @@ export function StoryDetailPage({ id }: { id: string }) {
             const latestContent = editorRef.current?.getMarkdown() ?? contentRef2.current;
             setContent(latestContent);
             const mentionedPeople = extractMentionIds(latestContent);
-            const isoDate = parseToISO(fm.date) || undefined;
             const sentFm = fm;
             // Edits typed while the save was in flight stay dirty, so auto-save runs again
             // and leaving the page still warns. Before Save or Create leaves, they are saved too.
@@ -425,14 +448,13 @@ export function StoryDetailPage({ id }: { id: string }) {
             const payload: UpdateStoryInput = {
                 title: fm.title,
                 content: latestContent,
-                date: isoDate,
-                place: fm.place || undefined,
+                ...dateAndPlaceOf(fm),
                 people: mentionedPeople,
                 private: fm.isPrivate,
             };
             if (isNew && silentlyCreatedIdRef.current) {
                 const createdId = silentlyCreatedIdRef.current;
-                await updateStory.mutateAsync({ id: createdId, data: payload, baseVersion: baseFor(createdId) });
+                await saveText(createdId, payload, signal);
                 if (signal.aborted) return;
                 if (!markSaved() && navigateAfter) return await doSave();
                 if (leaves()) {
@@ -442,7 +464,9 @@ export function StoryDetailPage({ id }: { id: string }) {
                     navigate({ to: '/stories/$id', params: { id: createdId } });
                 }
             } else if (isNew) {
-                const created = await createDraft({ ...payload, title: fm.title });
+                const created = await createDraft({
+                    ...payload, title: fm.title, date: payload.date ?? undefined, place: payload.place ?? undefined,
+                });
                 if (signal.aborted) return;
                 if (!markSaved() && navigateAfter) return await doSave();
                 if (leaves()) {
@@ -452,7 +476,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                     navigate({ to: '/stories/$id', params: { id: created.id } });
                 }
             } else {
-                ownCopyRef.current = await updateStory.mutateAsync({ id, data: payload, baseVersion: baseFor(id) });
+                await saveText(id, payload, signal);
                 // Discarded meanwhile: what was typed since must not be saved after the revert
                 if (signal.aborted) return;
                 if (!markSaved() && navigateAfter) return await doSave();
@@ -484,7 +508,9 @@ export function StoryDetailPage({ id }: { id: string }) {
 
     const handleConflictOverwrite = async () => {
         if (!conflict) return;
-        editBase.reset(overwriteVersion(conflict.body));
+        const theirs = overwriteVersion(conflict.body);
+        editBase.reset(theirs);
+        overwritingRef.current = theirs;
         const navigateAfter = conflict.navigateAfter;
         setConflict(null);
         await doSave(navigateAfter);
@@ -549,28 +575,17 @@ export function StoryDetailPage({ id }: { id: string }) {
                 let shown: { content: string; fm: FrontmatterState } = { content: snap.content, fm: snap.fm };
                 setIsSaving(true);
                 try {
-                    const revert = (baseVersion: BaseVersion) => updateStory.mutateAsync({
-                        id,
-                        data: {
-                            title: snap.fm.title,
-                            content: snap.content,
-                            date: parseToISO(snap.fm.date) || undefined,
-                            place: snap.fm.place || undefined,
-                            people: extractMentionIds(snap.content),
-                            private: snap.fm.isPrivate,
-                        },
-                        baseVersion,
+                    await saveText(id, {
+                        title: snap.fm.title,
+                        content: snap.content,
+                        ...dateAndPlaceOf(snap.fm),
+                        people: extractMentionIds(snap.content),
+                        private: snap.fm.isPrivate,
+                    }, undefined, () => {
+                        const base = baseFor(id)();
+                        // An Overwrite that failed: their version is not this session's to revert
+                        return base === overwritingRef.current ? ownCopyRef.current?._version ?? base : base;
                     });
-                    try {
-                        await revert(baseFor(id));
-                    } catch (error) {
-                        // A stopped upload can have reached the server, which only adds a photo. With
-                        // everything a revert writes still as we left it, nobody's change is lost
-                        const current = conflictOf<FullStory>(error)?.current;
-                        const ownCopy = ownCopyRef.current;
-                        if (!current || !ownCopy || !sameText(current, ownCopy)) throw error;
-                        await revert(current._version);
-                    }
                 } catch (error) {
                     const body = conflictOf<FullStory>(error);
                     if (body) {

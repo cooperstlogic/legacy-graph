@@ -16,6 +16,14 @@ describe('toastFailure', () => {
         expect(toast.error).toHaveBeenCalledWith('Failed to link.');
     });
 
+    it('says why a file was refused for its size', () => {
+        toastFailure('Upload failed.', new ApiError(413, 'Payload Too Large', {}));
+        toastFailure('Failed to upload photo', new ApiError(413, 'Payload Too Large', {}));
+        expect(vi.mocked(toast.error).mock.calls).toEqual([
+            ['Upload failed: the file is larger than 50 MB'], ['Failed to upload photo: the file is larger than 50 MB'],
+        ]);
+    });
+
     it('stays quiet for a 403: AuthGate already said the role does not allow it', () => {
         toastFailure('Failed to link.', new ApiError(403, "You don't have permission to do that", { code: 'FORBIDDEN' }));
         expect(toast.error).not.toHaveBeenCalled();

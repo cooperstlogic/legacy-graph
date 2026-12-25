@@ -30,21 +30,16 @@ describe('an upload over 50 MB is refused and leaves nothing behind', () => {
         fs.rmSync(DATA_DIR, { recursive: true, force: true });
     });
 
-    const send = (method: 'put' | 'post', url: string, size: number) =>
-        request[method](url).attach('file', Buffer.alloc(size, 1), { filename: 'scan.png', contentType: 'image/png' });
+    const send = (url: string, size: number) =>
+        request.put(url).attach('file', Buffer.alloc(size, 1), { filename: 'scan.png', contentType: 'image/png' });
 
-    it('for a story, a person, an event and the gallery', async () => {
+    it('for a story, a person and an event', async () => {
         await expect.poll(async () => (await request.get(PERSON)).status, { timeout: 10_000 }).toBe(200);
         const created = await request.post('/api/stories').send({ title: 'test-limit', content: 'Text' });
         const story = `/api/stories/${created.body.id}`;
         const version = (await request.get(PERSON)).body._version;
-        for (const [method, url] of [
-            ['put', `${story}/media`],
-            ['put', `${PERSON}/media`],
-            ['put', `${PERSON}/events/fixture-birth-event/media`],
-            ['post', '/api/assets/upload'],
-        ] as const) {
-            const res = await send(method, url, LIMIT + 1);
+        for (const url of [`${story}/media`, `${PERSON}/media`, `${PERSON}/events/fixture-birth-event/media`]) {
+            const res = await send(url, LIMIT + 1);
             expect(res.status, url).toBe(413);
             expect(files(), url).toEqual([]);
         }
@@ -52,10 +47,16 @@ describe('an upload over 50 MB is refused and leaves nothing behind', () => {
         expect((await request.get(PERSON)).body._version).toBe(version);
     });
 
-    it('but one just under the limit is kept whole', async () => {
-        const res = await send('post', '/api/assets/upload', LIMIT - 1);
+    it('in the gallery it is named, and the other files in the request are kept whole', async () => {
+        const png = { contentType: 'image/png' };
+        const res = await request.post('/api/assets/upload')
+            .attach('files', Buffer.alloc(LIMIT - 1, 1), { filename: 'under.png', ...png })
+            .attach('files', Buffer.alloc(LIMIT + 1_000_000, 1), { filename: 'over.png', ...png })
+            .attach('files', Buffer.alloc(10, 1), { filename: 'after.png', ...png });
         expect(res.status).toBe(200);
-        expect(files()).toEqual(['scan.png']);
-        expect(fs.statSync(path.join(DATA_DIR, 'assets', 'scan.png')).size).toBe(LIMIT - 1);
+        expect(res.body.uploaded.map((u: { filename: string }) => u.filename)).toEqual(['under.png', 'after.png']);
+        expect(res.body.rejected).toEqual([{ originalName: 'over.png', reason: 'Larger than 50 MB' }]);
+        expect(files()).toEqual(['after.png', 'under.png']);
+        expect(fs.statSync(path.join(DATA_DIR, 'assets', 'under.png')).size).toBe(LIMIT - 1);
     });
 });
