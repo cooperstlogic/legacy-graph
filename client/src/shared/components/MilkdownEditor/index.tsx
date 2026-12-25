@@ -15,7 +15,6 @@ import { Crepe, CrepeFeature } from "@milkdown/crepe";
 import { editorViewCtx, prosePluginsCtx } from "@milkdown/core";
 import { Plugin, PluginKey } from "@milkdown/prose/state";
 import { Decoration, DecorationSet } from "@milkdown/prose/view";
-import { replaceAll } from "@milkdown/utils";
 import { createPortal } from "react-dom";
 import { MentionPopup, type MentionAnchor } from "./MentionPopup";
 import { MentionList } from "./MentionList";
@@ -39,6 +38,8 @@ interface MentionUIState extends MentionPluginState {
 }
 
 export interface MilkdownEditorProps {
+  /** Read only when the editor mounts: mount it once the text is there, and give it a new key to
+   *  show another. Text put in later would count as typed, and undo would take it out again. */
   content: string;
   onChange: (md: string) => void;
   onImageUpload?: (file: File) => Promise<string>;
@@ -359,14 +360,11 @@ export function MilkdownEditor({
   // Latest props for editor callbacks that outlive the render they came from
   const onChangeRef = useRef(onChange);
   const onImageUploadRef = useRef(onImageUpload);
-  const contentRef = useRef(content);
+  const initialContentRef = useRef(content);
   useEffect(() => {
     onChangeRef.current = onChange;
     onImageUploadRef.current = onImageUpload;
-    contentRef.current = content;
-  }, [onChange, onImageUpload, content]);
-  const suppressChangeRef = useRef(false);
-  const contentAppliedRef = useRef(false);
+  }, [onChange, onImageUpload]);
   const crepeReadyRef = useRef(false);
   // Track readOnly in a ref so content-apply helpers can access it without stale closures
   const readOnlyRef = useRef(readOnly);
@@ -406,29 +404,14 @@ export function MilkdownEditor({
   // key events to the MentionList before ProseMirror handles them.
   const mentionKeyDownRef = useRef<(key: string) => boolean>(() => false);
 
-  // ── Apply content safely (works in both readonly and editable modes) ─────────
-
-  const applyContent = useCallback((crepe: Crepe, md: string) => {
-    if (readOnlyRef.current) crepe.setReadonly(false);
-    suppressChangeRef.current = true;
-    const safeMd = md.replace(/&#x20;/g, ' ').replace(/\\_/g, '_');
-    crepe.editor.action(replaceAll(safeMd));
-    // Milkdown reports changes after a delay: have it report this one now, while it is known to
-    // be the loaded text and not something typed
-    crepe.on((listener) => listener.flush());
-    suppressChangeRef.current = false;
-    if (readOnlyRef.current) crepe.setReadonly(true);
-  }, []);
-
   // ── Initialize Crepe on mount ─────────────────────────────────────────────
 
   useEffect(() => {
     if (!containerRef.current) return;
 
-    const initialContent = contentRef.current;
     const crepe = new Crepe({
       root: containerRef.current,
-      defaultValue: initialContent,
+      defaultValue: initialContentRef.current,
       features: {
         [CrepeFeature.CodeMirror]: false,
         [CrepeFeature.Latex]: false,
@@ -467,9 +450,9 @@ export function MilkdownEditor({
     // Register onChange listener
     crepe.on((listener) => {
       listener.markdownUpdated((_, markdown, previous) => {
-        // The loaded text, or Milkdown tidying its own document (list labels) with the same
-        // text as a result: nothing was typed
-        if (suppressChangeRef.current || markdown === previous) return;
+        // Milkdown tidying its own document (list labels), with the same text as a result:
+        // nothing was typed
+        if (markdown === previous) return;
         onChangeRef.current(markdown);
       });
     });
@@ -490,13 +473,6 @@ export function MilkdownEditor({
       crepeReadyRef.current = true;
       crepe.setReadonly(readOnlyRef.current);
 
-      if (initialContent) {
-        contentAppliedRef.current = true;
-      } else if (contentRef.current && !contentAppliedRef.current) {
-        contentAppliedRef.current = true;
-        applyContent(crepe, contentRef.current);
-      }
-
       // If names were cached before Crepe was ready (fast-fetch path), patch chips now
       if (nameCacheRef.current.size > 0) {
         patchChipLabels(containerRef.current, nameCacheRef.current);
@@ -506,20 +482,11 @@ export function MilkdownEditor({
     return () => {
       disposed = true;
       crepeReadyRef.current = false;
-      contentAppliedRef.current = false;
       if (crepeRef.current === crepe) crepeRef.current = null;
       if (created) crepe.destroy();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // Only on mount — content/readOnly handled by separate effects
-
-  // ── Apply content when it arrives externally ──────────────────────────────
-
-  useEffect(() => {
-    if (contentAppliedRef.current || !content || !crepeReadyRef.current || !crepeRef.current) return;
-    contentAppliedRef.current = true;
-    applyContent(crepeRef.current, content);
-  }, [content, applyContent]);
+  }, []); // Only on mount
 
   // ── Toggle readOnly ───────────────────────────────────────────────────────
 

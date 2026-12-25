@@ -31,6 +31,7 @@ import { cn } from '@/shared/lib/cn';
 import { PageShell } from '@/shared/components/layout/PageShell';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { RestoreDialog } from '@/shared/components/RestoreDialog';
+import { actionKeys } from '@/shared/lib/returnFocus';
 import { summarizePerson } from '@/shared/lib/personSnapshot';
 import type { GitCommitSummary } from '@/shared/api/git';
 import { PersonHistoryTab } from '@/features/people/components/PersonHistoryTab';
@@ -796,6 +797,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                     variant="outline"
                     size="sm"
                     className="w-full gap-1.5 text-xs"
+                    {...actionKeys('Manage Relationships')}
                     onClick={() => setRelationshipDialogOpen(true)}
                 >
                     <UserPlus className="h-3.5 w-3.5" />
@@ -877,6 +879,7 @@ export function PersonDetailPage({ id }: { id: string }) {
             {/* Link existing assets */}
             <button
                 type="button"
+                {...actionKeys('Search existing assets')}
                 onClick={() => setAssetPickerOpen(true)}
                 className="w-full mb-3 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
             >

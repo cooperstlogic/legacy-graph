@@ -1,5 +1,6 @@
 import { useRef, useState, useEffect } from 'react';
 import { useSearch } from '@/shared/api/hooks';
+import { useDropdownInDialog } from '@/shared/lib/scrollReveal';
 import { Badge } from '@/shared/ui/badge';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { X, Search } from 'lucide-react';
@@ -60,6 +61,8 @@ export function AssetSearchBar({
         : [];
 
     const showDropdown = mentionQuery !== null && candidates.length > 0;
+
+    const listRef = useDropdownInDialog<HTMLDivElement>(showDropdown, candidates.length, () => setMentionQuery(null));
 
     const handleSelect = (p: PersonResult) => {
         const name = getDisplayName(p);
@@ -142,7 +145,7 @@ export function AssetSearchBar({
 
             {/* @mention dropdown */}
             {showDropdown && (
-                <div className="absolute z-50 left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
+                <div ref={listRef} data-dropdown className="absolute z-50 left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
                     {candidates.map((p, i) => {
                         const name = getDisplayName(p);
                         const year = yearOf(p.birthDate);

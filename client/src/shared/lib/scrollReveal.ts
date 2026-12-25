@@ -17,7 +17,10 @@ export function nearestScroller(el: Element | null): HTMLElement | null {
 /** Scrolls `scroller`, and nothing else, just enough to show `bottom`, but never past `top`. */
 function reveal(scroller: HTMLElement, { top, bottom }: { top: number; bottom: number }): void {
     const area = scroller.getBoundingClientRect();
-    const down = Math.min(bottom + MARGIN - area.bottom, top - MARGIN - area.top);
+    // From md up the page isn't made shorter for the keyboard, which then covers its end
+    const viewport = window.visualViewport;
+    const end = Math.min(area.bottom, viewport ? viewport.offsetTop + viewport.height : Infinity);
+    const down = Math.min(bottom + MARGIN - end, top - MARGIN - area.top);
     if (down > 0) scroller.scrollTop += down;
     else if (top < area.top) scroller.scrollTop -= area.top - top + MARGIN;
 }
@@ -45,7 +48,7 @@ export function revealFocused(): void {
 export function useDropdownInDialog<T extends HTMLElement>(open: boolean, content: unknown, close: () => void): RefObject<T | null> {
     const ref = useRef<T>(null);
     const onEscape = useEffectEvent((event: KeyboardEvent) => {
-        if (event.key !== 'Escape' || !ref.current?.closest(CLIPPING)) return;
+        if (event.key !== 'Escape' || !ref.current?.closest(`[data-slot=dialog-content], ${CLIPPING}`)) return;
         event.preventDefault();
         event.stopPropagation();
         close();

@@ -490,6 +490,34 @@ test('the field being typed in stays in view when the keyboard opens', async ({ 
     expect(caret).toBeLessThanOrEqual((await footer(page).boundingBox())!.y);
 });
 
+test('a dialog opened on a phone that is turned there and back returns focus to its button', async ({ page }) => {
+    await fakeApi(page);
+    await page.setViewportSize(PHONE);
+    for (const [tab, name] of [['Profile', 'Manage Relationships'], ['Media', 'Search existing assets']]) {
+        await gotoPerson(page, tab);
+        await button(page, name).click();
+        await expect(page.getByRole('dialog')).toBeVisible();
+        await resize(page, PHONE_TURNED);
+        await resize(page, PHONE);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(button(page, name)).toBeFocused();
+    }
+});
+
+test('on a phone turned sideways the line being typed is shown above the keyboard', async ({ page }) => {
+    await fakeApi(page);
+    await page.setViewportSize(PHONE_TURNED);
+    await editStory(page);
+    const line = page.locator('[contenteditable="true"]').getByText('Line 3 of');
+    await line.scrollIntoViewIfNeeded();
+    await cursorAtEnd(line);
+    await showKeyboard(page, 200);
+    const caret = await page.evaluate(() => window.getSelection()!.getRangeAt(0).getBoundingClientRect().bottom);
+    expect(caret).toBeGreaterThan(48);
+    expect(caret).toBeLessThanOrEqual(PHONE_TURNED.height - 200);
+});
+
 test('moving the page with the keyboard open does not scroll back to the field', async ({ page }) => {
     await fakeApi(page);
     await page.setViewportSize(PHONE);
@@ -524,6 +552,20 @@ test('Escape in an open list closes the list, not the dialog', async ({ page }) 
     await page.keyboard.press('Escape');
     await expect(list).toHaveCount(0);
     await expect(dialog(page).getByPlaceholder(/Search/)).toHaveValue('Found');
+    // The asset picker's people list
+    await gotoPerson(page, 'Media');
+    await button(page, 'Search existing assets').click();
+    await dialog(page).getByPlaceholder('Search or @mention…').fill('@Fou');
+    await expect(list).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(list).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: 'Link Existing Assets' })).toBeVisible();
+
+    await gotoPerson(page, 'Profile');
+    await button(page, 'Manage Relationships').click();
+    await dialog(page).getByPlaceholder(/Search/).fill('Found');
+    await expect(list).toBeVisible();
+    await page.keyboard.press('Escape');
     // Typing opens it again
     await dialog(page).getByPlaceholder(/Search/).press('x');
     await expect(list).toBeVisible();
@@ -751,6 +793,90 @@ test.describe('story editor', () => {
         await expect.poll(() => saved.length).toBeGreaterThan(0);
         expect(saved[0]).toContain('Line 0 of');
         expect(saved[0]).toContain('Line 59 of');
+    });
+
+    test('undo stops at the text the story was loaded with, or a new one started from', async ({ page }) => {
+        await fakeApi(page);
+        const editor = page.locator('[contenteditable="true"]');
+        const undo = async () => { for (let i = 0; i < 4; i++) await page.keyboard.press('ControlOrMeta+z'); };
+        for (const pause of [0, 700]) {
+            await editStory(page);
+            await editor.getByText('Line 0 of').click();
+            await undo();
+            await expect(editor).toContainText('Line 59 of');
+            await page.waitForTimeout(pause);
+            await page.keyboard.type('Typed');
+            await expect(editor).toContainText('Typed');
+            await undo();
+            await expect(editor).not.toContainText('Typed');
+            await expect(editor).toContainText('Line 59 of');
+        }
+        // What is typed in an empty story isn't put in again as if it had just been loaded
+        await page.goto('/stories/new');
+        await editor.click();
+        await page.keyboard.type('First words');
+        await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
+        await page.keyboard.type(' and more');
+        await expect(editor).toHaveText('First words and more');
+        await undo();
+        await expect(editor).toHaveText('');
+    });
+
+    test('going from one story to another shows and saves the right text', async ({ page }) => {
+        await fakeApi(page);
+        const stories = ['a', 'b'].map(n => ({ ...STORY, id: `dlg-${n}`, content: `Text of story ${n}`, metadata: { ...STORY.metadata, title: `Story ${n}`, assets: [] } }));
+        const saved: Array<{ id: string; content: string }> = [];
+        for (const story of stories) {
+            await page.route(url => url.pathname === `/api/stories/${story.id}`, (route) => {
+                if (route.request().method() === 'PUT') saved.push({ id: story.id, content: route.request().postDataJSON().content });
+                return route.fulfill({ json: story });
+            });
+        }
+        await page.route(url => url.pathname === '/api/stories', route => route.fulfill({ json: {
+            stories: stories.map(s => ({ id: s.id, title: s.metadata.title, date: '1901', people: [], excerpt: s.content, private: false })), totalCount: 2,
+        } }));
+        await page.setViewportSize(DESKTOP);
+        await page.goto('/stories/dlg-a');
+        await expect(page.getByText('Text of story a')).toBeVisible();
+        await topBar(page).getByRole('link', { name: 'Back to Stories' }).click();
+        await page.getByText('Story b', { exact: true }).click();
+        await expect(page.getByText('Text of story b')).toBeVisible();
+        await page.evaluate(() => window.history.go(-2));
+        await expect(page).toHaveURL(/dlg-a$/);
+        await expect(page.getByText('Text of story a')).toBeVisible();
+        await expect(page.getByText('Text of story b')).toHaveCount(0);
+        await button(page, 'Edit Story').click();
+        await page.locator('[contenteditable="true"]').getByText('Text of story a').click();
+        await page.keyboard.type('X');
+        await button(page, 'Save').click();
+        await expect.poll(() => saved.length).toBeGreaterThan(0);
+        for (const s of saved) {
+            expect(s.id).toBe('dlg-a');
+            expect(s.content).not.toContain('story b');
+        }
+    });
+
+    test('a story changed elsewhere shows its new text when opened again, and edits start from it', async ({ page }) => {
+        await fakeApi(page);
+        let content = 'Old text';
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}`, route => route.fulfill({ json: { ...STORY, content, _version: content } }));
+        await page.route(url => url.pathname === '/api/stories', route => route.fulfill({ json: {
+            stories: [{ id: STORY.id, title: 'The mill story', date: '1901', people: [], excerpt: 'An excerpt', private: false }], totalCount: 1,
+        } }));
+        await page.clock.install();
+        await page.setViewportSize(DESKTOP);
+        await page.goto(`/stories/${STORY.id}`);
+        await expect(page.getByText('Old text')).toBeVisible();
+        await topBar(page).getByRole('link', { name: 'Back to Stories' }).click();
+        await expect(page.getByText('An excerpt')).toBeVisible();
+        content = 'New text';
+        // Long enough for the copy kept in the page to be asked for again
+        await page.clock.fastForward('02:00');
+        await page.getByText('The mill story', { exact: true }).click();
+        await expect(page.getByText('New text')).toBeVisible();
+        await expect(page.getByText('Old text')).toHaveCount(0);
+        await button(page, 'Edit Story').click();
+        await expect(page.locator('[contenteditable="true"]')).toHaveText('New text');
     });
 
     test('opening a story to edit it changes and saves nothing until something is typed', async ({ page }) => {

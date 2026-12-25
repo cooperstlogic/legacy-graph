@@ -7,5 +7,6 @@ export const Route = createLazyFileRoute('/stories/$id')({
 
 function StoryDetailRoute() {
     const { id } = Route.useParams();
-    return <StoryDetailPage id={id} />;
+    // A page per story: nothing of one (text, unsaved state) is left for the next
+    return <StoryDetailPage key={id} id={id} />;
 }

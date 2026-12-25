@@ -201,6 +201,8 @@ export function StoryDetailPage({ id }: { id: string }) {
     const [content, setContent] = useState(() =>
         isNew && routerSearch.person ? `@${routerSearch.person} ` : ''
     );
+    /** The story's text has arrived in `content`: only then is the editor shown. */
+    const [contentReady, setContentReady] = useState(isNew);
     // Pre-seeded content (from ?person=) counts as unsaved from the start
     const [isDirty, setIsDirty] = useState(() => !!(isNew && routerSearch.person));
     const [isSaving, setIsSaving] = useState(false);
@@ -287,7 +289,6 @@ export function StoryDetailPage({ id }: { id: string }) {
     // In edit mode, skip content/dirty reset so in-progress edits aren't clobbered
     // (e.g. after auto-save triggers a cache update). An effect event, so toggling
     // edit mode doesn't itself re-sync.
-    const contentLoadedForRef = useRef<string | null>(null);
     const syncFromStory = useEffectEvent((loaded: NonNullable<typeof story>) => {
         // Unsaved title/date/place edits are the user's text too: never overwrite them
         if (isEditMode && isDirty) return;
@@ -297,11 +298,14 @@ export function StoryDetailPage({ id }: { id: string }) {
             place: loaded.metadata.place,
             isPrivate: loaded.metadata.private ?? false,
         });
-        // The first copy to arrive always fills the editor: a page opened or reloaded in edit mode
-        // would otherwise show an empty body, and saving it would empty the story
-        if (!isEditMode || contentLoadedForRef.current !== id) {
-            contentLoadedForRef.current = id;
-            setContent(loaded.content ?? '');
+        // The first copy to arrive always fills the editor, in edit mode too: saving an empty body
+        // would empty the story
+        if (!isEditMode || !contentReady) {
+            const text = loaded.content ?? '';
+            // The editor on screen has the text it was mounted with
+            if (contentReady && text !== content) setEditorResetKey((k) => k + 1);
+            setContent(text);
+            setContentReady(true);
             setIsDirty(false);
         }
     });
@@ -1009,10 +1013,10 @@ export function StoryDetailPage({ id }: { id: string }) {
 
                     {/* Body — bordered section marks where prose begins and ends */}
                     <div className="border-t border-b border-border py-6">
-                        {(isEditMode || content) && (
+                        {contentReady && (isEditMode || content) && (
                             <MilkdownEditor
                                 ref={editorRef}
-                                key={`editor-${id}-${story ? 'loaded' : 'unloaded'}-${editorResetKey}`}
+                                key={`editor-${editorResetKey}`}
                                 content={content}
                                 onChange={(md) => { setContent(md); setIsDirty(true); }}
                                 onImageUpload={handleImageUpload}
