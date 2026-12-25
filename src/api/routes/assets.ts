@@ -176,7 +176,7 @@ export async function assetsRoutes(server: FastifyInstance) {
         // Apply search filter (q)
         if (searchQ) {
             // Word-based matching: every query word must appear somewhere in the field.
-            // This lets "gene webster" match "Gene E Webster" (middle initial between words).
+            // This lets "cora fenwick" match "Cora E Fenwick" (middle initial between words).
             const words = searchQ.split(/\s+/).filter(Boolean);
             const allWordsIn = (text: string) => words.every(w => text.toLowerCase().includes(w));
 

@@ -317,20 +317,20 @@ describe('SearchService', () => {
         const geneE: Person = {
             version: "5.1", id: "N_GENE_E",
             created: "2023-01-01T00:00:00Z", last_modified: "2023-01-01T00:00:00Z",
-            names: [{ first: "Gene E", last: "Webster", primary: true }],
+            names: [{ first: "Cora E", last: "Fenwick", primary: true }],
             sex: "M", tags: [], relationships: { parents: [] }, events: [], assets: [], scrapbook_md: ""
         };
         const geneLee: Person = {
             version: "5.1", id: "N_GENE_LEE",
             created: "2023-01-01T00:00:00Z", last_modified: "2023-01-01T00:00:00Z",
-            names: [{ first: "Gene Lee", last: "Webster", primary: true }],
+            names: [{ first: "Cora Lee", last: "Fenwick", primary: true }],
             sex: "M", tags: [], relationships: { parents: [] }, events: [], assets: [], scrapbook_md: ""
         };
         graph.addNode(geneE.id, { type: 'person', data: geneE });
         graph.addNode(geneLee.id, { type: 'person', data: geneLee });
         await searchService.rebuild(graph);
 
-        const results = await searchService.search("gene webster");
+        const results = await searchService.search("cora fenwick");
         const ids = results.people.map(p => p.id);
         expect(ids).toContain("N_GENE_E");
         expect(ids).toContain("N_GENE_LEE");
@@ -340,13 +340,13 @@ describe('SearchService', () => {
         const geneEPeriod: Person = {
             version: "5.1", id: "N_GENE_EP",
             created: "2023-01-01T00:00:00Z", last_modified: "2023-01-01T00:00:00Z",
-            names: [{ first: "Gene E.", last: "Webster", primary: true }],
+            names: [{ first: "Cora E.", last: "Fenwick", primary: true }],
             sex: "M", tags: [], relationships: { parents: [] }, events: [], assets: [], scrapbook_md: ""
         };
         graph.addNode(geneEPeriod.id, { type: 'person', data: geneEPeriod });
         await searchService.rebuild(graph);
 
-        const results = await searchService.search("gene webster");
+        const results = await searchService.search("cora fenwick");
         const ids = results.people.map(p => p.id);
         expect(ids).toContain("N_GENE_EP");
     });

@@ -71,7 +71,7 @@ function SnapshotCard({ snapshot, isAdmin }: { snapshot: GitSnapshot; isAdmin: b
     };
 
     return (
-        <article aria-labelledby={titleId} className="space-y-1.5 rounded-lg border border-border bg-card p-3">
+        <article aria-labelledby={titleId} className="min-w-0 space-y-1.5 rounded-lg border border-border bg-card p-3">
             <div className="flex items-start justify-between gap-2">
                 <h3 id={titleId} className="min-w-0 truncate text-sm font-semibold" title={snapshot.name}>{snapshot.name}</h3>
                 {isAdmin && (

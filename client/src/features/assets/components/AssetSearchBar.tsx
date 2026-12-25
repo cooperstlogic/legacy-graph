@@ -3,6 +3,7 @@ import { useSearch } from '@/shared/api/hooks';
 import { Badge } from '@/shared/ui/badge';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { X, Search } from 'lucide-react';
+import { yearOf } from '@/shared/lib/dates';
 
 export interface PersonChipData {
     id: string;
@@ -27,12 +28,6 @@ type PersonResult = {
 function getDisplayName(p: PersonResult): string {
     const n = p.names?.[0];
     return `${n?.first || n?.given || ''} ${n?.last || n?.surname || ''}`.trim() || p.id;
-}
-
-function getBirthYear(p: PersonResult): string | null {
-    if (!p.birthDate) return null;
-    const m = p.birthDate.match(/\d{4}/);
-    return m ? m[0] : null;
 }
 
 export function AssetSearchBar({
@@ -150,7 +145,7 @@ export function AssetSearchBar({
                 <div className="absolute z-50 left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
                     {candidates.map((p, i) => {
                         const name = getDisplayName(p);
-                        const year = getBirthYear(p);
+                        const year = yearOf(p.birthDate);
                         const firstName = p.names?.[0]?.first || p.names?.[0]?.given || '';
                         const lastName = p.names?.[0]?.last || p.names?.[0]?.surname || '';
                         const isActive = i === activeIndex;

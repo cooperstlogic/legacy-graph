@@ -177,7 +177,7 @@ function makeMentionPlugin(
           Math.max(0, $from.parentOffset - 40),
           $from.parentOffset,
         );
-        // Allow spaces within the query so multi-word names like "Dylan Patrick Webster" work.
+        // Allow spaces within the query so multi-word names like "Alma Beatrix Fenwick" work.
         // Require at least one non-space char after @ to avoid triggering on "@ ".
         const m = /(?<![a-zA-Z0-9])@([a-zA-Z0-9_-][a-zA-Z0-9_\- ]*)$/.exec(textBefore);
         if (m) {

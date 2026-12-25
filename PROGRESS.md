@@ -185,7 +185,7 @@ Conventions:
 **Data and relationships**
 - [ ] **(!)** Marriage/divorce is not robust: no married/divorced icon next to spouses; the marriage/divorce event editor doesn't prefill the partner; adding a partner to a marriage event seems to do nothing. (verify)
 - [ ] Married people with no kids have no marriage line in the force graph.
-- [ ] Duplicate parents for Nathaniel Webster; clicking Elizabeth Howell lists her as her own parent, and her marriages have no partners. Likely a GEDCOM import bug, but also add a defensive check against a person being their own parent (in `GraphLogic` and on write).
+- [ ] A person has duplicate parents; another is listed as their own parent, and their marriages have no partners. Likely a GEDCOM import bug, but also add a defensive check against a person being their own parent (in `GraphLogic` and on write).
 - [ ] Selecting a place and then typing something else saves the selected place. (verify)
 - [ ] Overwriting people on import leaves their assets behind. Decide whether that is a bug. (decide)
 
@@ -193,7 +193,7 @@ Conventions:
 - [ ] **(!)** "Failed to delete story" toast although the story was deleted. (verify)
 - [ ] People page needs a reload to show people after a GEDCOM import; dashboard person/edge counts don't update until reload.
 - [ ] System status doesn't refresh after a rebuild without a reload.
-- [ ] Subtle: a document linked to Leo and then an image — his page shows the image like a profile picture, but his icon elsewhere is the default.
+- [ ] Subtle: a document linked to a person and then an image — their page shows the image like a profile picture, but their icon elsewhere is the default.
 - [ ] Icons don't use the cropped profile picture (seems to be only the pedigree chart).
 
 **Editors and dates**
@@ -201,12 +201,13 @@ Conventions:
 - [ ] Image upload in stories is flaky: needs a click, then another click.
 - [ ] Date editing: "abt 2022" in assets isn't saved, so after reload the ISO date shows.
 - [ ] Date ranges aren't parsed in the event editor, which makes linking assets confusing (Update stays disabled). (verify; ranges came with 5.2.0)
+- [x] People search results showed ISO dates ("1928-05-02") while the list showed them as written ("2 MAY 1928"). `GET /api/search` now returns the written dates, like `GET /api/people`; the @mention popup, which cut the year from the ISO form, finds it with `yearOf` (`shared/lib/dates.ts`), as the person pickers do. Tests: `tests/api/PeopleSort.test.ts`, `tests/e2e/lists.test.ts`.
 - [x] People list date sorting is odd; sort by ISO/`sort_date`. (Responsive plan, step 4.)
 - [ ] Foreign place names get turned into special characters. Decide whether that is wanted. (decide)
 
 **Layout and visuals**
 - [ ] Scrollbar visible on the Settings page only.
-- [ ] Settings scrolls sideways on a phone while a file with a long unbroken name is waiting to be committed (the pending list in `GitStatusPanel.tsx` doesn't break words).
+- [x] Settings scrolled sideways on a phone while a file with a long unbroken name was waiting to be committed. Text anywhere in Settings now breaks (`SettingsPage`), so the last commit's message, a snapshot's description and the chosen GEDCOM file's name do too. Test: `tests/e2e/settings-layout.test.ts`.
 - [ ] Story editor is cut off by the left nav on a small window before it auto-collapses.
 - [ ] Zoom is jittery on the force graph and pedigree chart.
 - [ ] Full-screen graph has a black background in light mode.
@@ -229,7 +230,7 @@ Conventions:
 - [ ] Buttons or syntax to narrow search by type.
 - [ ] Global search results: clicking a person/story/place goes to a results page (places go nowhere); go straight to the item instead, with an explicit "see all results" page offering filters and sorting.
 - [ ] Story preview text in search is raw Markdown.
-- [ ] "perry" finds a person through their venue but not "perry house"; "Leo" doesn't rank Leo first. Define result ordering.
+- [ ] One word of a venue's name finds a person through it, but the whole name doesn't; searching a first name doesn't rank the person with that name first. Define result ordering.
 - [ ] Person dropdowns show initials rather than the person's picture.
 - [ ] Search for stories from a lineage.
 
@@ -274,7 +275,7 @@ Conventions:
 
 ### Backlog: People list
 
-- [ ] A keyboard can't open a person from the list: the rows and phone cards are clickable `div`s without focus or a role.
+- [x] A keyboard couldn't open a person from the list. The name is now a link at every width; the rest of the row still opens the person on a click. Test: `tests/e2e/lists.test.ts`.
 - [ ] Resizable columns; add place of birth, drop number of assets.
 - [ ] Quick order buttons (last added, last edited) like the assets list. (Last edited done in the responsive plan, step 4; last added is open.)
 - [ ] Filter on any column; date range filters. (Sorting on any column done in the responsive plan, step 4.)

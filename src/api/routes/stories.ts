@@ -255,7 +255,7 @@ export async function storiesRoutes(server: FastifyInstance) {
 
         const searchQ = q?.trim();
         if (searchQ) {
-            // Split query into words so "gene webster" matches "Gene E Webster" (word-based, not
+            // Split query into words so "cora fenwick" matches "Cora E Fenwick" (word-based, not
             // contiguous-substring matching). Every word must appear somewhere in the matched field.
             const words = searchQ.toLowerCase().split(/\s+/).filter(Boolean);
             const allWordsIn = (text: string) => words.every(w => text.toLowerCase().includes(w));
