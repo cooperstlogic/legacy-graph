@@ -99,7 +99,7 @@ export function FocalPersonPicker({
                         }
                     }}
                     placeholder={placeholder}
-                    className="w-36 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+                    className="w-36 bg-transparent text-base md:text-xs outline-none placeholder:text-muted-foreground"
                 />
                 {value && !focused && (
                     <button

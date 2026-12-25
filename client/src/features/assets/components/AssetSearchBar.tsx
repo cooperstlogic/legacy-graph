@@ -136,7 +136,7 @@ export function AssetSearchBar({
                     onChange={handleInputChange}
                     onKeyDown={handleKeyDown}
                     placeholder={selectedPeople.length === 0 ? 'Search or @mention…' : '@mention…'}
-                    className="flex-1 min-w-[60px] bg-transparent outline-none placeholder:text-muted-foreground text-xs"
+                    className="flex-1 min-w-[60px] bg-transparent outline-none placeholder:text-muted-foreground text-base md:text-xs"
                 />
             </div>
 

@@ -7,7 +7,7 @@ import { relativeTime } from '@/shared/lib/gitFormat';
 import { comparePersonSummaries, findPersonFile, summarizePersonYaml, type PersonSummary } from '@/shared/lib/personSnapshot';
 import { cn } from '@/shared/lib/cn';
 import { Button } from '@/shared/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import { useState } from 'react';
 
 export interface RestoreTarget {
@@ -67,7 +67,7 @@ export function RestoreDialog(props: RestoreDialogProps) {
 
     return (
         <Dialog open onOpenChange={(open) => { if (!open && !restore.isPending) onClose(); }}>
-            <DialogContent className="max-w-lg">
+            <DialogContent size="fit">
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2">
                         {props.scope === 'full'
@@ -92,13 +92,16 @@ export function RestoreDialog(props: RestoreDialogProps) {
                     </DialogDescription>
                 </DialogHeader>
 
-                {props.scope === 'person' && (
-                    <PersonPreview hash={target.ref} personId={props.personId} current={props.current} />
+                {(props.scope === 'person' || error) && (
+                    <DialogBody className="space-y-4">
+                        {props.scope === 'person' && (
+                            <PersonPreview hash={target.ref} personId={props.personId} current={props.current} />
+                        )}
+                        {error && <p role="alert" className="text-sm text-destructive wrap-anywhere">{error}</p>}
+                    </DialogBody>
                 )}
 
-                {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-
-                <div className="flex justify-end gap-3 pt-2">
+                <DialogFooter>
                     <Button variant="outline" onClick={onClose} disabled={restore.isPending}>Cancel</Button>
                     <Button
                         variant={props.scope === 'full' ? 'destructive' : 'default'}
@@ -108,7 +111,7 @@ export function RestoreDialog(props: RestoreDialogProps) {
                         {restore.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                         {props.scope === 'full' ? 'Restore to this commit' : 'Restore this person'}
                     </Button>
-                </div>
+                </DialogFooter>
             </DialogContent>
         </Dialog>
     );
@@ -139,8 +142,8 @@ function PersonPreview({ hash, personId, current }: { hash: string; personId: st
                 {comparePersonSummaries(current, target).map(row => (
                     <tr key={row.label} className={cn(row.changed && 'bg-amber-500/10')}>
                         <th scope="row" className="py-1 pr-2 text-left font-medium text-muted-foreground">{row.label}</th>
-                        <td className="py-1 pr-2">{row.current}</td>
-                        <td className={cn('py-1', row.changed && 'font-medium')}>{row.target}</td>
+                        <td className="py-1 pr-2 wrap-anywhere">{row.current}</td>
+                        <td className={cn('py-1 wrap-anywhere', row.changed && 'font-medium')}>{row.target}</td>
                     </tr>
                 ))}
             </tbody>

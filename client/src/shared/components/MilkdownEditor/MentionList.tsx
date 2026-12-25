@@ -64,7 +64,7 @@ export const MentionList = forwardRef<MentionListHandle, MentionListProps>(
         return (
             <div
                 data-mention-list
-                className="bg-popover border border-border rounded-md shadow-lg overflow-hidden min-w-[200px] max-h-48 overflow-y-auto"
+                className="bg-popover border border-border rounded-md shadow-lg min-h-0 min-w-[200px] max-h-48 overflow-y-auto overscroll-contain"
             >
                 {items.map((person, index) => (
                     <button
@@ -75,13 +75,12 @@ export const MentionList = forwardRef<MentionListHandle, MentionListProps>(
                                 ? 'bg-primary/10 text-primary'
                                 : 'hover:bg-muted text-foreground'
                         }`}
-                        onMouseDown={(e) => {
-                            e.preventDefault();
-                            selectItem(index);
-                        }}
+                        // Focus (and a phone's keyboard) stays in the editor
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => selectItem(index)}
                         onMouseEnter={() => setSelectedIndex(index)}
                     >
-                        <span className="font-medium flex-1">{getDisplayName(person)}</span>
+                        <span className="min-w-0 flex-1 break-words font-medium">{getDisplayName(person)}</span>
                         {yearOf(person.birthDate) && (
                             <span className="text-muted-foreground text-[10px] shrink-0">
                                 b. {yearOf(person.birthDate)}

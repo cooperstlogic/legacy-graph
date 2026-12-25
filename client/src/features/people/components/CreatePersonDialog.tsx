@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useCreatePerson } from '@/shared/api/hooks';
 import {
-    Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
+    Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '@/shared/ui/dialog';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
@@ -69,12 +69,12 @@ export function CreatePersonDialog({ isOpen, onClose, onCreated, initialFirstNam
 
     return (
         <Dialog open={isOpen} onOpenChange={(o) => !o && onClose()}>
-            <DialogContent className="max-w-sm">
+            <DialogContent>
                 <DialogHeader>
                     <DialogTitle>Create Person</DialogTitle>
                 </DialogHeader>
 
-                <div className="space-y-3 py-2">
+                <DialogBody className="space-y-3">
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1">
                             <label className="text-xs font-medium">First Name</label>
@@ -84,7 +84,7 @@ export function CreatePersonDialog({ isOpen, onClose, onCreated, initialFirstNam
                                 onChange={(e) => setFirstName(e.target.value)}
                                 onKeyDown={handleKeyDown}
                                 autoFocus
-                                className="h-8 text-sm"
+                                className="md:h-8"
                             />
                         </div>
                         <div className="space-y-1">
@@ -94,7 +94,7 @@ export function CreatePersonDialog({ isOpen, onClose, onCreated, initialFirstNam
                                 value={lastName}
                                 onChange={(e) => setLastName(e.target.value)}
                                 onKeyDown={handleKeyDown}
-                                className="h-8 text-sm"
+                                className="md:h-8"
                             />
                         </div>
                     </div>
@@ -118,7 +118,7 @@ export function CreatePersonDialog({ isOpen, onClose, onCreated, initialFirstNam
                             ))}
                         </div>
                     </div>
-                </div>
+                </DialogBody>
 
                 <DialogFooter>
                     <Button variant="outline" onClick={onClose} size="sm">Cancel</Button>

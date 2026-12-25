@@ -1135,7 +1135,7 @@ export function FamilyGraphPanel() {
                         else if (e.key === 'Escape') { setSearchFocused(false); setSearchActiveIndex(-1); }
                     }}
                     placeholder="Find person…"
-                    className="w-36 max-md:w-auto max-md:min-w-0 max-md:flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+                    className="w-36 max-md:w-auto max-md:min-w-0 max-md:flex-1 bg-transparent text-base md:text-xs outline-none placeholder:text-muted-foreground"
                 />
                 {searchQuery && (
                     <>

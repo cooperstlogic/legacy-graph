@@ -34,7 +34,7 @@ export function PlaceSearchCombobox({
     initialPlace,
     debounceMs = 350,
     placeholder = 'City, Country',
-    inputClassName = 'h-8 text-sm',
+    inputClassName = 'md:h-8',
     dropdownClassName = 'w-full',
     size = 'default',
     autoFocus,

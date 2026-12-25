@@ -85,7 +85,7 @@ export function PersonSearchCombobox({
                 onFocus={() => setOpen(true)}
                 onBlur={() => setTimeout(() => setOpen(false), 150)}
                 onKeyDown={handleKeyDown}
-                className="h-8 text-sm"
+                className="md:h-8"
                 autoFocus={autoFocus}
             />
             {open && debouncedQuery && people.length > 0 && (

@@ -11,7 +11,7 @@ import type { PersonChipData } from '@/features/assets/components/AssetSearchBar
 import { AssetLightbox } from '@/features/assets/components/AssetLightbox';
 import { PlaceSearchCombobox } from '@/shared/components/PlaceSearchCombobox';
 import {
-    Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter,
+    Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter,
 } from '@/shared/ui/dialog';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
@@ -103,7 +103,7 @@ function PersonSearchCombobox({
                 onChange={(e) => { setQuery(e.target.value); setShowDropdown(true); }}
                 onFocus={() => setShowDropdown(true)}
                 onBlur={() => setTimeout(() => setShowDropdown(false), 150)}
-                className="h-8 text-sm"
+                className="md:h-8"
             />
             {showDropdown && debouncedQuery && people.length > 0 && (
                 <div className="absolute z-50 w-full mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
@@ -166,7 +166,7 @@ function EventTypeSelector({ value, onChange }: { value: EventType; onChange: (t
             {open && (
                 <div className="absolute z-50 w-full mt-1 rounded-md border border-border bg-popover shadow-md">
                     <Command className="rounded-md">
-                        <CommandInput placeholder="Search event types..." className="h-8 text-sm" />
+                        <CommandInput placeholder="Search event types..." className="md:h-8" />
                         <CommandList className="max-h-56">
                             <CommandEmpty>No event type found.</CommandEmpty>
                             {EVENT_CATEGORIES.map((cat) => (
@@ -435,7 +435,6 @@ export function EventEditorDialog({
         <>
         <Dialog open={isOpen} modal={!lightboxFile && !deleteAssetTarget} onOpenChange={(o) => !o && onClose()}>
             <DialogContent
-                className="max-w-lg max-h-[90vh] overflow-y-auto"
                 onInteractOutside={(e) => e.preventDefault()}
                 onEscapeKeyDown={(e) => {
                     if (lightboxFile) {
@@ -448,7 +447,7 @@ export function EventEditorDialog({
                     <DialogTitle>{isEdit ? 'Edit Event' : 'Add Event'}</DialogTitle>
                 </DialogHeader>
 
-                <div className="space-y-4 py-2">
+                <DialogBody className="space-y-4">
                     {/* Event type selector */}
                     <EventTypeSelector value={eventType} onChange={setEventType} />
 
@@ -505,7 +504,7 @@ export function EventEditorDialog({
                             placeholder="e.g. St. Mary's Church, Oak Hill Cemetery"
                             value={siteName}
                             onChange={(e) => setSiteName(e.target.value)}
-                            className="h-8 text-sm"
+                            className="md:h-8"
                         />
                     </div>
 
@@ -516,7 +515,7 @@ export function EventEditorDialog({
                             value={description}
                             onChange={(e) => setDescription(e.target.value)}
                             rows={2}
-                            className="w-full rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] resize-none"
+                            className="w-full rounded-md border border-input bg-transparent px-3 py-1.5 text-base md:text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] resize-none"
                         />
                     </div>
 
@@ -559,7 +558,7 @@ export function EventEditorDialog({
                                 placeholder="Cause of death"
                                 value={cause}
                                 onChange={(e) => setCause(e.target.value)}
-                                className="h-8 text-sm"
+                                className="md:h-8"
                             />
                         </div>
                     )}
@@ -573,7 +572,7 @@ export function EventEditorDialog({
                                 placeholder={eventType === 'occupation' ? 'Job title' : 'Event title'}
                                 value={title}
                                 onChange={(e) => setTitle(e.target.value)}
-                                className="h-8 text-sm"
+                                className="md:h-8"
                             />
                         </div>
                     )}
@@ -585,7 +584,7 @@ export function EventEditorDialog({
                                 placeholder="Employer / organization"
                                 value={organization}
                                 onChange={(e) => setOrganization(e.target.value)}
-                                className="h-8 text-sm"
+                                className="md:h-8"
                             />
                         </div>
                     )}
@@ -600,7 +599,7 @@ export function EventEditorDialog({
                                     placeholder="School / university"
                                     value={institution}
                                     onChange={(e) => setInstitution(e.target.value)}
-                                    className="h-8 text-sm"
+                                    className="md:h-8"
                                 />
                             </div>
                             <div className="space-y-1">
@@ -609,7 +608,7 @@ export function EventEditorDialog({
                                     placeholder="e.g. B.Sc. Computer Science"
                                     value={degree}
                                     onChange={(e) => setDegree(e.target.value)}
-                                    className="h-8 text-sm"
+                                    className="md:h-8"
                                 />
                             </div>
                         </>
@@ -622,7 +621,7 @@ export function EventEditorDialog({
                                 placeholder="Census household ID"
                                 value={householdId}
                                 onChange={(e) => setHouseholdId(e.target.value)}
-                                className="h-8 text-sm"
+                                className="md:h-8"
                             />
                         </div>
                     )}
@@ -637,7 +636,7 @@ export function EventEditorDialog({
                                     placeholder="e.g. US Army, Royal Navy"
                                     value={branch}
                                     onChange={(e) => setBranch(e.target.value)}
-                                    className="h-8 text-sm"
+                                    className="md:h-8"
                                 />
                             </div>
                             <div className="space-y-1">
@@ -646,7 +645,7 @@ export function EventEditorDialog({
                                     placeholder="e.g. Sergeant, Captain"
                                     value={rank}
                                     onChange={(e) => setRank(e.target.value)}
-                                    className="h-8 text-sm"
+                                    className="md:h-8"
                                 />
                             </div>
                         </>
@@ -751,7 +750,7 @@ export function EventEditorDialog({
                             </button>
                         </div>
                     </div>
-                </div>
+                </DialogBody>
 
                 <AssetPickerDialog
                     open={assetPickerOpen}
@@ -795,7 +794,7 @@ export function EventEditorDialog({
         </Dialog>
 
         <Dialog open={confirmDelete} onOpenChange={(o) => !o && setConfirmDelete(false)}>
-            <DialogContent className="max-w-sm">
+            <DialogContent size="fit">
                 <DialogHeader>
                     <DialogTitle>Delete Event?</DialogTitle>
                     <DialogDescription>
@@ -830,18 +829,18 @@ export function EventEditorDialog({
 
         {deleteAssetTarget && createPortal(
             <Dialog open onOpenChange={(open) => { if (!open) setDeleteAssetTarget(null); }}>
-                <DialogContent className="max-w-sm">
+                <DialogContent size="fit">
                     <DialogHeader>
                         <DialogTitle>Remove asset?</DialogTitle>
                         <DialogDescription>
                             What would you like to do with <span className="font-mono text-xs">{deleteAssetTarget}</span>?
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="px-6 pb-2 space-y-2 text-sm text-muted-foreground">
+                    <DialogBody className="space-y-2 text-sm text-muted-foreground">
                         <p><strong className="text-foreground">Remove from event</strong> — unlinks the file from this event. It stays in the asset gallery.</p>
                         {isAdmin && <p><strong className="text-foreground">Delete asset</strong> — permanently removes the file from disk.</p>}
-                    </div>
-                    <DialogFooter className="flex-col md:flex-row gap-2">
+                    </DialogBody>
+                    <DialogFooter>
                         <Button variant="outline" size="sm" onClick={() => setDeleteAssetTarget(null)}>Cancel</Button>
                         <Button
                             variant="outline"

@@ -215,3 +215,17 @@
 .milkdown-crepe-wrapper.read-only .milkdown .mention-chip {
   cursor: pointer;
 }
+
+/* ── Phones ───────────────────────────────────────────────────────────────────
+   Every editable field is at least 16 px, or iOS zooms in when it takes focus
+   (SPECIFICATION.md §6.2.2 Touch rules). Below md (48rem). */
+@media (width < 48rem) {
+  .milkdown-crepe-wrapper .milkdown {
+    font-size: 1rem;
+  }
+
+  .milkdown-crepe-wrapper .milkdown .ProseMirror :is(h6, code),
+  .milkdown-crepe-wrapper .milkdown :is(input, textarea) {
+    font-size: 1rem;
+  }
+}

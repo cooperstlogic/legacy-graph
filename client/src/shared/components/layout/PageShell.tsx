@@ -17,6 +17,9 @@ export interface PageAction {
     disabled?: boolean;
     /** Styled as destructive (Delete). */
     destructive?: boolean;
+    /** On phones, in a footer that stays visible instead of the top bar or its "⋯" menu
+     *  (the story editor's Save and Discard). */
+    footer?: boolean;
 }
 
 /** The page body's width on wide screens: 720 px, ~1400 px, or the whole width. */
@@ -55,13 +58,18 @@ interface PageShellProps {
 /**
  * Every page's frame (SPECIFICATION.md §6.2.2 Page anatomy). It owns the page's part of the
  * top bar (back link, title, toolbar, primary and secondary actions), the phone's toolbar row
- * below it, and the body at its max width, with an overlay layer for modals.
+ * below it, the body at its max width, the phone's footer for actions that must stay in view,
+ * and an overlay layer for modals.
  */
 export function PageShell({
     title, back, primaryAction, secondaryActions = [], search, toolbar, maxWidth = 'full',
     bodyClassName, bodyRef, children, overlays,
 }: PageShellProps) {
     const mobile = useBreakpoint() === 'mobile';
+    // On phones some actions are in the footer; the rest stay in the top bar and its menu
+    const barPrimary = mobile && primaryAction?.footer ? undefined : primaryAction;
+    const barSecondary = mobile ? secondaryActions.filter(action => !action.footer) : secondaryActions;
+    const footerActions = mobile ? [...secondaryActions, ...(primaryAction ? [primaryAction] : [])].filter(action => action.footer) : [];
     // A menu item's action runs once the menu has closed and given focus back to its button, so
     // a dialog the action opens returns focus there when it closes
     const pendingMenuAction = useRef<(() => void) | null>(null);
@@ -88,7 +96,7 @@ export function PageShell({
                         {toolbar}
                     </div>
                 )}
-                {!mobile && secondaryActions.map(action => (
+                {!mobile && barSecondary.map(action => (
                     <Button
                         key={action.label}
                         variant="ghost"
@@ -101,19 +109,19 @@ export function PageShell({
                         {action.label}
                     </Button>
                 ))}
-                {primaryAction && (
+                {barPrimary && (
                     <Button
                         size={mobile ? 'icon' : 'sm'}
                         className="shrink-0"
-                        onClick={primaryAction.onClick}
-                        disabled={primaryAction.disabled}
-                        aria-label={mobile ? primaryAction.label : undefined}
+                        onClick={barPrimary.onClick}
+                        disabled={barPrimary.disabled}
+                        aria-label={mobile ? barPrimary.label : undefined}
                     >
-                        <primaryAction.icon className="h-4 w-4" />
-                        {!mobile && primaryAction.label}
+                        <barPrimary.icon className="h-4 w-4" />
+                        {!mobile && barPrimary.label}
                     </Button>
                 )}
-                {mobile && secondaryActions.length > 0 && (
+                {mobile && barSecondary.length > 0 && (
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" className="shrink-0" aria-label="More actions">
@@ -128,7 +136,7 @@ export function PageShell({
                                 run?.();
                             }}
                         >
-                            {secondaryActions.map(action => (
+                            {barSecondary.map(action => (
                                 <DropdownMenuItem
                                     key={action.label}
                                     variant={action.destructive ? 'destructive' : 'default'}
@@ -163,6 +171,26 @@ export function PageShell({
                     </div>
                 )}
             </div>
+            {footerActions.length > 0 && (
+                // Above the on-screen keyboard, which covers the safe area too
+                <div
+                    data-testid="page-footer"
+                    className="mb-[max(0px,calc(var(--keyboard-inset,0px)-env(safe-area-inset-bottom)))] flex shrink-0 gap-2 border-t border-border bg-background px-4 py-2"
+                >
+                    {footerActions.map(action => (
+                        <Button
+                            key={action.label}
+                            variant={action === primaryAction ? 'default' : 'outline'}
+                            className="flex-1"
+                            onClick={action.onClick}
+                            disabled={action.disabled}
+                        >
+                            <action.icon className="h-4 w-4" />
+                            {action.label}
+                        </Button>
+                    ))}
+                </div>
+            )}
             {overlays}
         </div>
     );

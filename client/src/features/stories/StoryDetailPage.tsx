@@ -12,7 +12,7 @@ import { notifyConflict } from '@/shared/lib/conflictToast';
 import { useQueryClient } from '@tanstack/react-query';
 import { storiesApi } from '@/shared/api/stories';
 import {
-    Dialog, DialogContent, DialogHeader, DialogTitle,
+    Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle,
     DialogDescription, DialogFooter,
 } from '@/shared/ui/dialog';
 import { PersonChip } from '@/shared/components/PersonChip';
@@ -75,7 +75,7 @@ function PlaceSearchCombobox({ value, onChange, onSelect, initialPlace }: { valu
                 initialPlace={initialPlace}
                 debounceMs={200}
                 placeholder="Place (city, country…)"
-                inputClassName="h-7 text-sm w-56 border-muted"
+                inputClassName="w-60 border-muted md:h-7 md:w-56"
                 dropdownClassName="w-64"
                 size="sm"
             />
@@ -287,6 +287,7 @@ export function StoryDetailPage({ id }: { id: string }) {
     // In edit mode, skip content/dirty reset so in-progress edits aren't clobbered
     // (e.g. after auto-save triggers a cache update). An effect event, so toggling
     // edit mode doesn't itself re-sync.
+    const contentLoadedForRef = useRef<string | null>(null);
     const syncFromStory = useEffectEvent((loaded: NonNullable<typeof story>) => {
         // Unsaved title/date/place edits are the user's text too: never overwrite them
         if (isEditMode && isDirty) return;
@@ -296,7 +297,10 @@ export function StoryDetailPage({ id }: { id: string }) {
             place: loaded.metadata.place,
             isPrivate: loaded.metadata.private ?? false,
         });
-        if (!isEditMode) {
+        // The first copy to arrive always fills the editor: a page opened or reloaded in edit mode
+        // would otherwise show an empty body, and saving it would empty the story
+        if (!isEditMode || contentLoadedForRef.current !== id) {
+            contentLoadedForRef.current = id;
             setContent(loaded.content ?? '');
             setIsDirty(false);
         }
@@ -640,12 +644,13 @@ export function StoryDetailPage({ id }: { id: string }) {
             icon: Save,
             onClick: () => doSave(true),
             disabled: isSaving || (isNew && !fm.title.trim()),
+            footer: true,
         }
         : canEdit
             ? { label: 'Edit Story', icon: Pencil, onClick: () => navigate({ to: '/stories/$id', params: { id }, search: { mode: 'edit' } }) }
             : undefined;
     const secondaryActions: PageAction[] = [
-        ...(isEditMode ? [{ label: 'Discard', icon: X, onClick: () => setShowDiscardConfirm(true), disabled: isSaving }] : []),
+        ...(isEditMode ? [{ label: 'Discard', icon: X, onClick: () => setShowDiscardConfirm(true), disabled: isSaving, footer: true }] : []),
         ...(deleteAction ? [deleteAction] : []),
     ];
     const saveStatus = isEditMode ? (
@@ -723,18 +728,18 @@ export function StoryDetailPage({ id }: { id: string }) {
         <>
             {/* Asset delete confirmation */}
             <Dialog open={!!deleteAssetTarget} onOpenChange={(open) => !open && setDeleteAssetTarget(null)}>
-                <DialogContent className="max-w-sm">
+                <DialogContent size="fit">
                     <DialogHeader>
                         <DialogTitle>Remove photo?</DialogTitle>
                         <DialogDescription>
                             The photo will be removed from this story.
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="space-y-2 text-sm text-muted-foreground">
+                    <DialogBody className="space-y-2 text-sm text-muted-foreground">
                         <p><strong className="text-foreground">Remove from story</strong> — the file stays in the asset gallery.</p>
                         {isAdmin && <p><strong className="text-foreground">Delete file</strong> — also deletes the file from disk, unless a person, event or other story still uses it. This cannot be undone.</p>}
-                    </div>
-                    <DialogFooter className="gap-2 md:gap-0">
+                    </DialogBody>
+                    <DialogFooter>
                         <Button variant="outline" onClick={() => setDeleteAssetTarget(null)}>Cancel</Button>
                         <Button variant={isAdmin ? 'outline' : 'destructive'} onClick={() => handleDeleteAsset(false)} disabled={deleteStoryMedia.isPending}>
                             Remove from story
@@ -750,14 +755,14 @@ export function StoryDetailPage({ id }: { id: string }) {
 
             {/* Delete confirmation */}
             <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-                <DialogContent className="max-w-sm" onCloseAutoFocus={keepFocusIfLeaving}>
+                <DialogContent size="fit" onCloseAutoFocus={keepFocusIfLeaving}>
                     <DialogHeader>
                         <DialogTitle>Delete story?</DialogTitle>
                         <DialogDescription>
                             "{fm.title || story?.metadata.title}" will be permanently deleted. This cannot be undone.
                         </DialogDescription>
                     </DialogHeader>
-                    <DialogFooter className="gap-2 md:gap-0">
+                    <DialogFooter>
                         <Button variant="outline" onClick={() => setShowDeleteConfirm(false)}>
                             Cancel
                         </Button>
@@ -783,7 +788,7 @@ export function StoryDetailPage({ id }: { id: string }) {
 
             {/* Discard confirmation */}
             <Dialog open={showDiscardConfirm} onOpenChange={setShowDiscardConfirm}>
-                <DialogContent className="max-w-sm" onCloseAutoFocus={keepFocusIfLeaving}>
+                <DialogContent size="fit" onCloseAutoFocus={keepFocusIfLeaving}>
                     <DialogHeader>
                         <DialogTitle>Discard changes?</DialogTitle>
                         <DialogDescription>
@@ -795,7 +800,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                                 : 'Your unsaved changes will be reverted to the last saved version.'}
                         </DialogDescription>
                     </DialogHeader>
-                    <DialogFooter className="gap-2 md:gap-0">
+                    <DialogFooter>
                         <Button variant="ghost" onClick={() => {
                             if (blocker.status === 'blocked') blocker.reset?.();
                             setShowDiscardConfirm(false);
@@ -934,7 +939,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                                         value={fm.date}
                                         onChange={(display) => { setFm((p) => ({ ...p, date: display })); setIsDirty(true); }}
                                         placeholder="Date (e.g. 15 Jun 1944)"
-                                        className="h-7 text-sm w-52 border-muted"
+                                        className="w-60 border-muted md:h-7 md:w-52"
                                     />
                                 </div>
 

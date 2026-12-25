@@ -3,7 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { useAssets } from '@/shared/api/hooks';
 import type { AssetListItem, AssetsQueryParams } from '@/shared/api/client';
 import { assetType } from '@/shared/lib/assets';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/shared/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/shared/ui/dialog';
 import { Button } from '@/shared/ui/button';
 import { AssetSearchBar } from '@/features/assets/components/AssetSearchBar';
 import type { PersonChipData } from '@/features/assets/components/AssetSearchBar';
@@ -143,13 +143,13 @@ export function AssetPickerDialog({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-lg flex flex-col gap-0 p-0">
-                <DialogHeader className="px-4 pt-4 pb-3 border-b border-border shrink-0">
+            <DialogContent>
+                <DialogHeader>
                     <DialogTitle>{title}</DialogTitle>
                 </DialogHeader>
 
                 {/* Toolbar */}
-                <div className="px-4 py-2.5 border-b border-border space-y-2 shrink-0">
+                <div className="shrink-0 space-y-2">
                     {/* Search */}
                     <div className="flex">
                         <AssetSearchBar
@@ -202,8 +202,8 @@ export function AssetPickerDialog({
                     </div>
                 </div>
 
-                {/* Virtualized grid — explicit height so the virtualizer always has a stable measurement */}
-                <div ref={setParentEl} className="h-[340px] overflow-auto shrink-0 px-1 py-1">
+                {/* Virtualized grid: the rest of the sheet on phones; from md up 340 px, or what there is room for */}
+                <DialogBody ref={setParentEl} className="md:basis-[340px]">
                     {isLoading ? (
                         <div className="flex items-center justify-center h-32 text-sm text-muted-foreground">
                             Loading…
@@ -226,7 +226,7 @@ export function AssetPickerDialog({
                                             right: 0,
                                             height: virtualRow.size,
                                         }}
-                                        className="grid grid-cols-3 gap-2 px-1 pb-2"
+                                        className="grid grid-cols-3 gap-2 pb-2"
                                     >
                                         {rowItems.map((asset) => {
                                             const isExcluded = excludeFilenames.includes(asset.filename);
@@ -282,9 +282,9 @@ export function AssetPickerDialog({
                             })}
                         </div>
                     )}
-                </div>
+                </DialogBody>
 
-                <DialogFooter className="px-4 py-3 border-t border-border shrink-0">
+                <DialogFooter>
                     <div className="flex items-center gap-2 w-full">
                         <span className="text-xs text-muted-foreground flex-1">
                             {selected.length > 0 ? `${selected.length} selected` : 'Click assets to select'}

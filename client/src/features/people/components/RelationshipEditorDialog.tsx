@@ -9,7 +9,7 @@ import { yearOf } from '@/shared/lib/dates';
 import { CreatePersonDialog } from '@/features/people/components/CreatePersonDialog';
 import { SmartDateInput, parseToISO } from '@/shared/components/SmartDateInput';
 import {
-    Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
+    Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '@/shared/ui/dialog';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
@@ -86,7 +86,7 @@ function PersonSearchCombobox({
                 onChange={(e) => { setQuery(e.target.value); setShowDropdown(true); }}
                 onFocus={() => setShowDropdown(true)}
                 onBlur={() => setTimeout(() => setShowDropdown(false), 150)}
-                className="h-8 text-sm"
+                className="md:h-8"
             />
             {showDropdownPanel && (
                 <div className="absolute z-50 w-full mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
@@ -427,13 +427,13 @@ export function RelationshipEditorDialog({
     return (
         <>
             <Dialog open={isOpen} onOpenChange={(o) => !o && onClose()}>
-                <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
+                <DialogContent>
                     <DialogHeader>
                         <DialogTitle>Manage Relationships</DialogTitle>
                     </DialogHeader>
 
-                    <Tabs defaultValue="parents" className="mt-2">
-                        <TabsList className="w-full">
+                    <Tabs defaultValue="parents" className="min-h-0 flex-1 gap-4">
+                        <TabsList className="w-full shrink-0">
                             <TabsTrigger value="parents" className="flex-1 text-xs">
                                 Parents {currentParents.length > 0 && `(${currentParents.length})`}
                             </TabsTrigger>
@@ -449,41 +449,43 @@ export function RelationshipEditorDialog({
                         </TabsList>
 
                         {/* ── Parents tab ── */}
-                        <TabsContent value="parents" className="space-y-4 pt-4">
-                            {currentParents.length > 0 && (
-                                <div className="space-y-1">
-                                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current parents</p>
-                                    {currentParents.map((parent) => (
-                                        <div key={parent.id} className="flex items-center gap-2 group">
-                                            <div className="flex-1"><PersonChip id={parent.id} /></div>
-                                            <span className="text-xs text-muted-foreground capitalize">{parent.type}</span>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleRemoveParent(parent.id)}
-                                                className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 hover:text-destructive"
-                                            >
-                                                <X className="h-3.5 w-3.5" />
-                                            </button>
-                                        </div>
-                                    ))}
+                        <TabsContent value="parents" className="flex min-h-0 flex-col gap-4">
+                            <DialogBody className="space-y-4">
+                                {currentParents.length > 0 && (
+                                    <div className="space-y-1">
+                                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current parents</p>
+                                        {currentParents.map((parent) => (
+                                            <div key={parent.id} className="flex items-center gap-2 group">
+                                                <div className="flex-1"><PersonChip id={parent.id} /></div>
+                                                <span className="text-xs text-muted-foreground capitalize">{parent.type}</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRemoveParent(parent.id)}
+                                                    className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 hover:text-destructive"
+                                                >
+                                                    <X className="h-3.5 w-3.5" />
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                                <div className="space-y-3 border-t border-border pt-3">
+                                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Add parent</p>
+                                    <div className="space-y-1">
+                                        <label className="text-xs font-medium">Search</label>
+                                        <PersonSearchCombobox
+                                            onChange={setNewParentId}
+                                            excludeIds={[personId, ...currentParentIds]}
+                                            onCreateNew={(name) => openCreateDialog(name, setNewParentId, setParentForcedQuery)}
+                                            forcedQuery={parentForcedQuery}
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <label className="text-xs font-medium">Relationship type</label>
+                                        <TypePicker options={RELATIONSHIP_TYPES} value={newParentType} onChange={setNewParentType} />
+                                    </div>
                                 </div>
-                            )}
-                            <div className="space-y-3 border-t border-border pt-3">
-                                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Add parent</p>
-                                <div className="space-y-1">
-                                    <label className="text-xs font-medium">Search</label>
-                                    <PersonSearchCombobox
-                                        onChange={setNewParentId}
-                                        excludeIds={[personId, ...currentParentIds]}
-                                        onCreateNew={(name) => openCreateDialog(name, setNewParentId, setParentForcedQuery)}
-                                        forcedQuery={parentForcedQuery}
-                                    />
-                                </div>
-                                <div className="space-y-1">
-                                    <label className="text-xs font-medium">Relationship type</label>
-                                    <TypePicker options={RELATIONSHIP_TYPES} value={newParentType} onChange={setNewParentType} />
-                                </div>
-                            </div>
+                            </DialogBody>
                             <DialogFooter>
                                 <Button variant="outline" onClick={onClose} size="sm">Cancel</Button>
                                 <Button onClick={handleAddParent} size="sm" disabled={isSaving || !newParentId}>
@@ -493,40 +495,42 @@ export function RelationshipEditorDialog({
                         </TabsContent>
 
                         {/* ── Children tab ── */}
-                        <TabsContent value="children" className="space-y-4 pt-4">
-                            {currentChildIds.length > 0 && (
-                                <div className="space-y-1">
-                                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current children</p>
-                                    {currentChildIds.map((childId) => (
-                                        <div key={childId} className="flex items-center gap-2 group">
-                                            <div className="flex-1"><PersonChip id={childId} /></div>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleRemoveChild(childId)}
-                                                className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 hover:text-destructive"
-                                            >
-                                                <X className="h-3.5 w-3.5" />
-                                            </button>
-                                        </div>
-                                    ))}
+                        <TabsContent value="children" className="flex min-h-0 flex-col gap-4">
+                            <DialogBody className="space-y-4">
+                                {currentChildIds.length > 0 && (
+                                    <div className="space-y-1">
+                                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current children</p>
+                                        {currentChildIds.map((childId) => (
+                                            <div key={childId} className="flex items-center gap-2 group">
+                                                <div className="flex-1"><PersonChip id={childId} /></div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRemoveChild(childId)}
+                                                    className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 hover:text-destructive"
+                                                >
+                                                    <X className="h-3.5 w-3.5" />
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                                <div className="space-y-3 border-t border-border pt-3">
+                                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Add child</p>
+                                    <div className="space-y-1">
+                                        <label className="text-xs font-medium">Search</label>
+                                        <PersonSearchCombobox
+                                            onChange={setNewChildId}
+                                            excludeIds={[personId, ...currentChildIds]}
+                                            onCreateNew={(name) => openCreateDialog(name, setNewChildId, setChildForcedQuery)}
+                                            forcedQuery={childForcedQuery}
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <label className="text-xs font-medium">Relationship type</label>
+                                        <TypePicker options={RELATIONSHIP_TYPES} value={newChildType} onChange={setNewChildType} />
+                                    </div>
                                 </div>
-                            )}
-                            <div className="space-y-3 border-t border-border pt-3">
-                                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Add child</p>
-                                <div className="space-y-1">
-                                    <label className="text-xs font-medium">Search</label>
-                                    <PersonSearchCombobox
-                                        onChange={setNewChildId}
-                                        excludeIds={[personId, ...currentChildIds]}
-                                        onCreateNew={(name) => openCreateDialog(name, setNewChildId, setChildForcedQuery)}
-                                        forcedQuery={childForcedQuery}
-                                    />
-                                </div>
-                                <div className="space-y-1">
-                                    <label className="text-xs font-medium">Relationship type</label>
-                                    <TypePicker options={RELATIONSHIP_TYPES} value={newChildType} onChange={setNewChildType} />
-                                </div>
-                            </div>
+                            </DialogBody>
                             <DialogFooter>
                                 <Button variant="outline" onClick={onClose} size="sm">Cancel</Button>
                                 <Button onClick={handleAddChild} size="sm" disabled={isSaving || !newChildId}>
@@ -536,49 +540,51 @@ export function RelationshipEditorDialog({
                         </TabsContent>
 
                         {/* ── Spouses tab ── */}
-                        <TabsContent value="spouses" className="space-y-4 pt-4">
-                            {allSpouses.length > 0 && (
-                                <div className="space-y-1">
-                                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current spouses</p>
-                                    {allSpouses.map((spouse) => (
-                                        <div key={spouse.id} className="flex items-center gap-2 group">
-                                            <div className="flex-1"><PersonChip id={spouse.id} /></div>
-                                            <span className="text-xs text-muted-foreground capitalize">{spouse.status}</span>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleRemoveSpouse(spouse.id)}
-                                                className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 hover:text-destructive"
-                                            >
-                                                <X className="h-3.5 w-3.5" />
-                                            </button>
-                                        </div>
-                                    ))}
+                        <TabsContent value="spouses" className="flex min-h-0 flex-col gap-4">
+                            <DialogBody className="space-y-4">
+                                {allSpouses.length > 0 && (
+                                    <div className="space-y-1">
+                                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current spouses</p>
+                                        {allSpouses.map((spouse) => (
+                                            <div key={spouse.id} className="flex items-center gap-2 group">
+                                                <div className="flex-1"><PersonChip id={spouse.id} /></div>
+                                                <span className="text-xs text-muted-foreground capitalize">{spouse.status}</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRemoveSpouse(spouse.id)}
+                                                    className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 hover:text-destructive"
+                                                >
+                                                    <X className="h-3.5 w-3.5" />
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                                <div className="space-y-3 border-t border-border pt-3">
+                                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Add spouse</p>
+                                    <div className="space-y-1">
+                                        <label className="text-xs font-medium">Search</label>
+                                        <PersonSearchCombobox
+                                            onChange={setNewSpouseId}
+                                            excludeIds={[personId, ...currentSpouseIds]}
+                                            onCreateNew={(name) => openCreateDialog(name, setNewSpouseId, setSpouseForcedQuery)}
+                                            forcedQuery={spouseForcedQuery}
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <label className="text-xs font-medium">Status</label>
+                                        <TypePicker options={MARRIAGE_STATUSES} value={newSpouseStatus} onChange={setNewSpouseStatus} />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <label className="text-xs font-medium">Date (optional)</label>
+                                        <SmartDateInput
+                                            value={newSpouseDate}
+                                            onChange={(val) => setNewSpouseDate(val)}
+                                            placeholder="e.g. 15 Jun 1950"
+                                        />
+                                    </div>
                                 </div>
-                            )}
-                            <div className="space-y-3 border-t border-border pt-3">
-                                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Add spouse</p>
-                                <div className="space-y-1">
-                                    <label className="text-xs font-medium">Search</label>
-                                    <PersonSearchCombobox
-                                        onChange={setNewSpouseId}
-                                        excludeIds={[personId, ...currentSpouseIds]}
-                                        onCreateNew={(name) => openCreateDialog(name, setNewSpouseId, setSpouseForcedQuery)}
-                                        forcedQuery={spouseForcedQuery}
-                                    />
-                                </div>
-                                <div className="space-y-1">
-                                    <label className="text-xs font-medium">Status</label>
-                                    <TypePicker options={MARRIAGE_STATUSES} value={newSpouseStatus} onChange={setNewSpouseStatus} />
-                                </div>
-                                <div className="space-y-1">
-                                    <label className="text-xs font-medium">Date (optional)</label>
-                                    <SmartDateInput
-                                        value={newSpouseDate}
-                                        onChange={(val) => setNewSpouseDate(val)}
-                                        placeholder="e.g. 15 Jun 1950"
-                                    />
-                                </div>
-                            </div>
+                            </DialogBody>
                             <DialogFooter>
                                 <Button variant="outline" onClick={onClose} size="sm">Cancel</Button>
                                 <Button
@@ -593,67 +599,69 @@ export function RelationshipEditorDialog({
                         </TabsContent>
 
                         {/* ── Siblings tab ── */}
-                        <TabsContent value="siblings" className="space-y-4 pt-4">
-                            {siblings.length > 0 && (
-                                <div className="space-y-1">
-                                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current siblings</p>
-                                    {siblings.map((sibId) => (
-                                        <div key={sibId} className="flex items-center gap-2">
-                                            <div className="flex-1"><PersonChip id={sibId} /></div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                            {currentParents.length > 0 ? (
-                                <div className="space-y-3 border-t border-border pt-3">
-                                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Add sibling</p>
+                        <TabsContent value="siblings" className="flex min-h-0 flex-col gap-4">
+                            <DialogBody className="space-y-4">
+                                {siblings.length > 0 && (
                                     <div className="space-y-1">
-                                        <label className="text-xs font-medium">Person</label>
-                                        <PersonSearchCombobox
-                                            onChange={setNewSiblingId}
-                                            excludeIds={[personId, ...siblings]}
-                                            onCreateNew={(name) => openCreateDialog(name, setNewSiblingId, setSiblingForcedQuery)}
-                                            forcedQuery={siblingForcedQuery}
-                                        />
+                                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Current siblings</p>
+                                        {siblings.map((sibId) => (
+                                            <div key={sibId} className="flex items-center gap-2">
+                                                <div className="flex-1"><PersonChip id={sibId} /></div>
+                                            </div>
+                                        ))}
                                     </div>
-                                    <div className="space-y-1">
-                                        <label className="text-xs font-medium">Shared parents</label>
-                                        <div className="space-y-1.5">
-                                            {currentParents.map((p) => {
-                                                const label = p.id.replace(/^N_/, '').split('-').slice(0, 2).join(' ') || p.id;
-                                                const checked = selectedParentIds.has(p.id);
-                                                return (
-                                                    <label key={p.id} className="flex items-center gap-2 cursor-pointer">
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={checked}
-                                                            onChange={(e) => {
-                                                                setSelectedParentIds((prev) => {
-                                                                    const next = new Set(prev);
-                                                                    if (e.target.checked) next.add(p.id);
-                                                                    else next.delete(p.id);
-                                                                    return next;
-                                                                });
-                                                            }}
-                                                            className="rounded border-border h-3.5 w-3.5"
-                                                        />
-                                                        <span className="text-xs truncate max-w-[180px]" title={p.id}>{label}</span>
-                                                    </label>
-                                                );
-                                            })}
+                                )}
+                                {currentParents.length > 0 ? (
+                                    <div className="space-y-3 border-t border-border pt-3">
+                                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Add sibling</p>
+                                        <div className="space-y-1">
+                                            <label className="text-xs font-medium">Person</label>
+                                            <PersonSearchCombobox
+                                                onChange={setNewSiblingId}
+                                                excludeIds={[personId, ...siblings]}
+                                                onCreateNew={(name) => openCreateDialog(name, setNewSiblingId, setSiblingForcedQuery)}
+                                                forcedQuery={siblingForcedQuery}
+                                            />
                                         </div>
+                                        <div className="space-y-1">
+                                            <label className="text-xs font-medium">Shared parents</label>
+                                            <div className="space-y-1.5">
+                                                {currentParents.map((p) => {
+                                                    const label = p.id.replace(/^N_/, '').split('-').slice(0, 2).join(' ') || p.id;
+                                                    const checked = selectedParentIds.has(p.id);
+                                                    return (
+                                                        <label key={p.id} className="flex items-center gap-2 cursor-pointer">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={checked}
+                                                                onChange={(e) => {
+                                                                    setSelectedParentIds((prev) => {
+                                                                        const next = new Set(prev);
+                                                                        if (e.target.checked) next.add(p.id);
+                                                                        else next.delete(p.id);
+                                                                        return next;
+                                                                    });
+                                                                }}
+                                                                className="rounded border-border h-3.5 w-3.5"
+                                                            />
+                                                            <span className="text-xs truncate max-w-[180px]" title={p.id}>{label}</span>
+                                                        </label>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                        <p className="text-xs text-muted-foreground">
+                                            To remove a sibling, manage the shared parent relationship on either person's page.
+                                        </p>
                                     </div>
-                                    <p className="text-xs text-muted-foreground">
-                                        To remove a sibling, manage the shared parent relationship on either person's page.
-                                    </p>
-                                </div>
-                            ) : (
-                                <div className="border-t border-border pt-3">
-                                    <p className="text-xs text-muted-foreground">
-                                        Add parents to this person first, then you can link siblings via shared parents.
-                                    </p>
-                                </div>
-                            )}
+                                ) : (
+                                    <div className="border-t border-border pt-3">
+                                        <p className="text-xs text-muted-foreground">
+                                            Add parents to this person first, then you can link siblings via shared parents.
+                                        </p>
+                                    </div>
+                                )}
+                            </DialogBody>
                             <DialogFooter>
                                 <Button variant="outline" onClick={onClose} size="sm">Close</Button>
                                 {currentParents.length > 0 && (

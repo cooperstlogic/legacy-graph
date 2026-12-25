@@ -17,6 +17,7 @@ import { Plugin, PluginKey } from "@milkdown/prose/state";
 import { Decoration, DecorationSet } from "@milkdown/prose/view";
 import { replaceAll } from "@milkdown/utils";
 import { createPortal } from "react-dom";
+import { MentionPopup, type MentionAnchor } from "./MentionPopup";
 import { MentionList } from "./MentionList";
 import type { MentionListHandle } from "./MentionList";
 import type { SlimPersonSummary } from "@/shared/api/people";
@@ -34,7 +35,7 @@ interface MentionPluginState {
 }
 
 interface MentionUIState extends MentionPluginState {
-  rect: { left: number; top: number } | null;
+  rect: MentionAnchor | null;
 }
 
 export interface MilkdownEditorProps {
@@ -201,7 +202,7 @@ function makeMentionPlugin(
               const c = view.coordsAtPos(s.from);
               onUpdate.current({
                 ...s,
-                rect: { left: c.left, top: c.bottom + 4 },
+                rect: { left: c.left, top: c.top, bottom: c.bottom },
               });
             } catch {
               onUpdate.current({
@@ -619,6 +620,21 @@ export function MilkdownEditor({
     patchChipLabels(containerRef.current, nameCacheRef.current);
   }, [nameCacheVersion]);
 
+  // ── Where the mention being typed is now ─────────────────────────────────
+
+  const mentionFrom = mentionUI.from;
+  const mentionRect = mentionUI.rect;
+  const getMentionAnchor = useCallback((): MentionAnchor | null => {
+    let anchor: MentionAnchor | null = mentionRect;
+    crepeRef.current?.editor.action((ctx) => {
+      try {
+        const { left, top, bottom } = ctx.get(editorViewCtx).coordsAtPos(mentionFrom);
+        anchor = { left, top, bottom };
+      } catch { /* the text changed under it: the plugin's next update moves or closes it */ }
+    });
+    return anchor;
+  }, [mentionFrom, mentionRect]);
+
   // ── Insert mention ────────────────────────────────────────────────────────
 
   const insertMention = useCallback(
@@ -755,20 +771,13 @@ export function MilkdownEditor({
         !!mentionUI.rect &&
         mentionItems.length > 0 &&
         createPortal(
-          <div
-            style={{
-              position: "fixed",
-              left: mentionUI.rect.left,
-              top: mentionUI.rect.top,
-              zIndex: 9999,
-            }}
-          >
+          <MentionPopup anchor={getMentionAnchor} within={containerRef}>
             <MentionList
               ref={mentionListRef}
               items={mentionItems}
               command={insertMention}
             />
-          </div>,
+          </MentionPopup>,
           document.body,
         )}
       {mentionHover && (

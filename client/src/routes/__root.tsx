@@ -9,6 +9,7 @@ import { CommandPalette } from '@/features/search/CommandPalette';
 import { TopBarSlotProvider } from '@/shared/components/layout/TopBarSlot';
 import { AuthGate } from '@/features/auth/AuthGate';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
+import { useKeyboardInset } from '@/shared/lib/keyboardInset';
 import { useUIStore } from '@/shared/store/uiStore';
 
 /** Toasts sit clear of the safe areas: top-centre on phones (clear of bottom-docked bars such
@@ -68,8 +69,9 @@ function AppToaster() {
     );
 }
 
-export const Route = createRootRoute({
-    component: () => (
+function App() {
+    useKeyboardInset();
+    return (
         <>
             <AppToaster />
             <AuthGate>
@@ -80,7 +82,11 @@ export const Route = createRootRoute({
                 </TopBarSlotProvider>
             </AuthGate>
         </>
-    ),
+    );
+}
+
+export const Route = createRootRoute({
+    component: App,
     errorComponent: ({ error, reset }) => <ErrorFallback error={error as Error} reset={reset} />,
     notFoundComponent: () => <GlobalNotFound />,
 });

@@ -23,12 +23,16 @@ import {
     DialogHeader as ConfirmDialogHeader,
     DialogTitle as ConfirmDialogTitle,
     DialogDescription as ConfirmDialogDescription,
+    DialogBody as ConfirmDialogBody,
     DialogFooter as ConfirmDialogFooter,
 } from '@/shared/ui/dialog';
 import { Badge } from '@/shared/ui/badge';
 import { cn } from '@/shared/lib/cn';
 import { PageShell } from '@/shared/components/layout/PageShell';
 import { Skeleton } from '@/shared/ui/skeleton';
+import { RestoreDialog } from '@/shared/components/RestoreDialog';
+import { summarizePerson } from '@/shared/lib/personSnapshot';
+import type { GitCommitSummary } from '@/shared/api/git';
 import { PersonHistoryTab } from '@/features/people/components/PersonHistoryTab';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
@@ -133,6 +137,8 @@ export function PersonDetailPage({ id }: { id: string }) {
     const linkAsset = useLinkAsset();
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [showCropDialog, setShowCropDialog] = useState(false);
+    /** The version the Restore dialog asks about. */
+    const [restoring, setRestoring] = useState<GitCommitSummary | null>(null);
     const [avatarCrop, setAvatarCrop] = useState<CropArea | null>(null);
 
     // Reset all editing state when navigating to a different person
@@ -150,6 +156,7 @@ export function PersonDetailPage({ id }: { id: string }) {
         setNotebookConflict(null);
         setLightboxAsset(null);
         setShowCropDialog(false);
+        setRestoring(null);
         setAvatarCrop(loadAvatarCrop(id));
         // A person opens on their Profile, with the drawer closed; the context tab is kept
         setView(v => ({ ...INITIAL_PERSON_VIEW, contextTab: v.contextTab }));
@@ -455,14 +462,14 @@ export function PersonDetailPage({ id }: { id: string }) {
             onDeleteRequest={canEdit ? (fn) => handleDeleteAsset(fn) : undefined}
             overlayContent={lightboxAsset === primaryPhoto && canEdit ? (
                 <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-black/60 backdrop-blur-sm rounded-full px-4 py-2">
-                    <div className="flex items-center gap-1.5 text-white text-xs">
+                    <div className="flex items-center gap-1.5 text-white text-xs whitespace-nowrap">
                         <Star className="h-3.5 w-3.5 text-yellow-400 fill-yellow-400" />
                         <span>Primary photo</span>
                     </div>
                     <div className="w-px h-4 bg-white/30" />
                     <button type="button"
                         onClick={() => { setLightboxAsset(null); setShowCropDialog(true); }}
-                        className="flex items-center gap-1.5 text-white/80 text-xs hover:text-white transition-colors">
+                        className="whitespace-nowrap flex items-center gap-1.5 text-white/80 text-xs hover:text-white transition-colors">
                         <Crop className="h-3.5 w-3.5" />
                         <span>Crop avatar</span>
                     </button>
@@ -551,19 +558,29 @@ export function PersonDetailPage({ id }: { id: string }) {
         )}
 
         {/* Asset remove confirmation */}
+        {restoring && (
+            <RestoreDialog
+                scope="person"
+                personId={person.id}
+                current={summarizePerson(person)}
+                target={{ ref: restoring.fullHash, label: restoring.hash, timestamp: restoring.timestamp }}
+                onClose={() => setRestoring(null)}
+            />
+        )}
+
         <ConfirmDialog open={!!deleteConfirmAsset} onOpenChange={(o) => !o && setDeleteConfirmAsset(null)}>
-            <ConfirmDialogContent className="max-w-sm">
+            <ConfirmDialogContent size="fit">
                 <ConfirmDialogHeader>
                     <ConfirmDialogTitle>Remove Asset</ConfirmDialogTitle>
                     <ConfirmDialogDescription>
                         What would you like to do with <span className="font-mono text-xs">{deleteConfirmAsset}</span>?
                     </ConfirmDialogDescription>
                 </ConfirmDialogHeader>
-                <div className="px-6 pb-2 space-y-2 text-sm text-muted-foreground">
+                <ConfirmDialogBody className="space-y-2 text-sm text-muted-foreground">
                     <p><strong className="text-foreground">Remove from profile</strong> — unlinks the file from this person. It stays in the asset gallery.</p>
                     {isAdmin && <p><strong className="text-foreground">Delete asset</strong> — permanently removes the file from disk.</p>}
-                </div>
-                <ConfirmDialogFooter className="flex-col md:flex-row gap-2">
+                </ConfirmDialogBody>
+                <ConfirmDialogFooter>
                     <Button variant="outline" size="sm" onClick={() => setDeleteConfirmAsset(null)}>Cancel</Button>
                     <Button
                         variant="outline"
@@ -619,7 +636,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                 value={editFirstName}
                                 onChange={(e) => setEditFirstName(e.target.value)}
                                 placeholder="First name"
-                                className="h-7 text-sm text-center"
+                                className="text-center md:h-7"
                                 onKeyDown={(e) => {
                                     if (e.key === 'Enter') saveNameEdit();
                                     if (e.key === 'Escape') cancelNameEdit();
@@ -630,7 +647,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                 value={editLastName}
                                 onChange={(e) => setEditLastName(e.target.value)}
                                 placeholder="Last name"
-                                className="h-7 text-sm text-center"
+                                className="text-center md:h-7"
                                 onKeyDown={(e) => {
                                     if (e.key === 'Enter') saveNameEdit();
                                     if (e.key === 'Escape') cancelNameEdit();
@@ -812,7 +829,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                     if (e.key === 'Escape') { setAddingTag(false); setNewTag(''); }
                                 }}
                                 placeholder="tag"
-                                className="h-6 w-20 text-xs"
+                                className="h-8 w-28 md:h-6 md:w-20 md:text-xs"
                                 autoFocus
                             />
                             <button onClick={addTag} className="hover:text-primary">
@@ -1015,11 +1032,11 @@ export function PersonDetailPage({ id }: { id: string }) {
                 gedcom={isGuest ? undefined : gedcomPane}
                 // Keyed by person: the page and any open dialog belong to one person, and this page
                 // is reused when moving to a relative
-                history={isGuest ? undefined : <PersonHistoryTab key={person.id} person={person} />}
+                history={isGuest ? undefined : <PersonHistoryTab key={person.id} personId={person.id} onRestore={setRestoring} />}
                 lightboxHost={lightboxHost}
                 lightboxOpen={!!lightboxAsset}
                 dialogOpen={assetPickerOpen || eventDialogOpen || relationshipDialogOpen || showCropDialog
-                    || !!deleteConfirmAsset || !!notebookConflict}
+                    || !!deleteConfirmAsset || !!notebookConflict || !!restoring}
             />
         </PageShell>
     );

@@ -167,15 +167,15 @@ export function AssetLightbox({
 
     return (
         <div
-            className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4"
+            className="fixed inset-x-0 top-0 h-[calc(100dvh-var(--keyboard-inset,0px))] bg-black/80 z-50 flex items-center justify-center md:p-4"
             onClick={onClose}
         >
             <div
-                className="bg-background rounded-xl shadow-2xl flex overflow-hidden w-full max-w-5xl h-[90vh]"
+                className="bg-background flex h-full w-full flex-col overflow-clip pt-[env(safe-area-inset-top)] shadow-2xl md:h-[90%] md:max-w-5xl md:flex-row md:rounded-xl md:pt-0"
                 onClick={(e) => e.stopPropagation()}
             >
-                {/* Left: asset display */}
-                <div className="relative flex-1 bg-black/90 flex items-center justify-center min-w-0">
+                {/* The asset: above the metadata on phones, left of it from md up (SPECIFICATION.md §6.10) */}
+                <div data-testid="lightbox-asset" className="relative flex min-h-0 min-w-0 shrink-0 basis-[45%] items-center justify-center bg-black/90 md:shrink md:flex-1">
                     {type === 'pdf' ? (
                         <iframe
                             src={`/assets/${filename}`}
@@ -275,10 +275,10 @@ export function AssetLightbox({
                     )}
                 </div>
 
-                {/* Right: metadata panel */}
-                <div className="w-72 shrink-0 flex flex-col border-l border-border overflow-y-auto">
+                {/* Metadata: its middle part scrolls, the close button and Delete stay */}
+                <div data-testid="lightbox-details" className="flex min-h-0 flex-1 flex-col border-border pb-[env(safe-area-inset-bottom)] md:w-72 md:flex-none md:border-l md:pb-0">
                     {/* Header */}
-                    <div className="flex items-center justify-between p-3 border-b border-border">
+                    <div className="flex shrink-0 items-center justify-between p-3 border-b border-border">
                         <div className="flex items-center gap-2 min-w-0">
                             <Badge variant="outline" className="text-[10px] shrink-0">{ext}</Badge>
                             {assetData?.size !== undefined && (
@@ -288,13 +288,14 @@ export function AssetLightbox({
                         <button
                             type="button"
                             onClick={onClose}
+                            aria-label="Close"
                             className="p-1 rounded hover:bg-muted text-muted-foreground shrink-0"
                         >
                             <X className="h-4 w-4" />
                         </button>
                     </div>
 
-                    <div className="flex-1 p-3 space-y-4 overflow-y-auto">
+                    <div className="min-h-0 flex-1 p-3 space-y-4 overflow-y-auto overscroll-contain">
                         {/* Name */}
                         <div>
                             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Name</p>
@@ -308,7 +309,7 @@ export function AssetLightbox({
                                             if (e.key === 'Escape') setEditingName(false);
                                         }}
                                         placeholder={fileDisplayName(filename)}
-                                        className="h-7 text-xs flex-1"
+                                        className="flex-1 md:h-7 md:text-xs"
                                         autoFocus
                                     />
                                     <button type="button" onClick={saveName}
@@ -339,7 +340,7 @@ export function AssetLightbox({
                                         value={dateVal}
                                         onChange={(val) => setDateVal(val)}
                                         placeholder="e.g. Jun 1950"
-                                        className="h-7 text-xs"
+                                        className="md:h-7 md:text-xs"
                                         autoFocus
                                         onKeyDown={(e) => {
                                             if (e.key === 'Enter') saveDate();
@@ -386,7 +387,7 @@ export function AssetLightbox({
                                         onChange={(q) => { setLocationQuery(q); setLocationPlace(null); }}
                                         onSelect={(p) => setLocationPlace(p)}
                                         initialPlace={locationPlace}
-                                        inputClassName="h-7 text-xs"
+                                        inputClassName="md:h-7 md:text-xs"
                                         size="sm"
                                         autoFocus
                                     />
@@ -437,7 +438,7 @@ export function AssetLightbox({
                                             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveDescription(); }
                                             if (e.key === 'Escape') setEditingDesc(false);
                                         }}
-                                        className="w-full text-xs rounded-md border border-input bg-background px-2 py-1.5 resize-none focus:outline-none focus:ring-1 focus:ring-ring"
+                                        className="w-full text-base md:text-xs rounded-md border border-input bg-background px-2 py-1.5 resize-none focus:outline-none focus:ring-1 focus:ring-ring"
                                         rows={3}
                                         autoFocus
                                     />
@@ -512,7 +513,7 @@ export function AssetLightbox({
 
                     {/* Footer: delete */}
                     {onDeleteRequest && (
-                        <div className="p-3 border-t border-border space-y-2">
+                        <div className="shrink-0 p-3 border-t border-border space-y-2">
                             {assetData?.isOrphan && (
                                 <Badge variant="destructive" className="text-xs w-full justify-center">Unlinked — not attached to anyone</Badge>
                             )}

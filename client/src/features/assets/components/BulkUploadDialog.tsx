@@ -10,6 +10,7 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import {
     Dialog,
+    DialogBody,
     DialogContent,
     DialogHeader,
     DialogTitle,
@@ -135,12 +136,12 @@ export function BulkUploadDialog({ open, onOpenChange, onSuccess }: BulkUploadDi
 
     return (
         <Dialog open={open} onOpenChange={handleClose}>
-            <DialogContent className="max-w-2xl flex flex-col gap-4 max-h-[90vh] overflow-hidden">
+            <DialogContent>
                 <DialogHeader>
                     <DialogTitle>Upload Files</DialogTitle>
                 </DialogHeader>
 
-                <div className="flex flex-col gap-3 overflow-y-auto flex-1 pr-1">
+                <DialogBody className="space-y-3">
                     {/* Drop zone */}
                     <div
                         className={`rounded-lg border-2 border-dashed transition-colors cursor-pointer flex flex-col items-center justify-center gap-2 py-8 px-4 text-center ${
@@ -238,7 +239,7 @@ export function BulkUploadDialog({ open, onOpenChange, onSuccess }: BulkUploadDi
                                     value={locationQuery}
                                     onChange={(q) => { setLocationQuery(q); setLocationPlace(null); }}
                                     onSelect={(p) => setLocationPlace(p)}
-                                    inputClassName="h-7 text-xs"
+                                    inputClassName="md:h-7 md:text-xs"
                                     size="sm"
                                 />
                             </div>
@@ -250,7 +251,7 @@ export function BulkUploadDialog({ open, onOpenChange, onSuccess }: BulkUploadDi
                                     value={dateVal}
                                     onChange={setDateVal}
                                     placeholder="e.g. Jun 1950"
-                                    className="h-7 text-xs"
+                                    className="md:h-7 md:text-xs"
                                 />
                             </div>
 
@@ -261,7 +262,7 @@ export function BulkUploadDialog({ open, onOpenChange, onSuccess }: BulkUploadDi
                                     value={description}
                                     onChange={(e) => setDescription(e.target.value)}
                                     placeholder="Add a description…"
-                                    className="w-full text-xs rounded-md border border-input bg-background px-2 py-1.5 resize-none focus:outline-none focus:ring-1 focus:ring-ring"
+                                    className="w-full text-base md:text-xs rounded-md border border-input bg-background px-2 py-1.5 resize-none focus:outline-none focus:ring-1 focus:ring-ring"
                                     rows={2}
                                 />
                             </div>
@@ -279,9 +280,9 @@ export function BulkUploadDialog({ open, onOpenChange, onSuccess }: BulkUploadDi
                             ))}
                         </div>
                     )}
-                </div>
+                </DialogBody>
 
-                <DialogFooter className="shrink-0">
+                <DialogFooter>
                     <Button variant="outline" onClick={() => handleClose(false)} disabled={uploading}>
                         Cancel
                     </Button>
