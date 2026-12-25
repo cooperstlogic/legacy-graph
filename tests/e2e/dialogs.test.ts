@@ -1030,7 +1030,14 @@ test.describe('story editor', () => {
         await discard(page);
         await expect(page.locator('[data-sonner-toast]').first()).toContainText('Failed to discard');
         await expect(editor).toContainText('Mine');
+        // Auto-save goes on for what wasn't saved yet
+        await editor.click();
+        await page.keyboard.type('More ');
+        await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
+        await discard(page);
+        await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Failed to discard' }).first()).toBeVisible();
         server.fail = false;
+        await expect.poll(() => server.content, { timeout: 8000 }).toContain('More');
         await discard(page);
         await expect(button(page, 'Edit Story')).toBeVisible();
         await expect.poll(() => server.content.trim()).toBe('Old text');
@@ -1043,6 +1050,171 @@ test.describe('story editor', () => {
         await discard(page);
         await expect(button(page, 'Edit Story')).toBeVisible();
         await expect(page.getByText('Never saved')).toHaveCount(0);
+    });
+
+    test('typing after a mention in a saved story keeps it whole, wherever it is', async ({ page }) => {
+        await fakeApi(page);
+        const [first, second] = RELATIVES;
+        const server = await storyServer(page, `@${first}\n\n@${second}`);
+        await page.goto(`/stories/${STORY.id}`);
+        await button(page, 'Edit Story').click();
+        const editor = page.locator('[contenteditable="true"]');
+        for (const n of [0, 1]) {
+            const line = editor.locator('p').nth(n);
+            // The end of the mention itself, not of the paragraph's empty space
+            await line.locator('[data-mention-id]').click();
+            await line.evaluate((e) => { window.getSelection()!.selectAllChildren(e); window.getSelection()!.collapseToEnd(); });
+            await page.keyboard.type('went');
+        }
+        await button(page, 'Save').click();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        expect(server.content.trim()).toBe(`@${first} went\n\n@${second} went`);
+    });
+
+    /** Shows the story from an old cached copy, in edit mode, with the new copy held until released. */
+    async function editOldCopy(page: Page, server: Awaited<ReturnType<typeof storyServer>>) {
+        await page.clock.install();
+        await page.goto(`/stories/${STORY.id}`);
+        await expect(page.getByText('Old text')).toBeVisible();
+        await topBar(page).getByRole('link', { name: 'Back to Stories' }).click();
+        await expect(page.getByText('An excerpt')).toBeVisible();
+        byOther(server, 'Their text');
+        let release = () => {};
+        server.hold = new Promise<void>((resolve) => { release = resolve; });
+        await page.clock.fastForward('02:00');
+        await page.getByText('In the list', { exact: true }).click();
+        await button(page, 'Edit Story').click();
+        await expect(page.locator('[contenteditable="true"]')).toHaveText('Old text');
+        return () => { server.hold = null; release(); };
+    }
+
+    test('a new copy leaves the cursor in the editor, its undo stops there, and the toolbar works', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const errors: string[] = [];
+        page.on('pageerror', e => errors.push(e.message));
+        const release = await editOldCopy(page, server);
+        const editor = page.locator('[contenteditable="true"]');
+        await editor.click();
+        release();
+        await expect(editor).toHaveText('Their text');
+        await expect(editor).toBeFocused();
+        await page.keyboard.type('/x ');
+        await expect(editor).toContainText('/x');
+        for (let i = 0; i < 4; i++) await page.keyboard.press('ControlOrMeta+z');
+        await expect(editor).toHaveText('Their text');
+        await editor.getByText('Their text').dblclick({ position: { x: 10, y: 12 } });
+        await page.clock.runFor(1000);
+        await page.locator('.milkdown-toolbar[data-show="true"] .toolbar-item').first().click();
+        await expect(editor.locator('strong')).toHaveText('Their');
+        expect(errors).toEqual([]);
+    });
+
+    test('a photo being added when a new copy comes stays in the text, and saving asks', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const errors: string[] = [];
+        page.on('pageerror', e => errors.push(e.message));
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        const editor = page.locator('[contenteditable="true"]');
+        await expect(editor).toHaveText('Old text');
+        byOther(server, 'Their text');
+        let finish = () => {};
+        const uploading = new Promise<void>((resolve) => { finish = resolve; });
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}/media`, async (route) => {
+            await uploading;
+            const previous = `v${server.version}`;
+            server.version++;
+            return route.fulfill({
+                json: { ...STORY, content: server.content, _version: `v${server.version}`, metadata: { ...STORY.metadata, assets: [PHOTO] } },
+                headers: { ETag: `"v${server.version}"`, 'X-Previous-Version': `"${previous}"` },
+            });
+        });
+        await editor.click();
+        await editor.evaluate((e, bytes) => {
+            const data = new DataTransfer();
+            data.items.add(new File([new Uint8Array(bytes)], 'new.png', { type: 'image/png' }));
+            e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        }, [...PNG_BYTES]);
+        finish();
+        await expect(editor.locator(`img[src*="${PHOTO}"]`)).toBeAttached();
+        await expect(editor).toContainText('Old text');
+        await expect(page.getByRole('dialog', { name: /Someone else changed/ })).toBeVisible({ timeout: 8000 });
+        expect(errors).toEqual([]);
+    });
+
+    test('what is typed while Save or Create is on its way is saved too', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const editor = page.locator('[contenteditable="true"]');
+        let release = () => {};
+        let held = new Promise<void>((resolve) => { release = resolve; });
+        let requests = 0;
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}`, async (route) => {
+            if (route.request().method() === 'PUT') { requests++; await held; }
+            return route.fallback();
+        });
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await editor.click();
+        await page.keyboard.type('One ');
+        await button(page, 'Save').click();
+        await expect.poll(() => requests).toBe(1);
+        await page.keyboard.press('Shift+Tab');
+        await editor.click();
+        await page.keyboard.type('Two ');
+        release();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        expect(server.content).toContain('One');
+        expect(server.content).toContain('Two');
+
+        held = new Promise<void>((resolve) => { release = resolve; });
+        let creating = false;
+        await page.route(url => url.pathname === '/api/stories', async (route) => {
+            if (route.request().method() !== 'POST') return route.fallback();
+            creating = true;
+            await held;
+            server.content = route.request().postDataJSON().content;
+            return route.fulfill({ status: 201, json: { ...STORY, content: server.content, _version: `v${server.version}` } });
+        });
+        await page.goto('/stories/new');
+        await page.getByPlaceholder('Story title…').fill('A title');
+        await editor.click();
+        await page.keyboard.type('Three ');
+        await button(page, 'Create').click();
+        await expect.poll(() => creating).toBe(true);
+        await editor.click();
+        await page.keyboard.type('Four ');
+        release();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        expect(server.content).toContain('Three');
+        expect(server.content).toContain('Four');
+    });
+
+    test('a story whose refresh fails stays on screen, being edited or not', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        let gets = 0;
+        let failing = false;
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}`, (route) => {
+            if (!failing || route.request().method() !== 'GET') return route.fallback();
+            gets++;
+            return route.fulfill({ status: 500, json: { error: 'disk full' } });
+        });
+        const release = await editOldCopy(page, server);
+        release();
+        await expect(page.locator('[contenteditable="true"]')).toHaveText('Their text');
+        await button(page, 'Save').click();
+        await topBar(page).getByRole('link', { name: 'Back to Stories' }).click();
+        await expect(page.getByText('An excerpt')).toBeVisible();
+        failing = true;
+        await page.clock.fastForward('02:00');
+        await page.getByText('In the list', { exact: true }).click();
+        // The first try and its retries
+        for (let i = 0; i < 8; i++) { await page.clock.fastForward('00:10'); await page.waitForTimeout(50); }
+        expect(gets).toBeGreaterThan(1);
+        await expect(page.getByText('Their text')).toBeVisible();
+        await button(page, 'Edit Story').click();
+        await expect(page.locator('[contenteditable="true"]')).toHaveText('Their text');
     });
 
     test('text saved right after it is typed in an empty story is shown', async ({ page }) => {
@@ -1069,9 +1241,7 @@ test.describe('story editor', () => {
         const editor = page.locator('[contenteditable="true"]');
         await expect(editor.locator('[data-mention-id]')).toBeVisible();
         await page.getByPlaceholder('Story title…').fill('A title');
-        await editor.focus();
-        await page.keyboard.press('ControlOrMeta+ArrowDown');
-        await page.keyboard.press('ControlOrMeta+ArrowRight');
+        await cursorAtEnd(editor.locator('p').first());
         await page.keyboard.type('went home');
         await expect(editor.locator('[data-mention-id]')).toHaveAttribute('data-mention-id', RELATIVES[0]);
         await button(page, 'Create').click();

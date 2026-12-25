@@ -12,8 +12,9 @@ import "./MilkdownEditor.css";
 
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
-import { editorViewCtx, prosePluginsCtx } from "@milkdown/core";
-import { Plugin, PluginKey, Selection } from "@milkdown/prose/state";
+import { editorViewCtx, markdownSourceKey, prosePluginsCtx, sourceParserCtx } from "@milkdown/core";
+import { Slice } from "@milkdown/prose/model";
+import { Plugin, PluginKey } from "@milkdown/prose/state";
 import { Decoration, DecorationSet } from "@milkdown/prose/view";
 import { createPortal } from "react-dom";
 import { MentionPopup, type MentionAnchor } from "./MentionPopup";
@@ -39,7 +40,7 @@ interface MentionUIState extends MentionPluginState {
 
 export interface MilkdownEditorProps {
   /** Read only when the editor mounts: mount it once the text is there, and give it a new key to
-   *  show another. Text put in later would count as typed, and undo would take it out again. */
+   *  show another, or use `replaceText`. */
   content: string;
   onChange: (md: string) => void;
   onImageUpload?: (file: File) => Promise<string>;
@@ -60,6 +61,9 @@ export interface MilkdownEditorHandle {
   getMarkdown: () => string | null;
   /** Calls onChange now for anything typed that it hasn't been told of yet. */
   flush: () => void;
+  /** Shows another text, as if the editor had been mounted with it: not reported as typed, and
+   *  undo stops at it. Keeps the focus. False when the editor isn't ready yet. */
+  replaceText: (markdown: string) => boolean;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -256,6 +260,29 @@ function makeMentionBackspacePlugin(): Plugin {
   });
 }
 
+// ── Mention space plugin ─────────────────────────────────────────────────────
+// A letter typed straight after a mention would become part of the person's ID (Markdown
+// drops the space at a line's end, so there often is none): put a space before it.
+
+const mentionIdsIn = (markdown: string) =>
+  new Set(Array.from(markdown.replace(/\\_/g, "_").matchAll(/@(N_[a-zA-Z0-9_-]+)/g), (m) => m[1]));
+
+function makeMentionSpacePlugin(isPerson: (id: string) => boolean): Plugin {
+  return new Plugin({
+    props: {
+      handleTextInput(view, from, to, text) {
+        if (!/^[a-zA-Z0-9_-]/.test(text)) return false;
+        const $from = view.state.doc.resolve(from);
+        const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 200), $from.parentOffset);
+        const mention = /@(N_[a-zA-Z0-9_-]+)$/.exec(before);
+        if (!mention || !isPerson(mention[1])) return false;
+        view.dispatch(view.state.tr.insertText(` ${text}`, from, to));
+        return true;
+      },
+    },
+  });
+}
+
 // ── Mention decoration plugin ────────────────────────────────────────────────
 
 const DECOR_KEY = new PluginKey("mention_decor");
@@ -356,9 +383,26 @@ export function MilkdownEditor({
 }: MilkdownEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const crepeRef = useRef<Crepe | null>(null);
+  /** People mentioned in the text the editor was given (others are in nameCacheRef). */
+  const loadedMentionsRef = useRef<Set<string>>(new Set());
   useImperativeHandle(ref, () => ({
     getMarkdown: () => crepeRef.current?.getMarkdown() ?? null,
     flush: () => { crepeRef.current?.on((listener) => listener.flush()); },
+    replaceText: (markdown) => {
+      if (!crepeRef.current) return false;
+      loadedMentionsRef.current = mentionIdsIn(markdown);
+      // As Milkdown's replaceAll, but not in the undo history (which also keeps it from being
+      // reported). Its own way to do that rebuilds every plugin, and the focus is lost
+      return crepeRef.current.editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const { doc, source } = ctx.get(sourceParserCtx)(markdown);
+        if (!doc) return false;
+        const tr = view.state.tr.replace(0, view.state.doc.content.size, new Slice(doc.content, 0, 0));
+        if (markdownSourceKey.getState(view.state)) tr.setMeta(markdownSourceKey, { source });
+        view.dispatch(tr.setMeta("addToHistory", false));
+        return true;
+      });
+    },
   }), []);
   // Latest props for editor callbacks that outlive the render they came from
   const onChangeRef = useRef(onChange);
@@ -412,6 +456,7 @@ export function MilkdownEditor({
   useEffect(() => {
     if (!containerRef.current) return;
 
+    loadedMentionsRef.current = mentionIdsIn(initialContentRef.current);
     const crepe = new Crepe({
       root: containerRef.current,
       defaultValue: initialContentRef.current,
@@ -443,7 +488,11 @@ export function MilkdownEditor({
     // and handlePaste win priority over all other handlers (including Milkdown's
     // default base64-uploader). Decoration/mention plugins go after built-ins.
     const imageDropPlugin = makeImageDropPlugin(onImageUploadRef);
-    const afterPlugins: Plugin[] = [makeMentionBackspacePlugin(), makeMentionDecorPlugin(nameCacheRef)];
+    const afterPlugins: Plugin[] = [
+      makeMentionBackspacePlugin(),
+      makeMentionSpacePlugin((id) => nameCacheRef.current.has(id) || loadedMentionsRef.current.has(id)),
+      makeMentionDecorPlugin(nameCacheRef),
+    ];
     if (enableMentions) afterPlugins.push(makeMentionPlugin(setMentionUIRef, mentionKeyDownRef));
 
     crepe.editor.config((ctx) => {
@@ -475,16 +524,6 @@ export function MilkdownEditor({
       crepeRef.current = crepe;
       crepeReadyRef.current = true;
       crepe.setReadonly(readOnlyRef.current);
-
-      // Markdown drops a space at the end. After a mention it is needed: what is typed next
-      // would become part of the person's ID. Not in the undo history, nor reported as typed
-      if (/@N_\S+ $/.test(initialContentRef.current)) {
-        crepe.editor.action((ctx) => {
-          const view = ctx.get(editorViewCtx);
-          const end = Selection.atEnd(view.state.doc).from;
-          view.dispatch(view.state.tr.insertText(" ", end).setMeta("addToHistory", false));
-        });
-      }
 
       // If names were cached before Crepe was ready (fast-fetch path), patch chips now
       if (nameCacheRef.current.size > 0) {

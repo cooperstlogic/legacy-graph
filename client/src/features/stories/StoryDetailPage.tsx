@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { toastFailure } from '@/shared/lib/errorToast';
+import { ApiError } from '@/shared/api/errors';
 import type { UpdateStoryInput, FullStory } from '@/shared/api/stories';
 import type { Place } from '@/shared/api/people';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
@@ -103,7 +104,7 @@ export function StoryDetailPage({ id }: { id: string }) {
     // Viewers only read: a ?mode=edit link opens the story read-only.
     const isEditMode = canEdit && (isNew || routerSearch.mode === 'edit');
 
-    const { data: story, isLoading, isError } = useStory(id);
+    const { data: story, isLoading, error } = useStory(id);
     const createStory = useCreateStory();
     const updateStory = useUpdateStory();
     const deleteStory = useDeleteStory();
@@ -233,6 +234,10 @@ export function StoryDetailPage({ id }: { id: string }) {
     };
     /** Set whenever the editor reports something typed. */
     const typedRef = useRef(false);
+    /** Photos on their way into the text: unsaved work, though nothing is typed. */
+    const pendingUploadsRef = useRef(0);
+    /** Counts up to have auto-save try again without anything new typed. */
+    const [autoSaveRetry, setAutoSaveRetry] = useState(0);
 
     // Confirmation dialog for Discard / back-button navigation in edit mode
     const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
@@ -304,7 +309,7 @@ export function StoryDetailPage({ id }: { id: string }) {
         const editing = isEditMode && contentReady;
         const changedElsewhere = editing && (loaded._version ?? null) !== editBase.get();
         if (changedElsewhere) {
-            if (isSaving || conflict) return;
+            if (isSaving || conflict || pendingUploadsRef.current > 0) return;
             // The editor reports typing after a delay: ask it for any it hasn't reported yet
             typedRef.current = false;
             editorRef.current?.flush();
@@ -317,7 +322,7 @@ export function StoryDetailPage({ id }: { id: string }) {
         if (!editing || changedElsewhere) {
             const text = loaded.content ?? '';
             // The editor on screen has the text it was mounted with
-            if (contentReady && text !== content) setEditorResetKey((k) => k + 1);
+            if (contentReady && text !== content && !editorRef.current?.replaceText(text)) setEditorResetKey((k) => k + 1);
             setContent(text);
             setContentReady(true);
             setIsDirty(false);
@@ -338,9 +343,11 @@ export function StoryDetailPage({ id }: { id: string }) {
         }, 3000);
         return () => { if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [content, fm, isDirty, autoSavePaused, conflict]);
+    }, [content, fm, isDirty, autoSavePaused, conflict, autoSaveRetry]);
 
-    const doSave = async (navigateAfter = true) => {
+    const doSave = async (navigateAfter = true): Promise<void> => {
+        // Not the state: a save that follows another runs before the next render's
+        const fm = fmRef.current;
         if (!fm.title.trim()) { toast.error('Title is required'); return; }
         if (fm.date && !parseToISO(fm.date)) {
             toast.error('Invalid date — try "15 Jun 1944" or "1944-06-15"');
@@ -349,18 +356,18 @@ export function StoryDetailPage({ id }: { id: string }) {
         setIsSaving(true);
         try {
             // `content` trails the editor by Milkdown's onChange debounce
-            const latestContent = editorRef.current?.getMarkdown() ?? content;
+            const latestContent = editorRef.current?.getMarkdown() ?? contentRef2.current;
             setContent(latestContent);
             const mentionedPeople = extractMentionIds(latestContent);
             const isoDate = parseToISO(fm.date) || undefined;
             const sentFm = fm;
             // Edits typed while the save was in flight stay dirty, so auto-save runs again
-            // and leaving the page still warns.
+            // and leaving the page still warns. Before Save or Create leaves, they are saved too.
             const markSaved = () => {
                 const nowContent = editorRef.current?.getMarkdown() ?? contentRef2.current;
-                if (nowContent === latestContent && JSON.stringify(fmRef.current) === JSON.stringify(sentFm)) {
-                    setIsDirty(false);
-                }
+                const allSaved = nowContent === latestContent && JSON.stringify(fmRef.current) === JSON.stringify(sentFm);
+                if (allSaved) setIsDirty(false);
+                return allSaved;
             };
             const payload: UpdateStoryInput = {
                 title: fm.title,
@@ -373,7 +380,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             if (isNew && silentlyCreatedIdRef.current) {
                 const createdId = silentlyCreatedIdRef.current;
                 await updateStory.mutateAsync({ id: createdId, data: payload, baseVersion: baseFor(createdId) });
-                markSaved();
+                if (!markSaved() && navigateAfter) return await doSave();
                 if (navigateAfter) {
                     toast.success('Story created');
                     userExplicitlySavedRef.current = true;
@@ -384,7 +391,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 const created = await createStory.mutateAsync({ ...payload, title: fm.title });
                 silentlyCreatedIdRef.current = created.id;
                 editBase.reset(created._version);
-                markSaved();
+                if (!markSaved() && navigateAfter) return await doSave();
                 if (navigateAfter) {
                     toast.success('Story created');
                     userExplicitlySavedRef.current = true;
@@ -393,7 +400,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 }
             } else {
                 await updateStory.mutateAsync({ id, data: payload, baseVersion: baseFor(id) });
-                markSaved();
+                if (!markSaved() && navigateAfter) return await doSave();
                 if (navigateAfter) {
                     userExplicitlySavedRef.current = true;
                     allowNavigationRef.current = true;
@@ -513,6 +520,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                         leavingRef.current = false;
                         if (viaBlocker) blocker.reset?.();
                         toastFailure('Failed to discard changes', error);
+                        setAutoSaveRetry((n) => n + 1);
                         return;
                     }
                     // Otherwise nothing was saved since editing started: there is nothing to revert
@@ -567,9 +575,14 @@ export function StoryDetailPage({ id }: { id: string }) {
             targetId = id;
         }
 
-        const updated = await uploadMedia.mutateAsync({ id: targetId, file });
-        const asset = updated.metadata.assets[updated.metadata.assets.length - 1];
-        return asset;
+        pendingUploadsRef.current++;
+        try {
+            const updated = await uploadMedia.mutateAsync({ id: targetId, file });
+            return updated.metadata.assets[updated.metadata.assets.length - 1];
+        } finally {
+            // Once the editor, which is waiting for the name, has put the photo in
+            setTimeout(() => { pendingUploadsRef.current--; });
+        }
     }, [id, isNew, createStory, uploadMedia]);
 
     // ── Lightbox for filmstrip ────────────────────────────────────────────────
@@ -635,7 +648,9 @@ export function StoryDetailPage({ id }: { id: string }) {
     }
 
     // Viewers cannot create stories: /stories/new has nothing to show them.
-    if ((isNew && !canEdit) || (!isNew && (isError || !story))) {
+    // A refresh that fails leaves the story shown, unless it is gone (its text stays while editing).
+    const gone = error instanceof ApiError && error.status === 404 && !isEditMode;
+    if ((isNew && !canEdit) || (!isNew && (gone || !story))) {
         return (
             <PageShell title="Story not found" back={STORIES_BACK}>
                 <div className="p-8 text-center text-muted-foreground">
