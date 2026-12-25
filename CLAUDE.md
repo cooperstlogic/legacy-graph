@@ -93,6 +93,7 @@ src/
                  TimelineSlicer, TransactionManager, GeocodingService,
                  GeonamesDb, Thumbnailer, StoryLoader, gedcom/
   api/routes/    people, stories, assets, search, system, auth, gedcom
+  api/           peopleSort (GET /api/people sorts), session, versioning
   schemas/       PersonSchema, EventSchema, StorySchema, AssetSchema,
                  PlaceSchema, AuthSchema
   server.ts      Fastify setup (~95 lines)
@@ -113,12 +114,14 @@ client/src/
                  primary/secondary actions, search, toolbar, maxWidth),
                  which owns the top bar's content (SPEC §6.2.2).
     auth/        LoginPage, AuthGate (session check, 401 → login)
-    assets/      AssetsPage + components/ (AssetLightbox,
+    assets/      AssetsPage, assetGrid (columns by width) +
+                 components/ (AssetLightbox,
                  AssetPickerDialog, AssetSearchBar, BulkUploadDialog)
     dashboard/   FamilyGraphPanel/ (force graph), FanChartPanel,
                  PedigreePanel, pedigreeLayout, dashboardState,
                  useDashboardState
-    people/      PeopleListPage, PersonDetailPage, eventTypeConfig,
+    people/      PeopleListPage, peopleList (sorts and columns by
+                 width), PersonDetailPage, eventTypeConfig,
                  personPanels (desktop column layout rules),
                  components/ (CreatePersonDialog, EventEditorDialog,
                  RelationshipEditorDialog, RelationshipSection,
@@ -137,7 +140,9 @@ client/src/
                  layout/ (Sidebar, MobileNav, NavItems, TopBar, PageShell,
                  TopBarSlot: private to TopBar and PageShell)
     lib/         assets, avatarCrop, breakpoint (useBreakpoint), cn,
-                 names, navStatus, places, sexColors
+                 names, navStatus, places, sexColors, useContentWidth,
+                 virtualRows (virtualized lists whose layout changes
+                 with the width)
     store/       uiStore (Zustand, app-wide UI state), notebookSaves
                  (notebook text being saved or left by a failed save)
     ui/          shadcn/ui primitives (button, dialog, input, …)

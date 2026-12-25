@@ -43,12 +43,12 @@ src/
 | Path | Description |
 |:-----|:------------|
 | `/` | Dashboard — stats, Force Graph / Fan Chart / Pedigree |
-| `/people` | Virtualised searchable table of all people |
+| `/people` | Virtualised, searchable, sortable list of all people — a table; one card per person on phones |
 | `/people/:id` | Person detail — three resizable, collapsible columns on desktop; two and a Context drawer on tablet; tabs on phones |
 | `/stories` | Blog-style story feed |
 | `/stories/:id` | Story view + Milkdown Crepe editor |
 | `/map` | Interactive world map of geocoded event locations |
-| `/assets` | Universal asset gallery + orphan detection |
+| `/assets` | Universal asset gallery (2 columns on phones, 3 on tablets, 4–6 on desktop) + orphan detection |
 | `/import` | Redirects to Settings → Data (`/settings#data`), where the GEDCOM import is |
 | `/settings` | System status, auth, cache, Git state |
 | `/search` | Full-text search across people, stories, and places |

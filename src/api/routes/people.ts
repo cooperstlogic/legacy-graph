@@ -8,6 +8,7 @@ import { Person, PersonSchema, SlimPerson, toSlimPerson } from '../../schemas/Pe
 import { sliceTimeline, type TimelineItem, type PaginatedTimeline } from '../../core/TimelineSlicer';
 import { invalidateComputed } from '../../core/GraphLogic';
 import type { AppInstance } from '../types';
+import { parseSortField, sortPeople } from '../peopleSort';
 import { safeChildPath } from '../../core/safePath';
 import { removeAssetEntries, upsertAssetEntry, extractExifDate, reverseGeocodeExifGps } from '../../core/assetMetaUtils';
 import { storiesUsingAsset } from '../../core/assetRefs';
@@ -102,45 +103,33 @@ export async function peopleRoutes(server: FastifyInstance) {
             last_modified: string | undefined;
         }
 
-        const people: PersonListItem[] = [];
+        const visible: Array<{ person: SlimPerson; assets: string[]; assetCount: number }> = [];
         // A guest sees no private person, and no file linked to one (§6.14)
         const view = isGuest(request) ? guestPrivacyView(graphEngine) : null;
 
         graph.forEachNode((nodeId, attributes) => {
             if (attributes.type === 'person') {
                 if (view?.people.has(nodeId)) return;
-                const p = attributes.data as SlimPerson;
-                const assets = view ? visibleFiles(p.assets, view) : p.assets;
-                people.push({
-                    id: p.id,
-                    names: p.names,
-                    sex: p.sex,
-                    birthDate: p.events?.find(e => e.type === 'birth')?.date,
-                    deathDate: p.events?.find(e => e.type === 'death')?.date,
-                    tags: p.tags,
-                    assetCount: assets?.length || 0,
-                    primaryAsset: assets?.find(isImageFile),
-                    last_modified: p.last_modified
-                });
+                const person = attributes.data as SlimPerson;
+                const assets = (view ? visibleFiles(person.assets, view) : person.assets) ?? [];
+                visible.push({ person, assets, assetCount: assets.length });
             }
         });
 
-        const VALID_SORT_FIELDS = ['last_modified', 'birthDate', 'deathDate', 'assetCount'] as const;
-        type SortField = typeof VALID_SORT_FIELDS[number];
-        const validSortSet = new Set<string>(VALID_SORT_FIELDS);
-        const sortBy: SortField = (sort && validSortSet.has(sort)) ? sort as SortField : 'last_modified';
-        const sortOrder = (order === 'asc' || order === 'desc') ? (order === 'asc' ? 1 : -1) : -1;
-
-        people.sort((a, b) => {
-            const valA = a[sortBy] ?? '';
-            const valB = b[sortBy] ?? '';
-            if (valA < valB) return -1 * sortOrder;
-            if (valA > valB) return 1 * sortOrder;
-            return 0;
-        });
-
-        const totalCount = people.length;
-        const paginatedPeople = people.slice(offset, offset + limit);
+        const totalCount = visible.length;
+        const paginatedPeople = sortPeople(visible, parseSortField(sort), order === 'asc' ? 'asc' : 'desc')
+            .slice(offset, offset + limit)
+            .map(({ person: p, assets, assetCount }): PersonListItem => ({
+                id: p.id,
+                names: p.names,
+                sex: p.sex,
+                birthDate: p.events?.find(e => e.type === 'birth')?.date,
+                deathDate: p.events?.find(e => e.type === 'death')?.date,
+                tags: p.tags,
+                assetCount,
+                primaryAsset: assets.find(isImageFile),
+                last_modified: p.last_modified,
+            }));
 
         return {
             people: paginatedPeople,
