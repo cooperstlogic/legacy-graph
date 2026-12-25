@@ -171,11 +171,11 @@ export function AssetLightbox({
             onClick={onClose}
         >
             <div
-                className="bg-background flex h-full w-full flex-col overflow-clip pt-[env(safe-area-inset-top)] shadow-2xl md:h-[90%] md:max-w-5xl md:flex-row md:rounded-xl md:pt-0"
+                className="bg-background flex h-full w-full flex-col overflow-clip pt-[env(safe-area-inset-top)] shadow-2xl md:h-[calc((100dvh-var(--keyboard-inset,0px))*0.9)] md:max-w-5xl md:flex-row md:rounded-xl md:pt-0"
                 onClick={(e) => e.stopPropagation()}
             >
                 {/* The asset: above the metadata on phones, left of it from md up (SPECIFICATION.md §6.10) */}
-                <div data-testid="lightbox-asset" className="relative flex min-h-0 min-w-0 shrink-0 basis-[45%] items-center justify-center bg-black/90 md:shrink md:flex-1">
+                <div data-testid="lightbox-asset" className="relative flex min-h-0 min-w-0 h-[45%] shrink-0 items-center justify-center bg-black/90 md:h-auto md:shrink md:flex-1">
                     {type === 'pdf' ? (
                         <iframe
                             src={`/assets/${filename}`}

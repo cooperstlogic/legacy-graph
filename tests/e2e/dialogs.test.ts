@@ -489,9 +489,19 @@ test('the palette is anchored to the top on phones and centered from 768', async
 
 test('the lightbox stacks on phones and is side by side from 768, keeping what is typed', async ({ page }) => {
     await fakeApi(page);
+    // A tall photo, larger than any screen here
+    await page.route(url => url.pathname === `/assets/${PHOTO}`, route => route.fulfill({
+        contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="4000"><rect width="3000" height="4000" fill="teal"/></svg>',
+    }));
     await page.setViewportSize(PHONE);
     await page.goto('/assets');
     await openTile(page, PHOTO, 'View details');
+    const photoInside = async () => {
+        const [photo, pane] = [(await image.locator('img').boundingBox())!, (await image.boundingBox())!];
+        expect(Math.max(photo.height / pane.height, photo.width / pane.width), 'fills its pane').toBeGreaterThan(0.9);
+        expect(photo.y).toBeGreaterThanOrEqual(pane.y - 1);
+        expect(photo.y + photo.height).toBeLessThanOrEqual(pane.y + pane.height + 1);
+    };
     const image = page.getByTestId('lightbox-asset');
     const details = page.getByTestId('lightbox-details');
     const close = button(page, 'Close');
@@ -511,6 +521,7 @@ test('the lightbox stacks on phones and is side by side from 768, keeping what i
         expect(d.width).toBe(size.width);
         expect(d.y).toBeGreaterThanOrEqual(i.y + i.height - 1);
         expect(i.height).toBeGreaterThan(size.height * 0.25);
+        await photoInside();
         expect(Math.round(d.y + d.height)).toBe(size.height);
         await expect(close).toBeInViewport({ ratio: 1 });
         await expect(remove).toBeInViewport({ ratio: 1 });
@@ -526,6 +537,8 @@ test('the lightbox stacks on phones and is side by side from 768, keeping what i
         const { i, d } = await rects();
         expect(d.x).toBeGreaterThanOrEqual(i.x + i.width - 1);
         expect(d.width).toBe(288);
+        expect(Math.round(i.height)).toBe(Math.round(size.height * 0.9));
+        await photoInside();
         await expect(close).toBeInViewport({ ratio: 1 });
         await expect(description).toHaveValue('Typed about the photo');
     }
