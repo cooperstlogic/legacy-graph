@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, type MouseEvent } from 'react';
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, type MouseEvent } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { usePeople, useSearch } from '@/shared/api/hooks';
 import type { SlimPersonSummary } from '@/shared/api/people';
@@ -52,12 +52,14 @@ function TagList({ tags }: { tags: string[] }) {
     );
 }
 
-function NameLink({ id, name }: { id: string; name: string }) {
+function NameLink({ id, name, onFocusChange }: { id: string; name: string; onFocusChange: (focusedId: string | null) => void }) {
     return (
         <Link
             to="/people/$id"
             params={{ id }}
             title={name}
+            onFocus={() => onFocusChange(id)}
+            onBlur={() => onFocusChange(null)}
             className="block truncate rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
             {name}
@@ -148,6 +150,18 @@ export function PeopleListPage() {
         before: rowsOffset,
         overscan: 10,
     });
+
+    // Cards and table rows are different elements, so changing between them drops the focus:
+    // put it back on the person who had it
+    const focusedPerson = useRef<string | null>(null);
+    const setFocusedPerson = useCallback((id: string | null) => { focusedPerson.current = id; }, []);
+    const hasTable = grid !== null;
+    useLayoutEffect(() => {
+        if (!focusedPerson.current || document.activeElement !== document.body) return;
+        parentRef.current
+            ?.querySelector<HTMLElement>(`a[href="/people/${CSS.escape(focusedPerson.current)}"]`)
+            ?.focus({ preventScroll: true });
+    }, [hasTable]);
 
     const toggleSort = (field: SortField) => {
         if (sort === field) {
@@ -304,7 +318,7 @@ export function PeopleListPage() {
                                         sex={person.sex}
                                     />
                                     {grid ? <>
-                                        <NameLink id={person.id} name={displayName} />
+                                        <NameLink id={person.id} name={displayName} onFocusChange={setFocusedPerson} />
                                         <span className="text-sm text-muted-foreground font-mono truncate" title={person.birthDate}>
                                             {person.birthDate || '—'}
                                         </span>
@@ -319,7 +333,7 @@ export function PeopleListPage() {
                                         </>}
                                     </> : (
                                         <div className="min-w-0 flex-1">
-                                            <NameLink id={person.id} name={displayName} />
+                                            <NameLink id={person.id} name={displayName} onFocusChange={setFocusedPerson} />
                                             <p className="truncate text-xs text-muted-foreground">
                                                 {lifespan(person.birthDate, person.deathDate)}
                                             </p>

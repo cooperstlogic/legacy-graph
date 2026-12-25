@@ -88,7 +88,7 @@ function CommitRow({ commit, open, onToggle }: { commit: GitCommitSummary; open:
             >
                 <span className="font-mono text-xs text-muted-foreground shrink-0">{commit.hash}</span>{' '}
                 <span className="min-w-0 flex-1 truncate" title={commit.message}>{commit.message}</span>{' '}
-                <span className="hidden md:inline shrink-0 text-xs text-muted-foreground">
+                <span className="hidden md:block max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">
                     {commit.author} · {relativeTime(commit.timestamp)}
                     {files !== null && ` · ${files} ${files === 1 ? 'file' : 'files'}`}
                 </span>

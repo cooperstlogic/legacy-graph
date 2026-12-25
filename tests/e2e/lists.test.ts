@@ -331,6 +331,25 @@ test.describe('People', () => {
         await expect(row(page, 0)).toBeVisible();
     });
 
+    test('a focused name keeps the focus when the layout changes', async ({ page }) => {
+        await fakePeople(page);
+        await openPeople(page, DESKTOP);
+        await scrollPeople(page, 20);
+        const link = (i: number) => row(page, i).getByRole('link');
+        await link(22).focus();
+        for (const size of [PHONE, PHONE_TURNED, PHONE, DESKTOP]) {
+            await resize(page, size);
+            await expect(link(22)).toBeFocused();
+            expect(await topPerson(page), 'the list has not moved').toBe(20);
+        }
+        await page.keyboard.press('Tab');
+        await expect(link(23)).toBeFocused();
+        // Focus that has moved on isn't taken back
+        await button(page, 'Last edited').focus();
+        await resize(page, PHONE);
+        expect(await page.evaluate(() => document.activeElement?.closest('[data-index]') ?? null)).toBeNull();
+    });
+
     for (const [name, size] of [['phone', PHONE], ['tablet', TABLET], ['desktop', DESKTOP]] as const) {
         test(`the keyboard opens a person: their name is a link (${name})`, async ({ page }) => {
             await fakePeople(page);
@@ -449,6 +468,29 @@ test.describe('People', () => {
             await expect(page.locator('[data-mention-list]').getByRole('button')).toHaveText('Zebedee Fairweatherb. 1928');
             await page.goto('/search?q=zebedee');
             await expect(body(page).getByText('2 MAY 1928', { exact: true })).toBeVisible();
+        });
+
+        test(`a long written date leaves room for the name in the person pickers (${name})`, async ({ page }) => {
+            const found = { ...PEOPLE[1], names: [{ first: 'Theodosia', last: 'Fairweather' }] };
+            await page.route(url => url.pathname === '/api/search', route => route.fulfill({
+                json: { people: [found], stories: [], places: [], totalCounts: { people: 1, stories: 0, places: 0 } },
+            }));
+            await page.route(/\/api\/people\/N_list-7/, route => route.fulfill({ json: { ...PEOPLE[7], assets: [], events: [], timeline: [] } }));
+            await page.setViewportSize(size);
+            const expectWholeName = async (picker: Locator) => {
+                await picker.fill('theo');
+                const option = page.getByRole('dialog').getByRole('button', { name: /Theodosia Fairweather/ });
+                await expect(option).toContainText('b. 1901');
+                expect(await option.getByText('Theodosia Fairweather').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0);
+            };
+            await page.goto('/people/N_list-7');
+            await button(topBar(page), 'Add Event').click();
+            await page.getByRole('dialog').getByRole('button', { name: 'Birth', exact: true }).click();
+            await page.getByRole('option', { name: 'Marriage' }).click();
+            await expectWholeName(page.getByPlaceholder('Search people...'));
+            await page.goto('/people/N_list-7');
+            await button(page, 'Manage Relationships').click();
+            await expectWholeName(page.getByPlaceholder('Search people...'));
         });
 
         test(`empty and failed lists say so (${name})`, async ({ page }) => {

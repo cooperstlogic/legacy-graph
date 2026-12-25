@@ -5,6 +5,7 @@ import { useSearch } from '@/shared/api/hooks';
 import { peopleApi } from '@/shared/api/people';
 import { PersonChip } from '@/shared/components/PersonChip';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
+import { yearOf } from '@/shared/lib/dates';
 import { CreatePersonDialog } from '@/features/people/components/CreatePersonDialog';
 import { SmartDateInput, parseToISO } from '@/shared/components/SmartDateInput';
 import {
@@ -103,8 +104,8 @@ function PersonSearchCombobox({
                             >
                                 <CustomAvatar firstName={first} lastName={last} className="h-5 w-5 text-[9px]" sex={p.sex} />
                                 <span className="truncate flex-1">{displayName}</span>
-                                {!!p.birthDate && (
-                                    <span className="text-xs text-muted-foreground shrink-0">b. {p.birthDate}</span>
+                                {yearOf(p.birthDate) && (
+                                    <span className="text-xs text-muted-foreground shrink-0">b. {yearOf(p.birthDate)}</span>
                                 )}
                             </button>
                         );

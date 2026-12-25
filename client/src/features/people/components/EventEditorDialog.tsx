@@ -4,6 +4,7 @@ import { useSearch, useUploadEventMedia, useAssets, useDeleteGalleryAsset } from
 import { useSavePerson } from '../useSavePerson';
 import type { Place } from '@/shared/api/people';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
+import { yearOf } from '@/shared/lib/dates';
 import { SmartDateInput, parseToISO } from '@/shared/components/SmartDateInput';
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
 import type { PersonChipData } from '@/features/assets/components/AssetSearchBar';
@@ -120,8 +121,8 @@ function PersonSearchCombobox({
                             >
                                 <CustomAvatar firstName={first} lastName={last} className="h-5 w-5 text-[9px]" sex={p.sex} />
                                 <span className="truncate flex-1">{displayName}</span>
-                                {!!p.birthDate && (
-                                    <span className="text-xs text-muted-foreground shrink-0">b. {p.birthDate}</span>
+                                {yearOf(p.birthDate) && (
+                                    <span className="text-xs text-muted-foreground shrink-0">b. {yearOf(p.birthDate)}</span>
                                 )}
                             </button>
                         );
