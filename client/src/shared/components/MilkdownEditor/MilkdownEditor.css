@@ -183,7 +183,8 @@
   border: 1px solid color-mix(in srgb, var(--primary) 25%, transparent);
   border-radius: 9999px;
   padding: 0 7px;
-  white-space: nowrap;
+  /* Not nowrap: where spaces collapse, a browser types non-breaking ones, also after the chip */
+  white-space: pre;
   cursor: default;
   /* Fallback (name not yet cached): show raw @N_xxx dimmed */
   color: color-mix(in srgb, var(--primary) 55%, transparent);

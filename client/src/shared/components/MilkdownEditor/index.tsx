@@ -14,7 +14,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
 import { editorViewCtx, prosePluginsCtx } from "@milkdown/core";
 import { replaceAll } from "@milkdown/utils";
-import { Plugin, PluginKey, Selection } from "@milkdown/prose/state";
+import { Plugin, PluginKey, Selection, type EditorState } from "@milkdown/prose/state";
 import type { EditorView } from "@milkdown/prose/view";
 import { Decoration, DecorationSet } from "@milkdown/prose/view";
 import { createPortal } from "react-dom";
@@ -271,25 +271,52 @@ const mentionIdsIn = (markdown: string) =>
   new Set(Array.from(markdown.replace(/\\_/g, "_").matchAll(/@(N_[a-zA-Z0-9_-]+)/g), (m) => m[1]));
 
 type IsPerson = (id: string) => boolean;
+/** Where the mention ends that a composition started right after; null when there is none.
+ *  "starting" until the first composed change: only that tells where the composition is, as the
+ *  editor can still be unaware of a tap that just moved the cursor. */
+type ComposedAfterRef = React.MutableRefObject<number | "starting" | null>;
 
-function makeMentionSpacePlugin(isPerson: IsPerson, composedRef: React.MutableRefObject<boolean>): Plugin {
+/** The end of the known mention right before `pos`, if there is one: `pos` itself, or null. */
+function mentionEndAt(state: EditorState, pos: number, isPerson: IsPerson): number | null {
+  const $pos = state.doc.resolve(pos);
+  if (!$pos.parent.isTextblock) return null;
+  const before = $pos.parent.textBetween(Math.max(0, $pos.parentOffset - 200), $pos.parentOffset);
+  const mention = /@(N_[a-zA-Z0-9_-]+)$/.exec(before);
+  return mention && isPerson(mention[1]) ? pos : null;
+}
+
+function makeMentionSpacePlugin(isPerson: IsPerson, composedAfterRef: ComposedAfterRef): Plugin {
   return new Plugin({
+    // The place moves with the text
+    appendTransaction(transactions, oldState) {
+      const changes = transactions.filter((tr) => tr.docChanged);
+      if (composedAfterRef.current === "starting" && changes.length > 0) {
+        let start: number | null = null;
+        changes[0].mapping.maps[0].forEach((from) => { start ??= from; });
+        composedAfterRef.current = start === null ? null : mentionEndAt(oldState, start, isPerson);
+      }
+      for (const tr of changes) {
+        if (typeof composedAfterRef.current === "number") composedAfterRef.current = tr.mapping.map(composedAfterRef.current, -1);
+      }
+      return null;
+    },
     props: {
       handleTextInput(view, from, to, text) {
         // Changing the text during a composition (a phone's keyboard) garbles it: wait for its end
         if (view.composing || !/^[a-zA-Z0-9_-]/.test(text)) return false;
-        const $from = view.state.doc.resolve(from);
-        const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 200), $from.parentOffset);
-        const mention = /@(N_[a-zA-Z0-9_-]+)$/.exec(before);
-        if (!mention || !isPerson(mention[1])) return false;
+        if (mentionEndAt(view.state, from, isPerson) === null) return false;
         view.dispatch(view.state.tr.insertText(` ${text}`, from, to));
         return true;
       },
       handleDOMEvents: {
+        compositionstart() {
+          // Kept if the last one is still to be dealt with: words can follow each other quickly
+          composedAfterRef.current ??= "starting";
+          return false;
+        },
         compositionend(view) {
-          composedRef.current = true;
           // Once ProseMirror has taken in the composed text
-          setTimeout(() => { if (!view.isDestroyed) separateComposedText(view, isPerson, composedRef); }, 50);
+          setTimeout(() => { if (!view.isDestroyed) separateComposedText(view, composedAfterRef); }, 50);
           return false;
         },
       },
@@ -297,23 +324,19 @@ function makeMentionSpacePlugin(isPerson: IsPerson, composedRef: React.MutableRe
   });
 }
 
-/** Puts the missing space between a mention and text composed straight after it. */
-function separateComposedText(view: EditorView, isPerson: IsPerson, composedRef: React.MutableRefObject<boolean>) {
-  if (!composedRef.current || view.composing) return;
-  composedRef.current = false;
-  const { $from } = view.state.selection;
-  if (!$from.parent.isTextblock) return;
-  const text = $from.parent.textBetween(0, $from.parent.content.size, undefined, "\ufffc");
-  for (const match of text.matchAll(/@(N_[a-zA-Z0-9_-]+)/g)) {
-    const token = match[1];
-    const start = match.index + 1;
-    if ($from.parentOffset < start || $from.parentOffset > start + token.length || isPerson(token)) continue;
-    for (let length = token.length - 1; length > 2; length--) {
-      if (!isPerson(token.slice(0, length))) continue;
-      view.dispatch(view.state.tr.insertText(" ", $from.start() + start + length));
-      return;
-    }
-  }
+/** Puts the missing space between a mention and text composed straight after it, wherever the
+ *  cursor has gone since. */
+function separateComposedText(view: EditorView, composedAfterRef: ComposedAfterRef) {
+  const pos = composedAfterRef.current;
+  if (pos === null || view.composing) return;
+  composedAfterRef.current = null;
+  if (pos === "starting") return;
+  const { doc } = view.state;
+  if (pos >= doc.content.size) return;
+  const $pos = doc.resolve(pos);
+  if (!$pos.parent.isTextblock || $pos.parentOffset === $pos.parent.content.size) return;
+  if (!/^[a-zA-Z0-9_-]/.test(doc.textBetween(pos, pos + 1))) return;
+  view.dispatch(view.state.tr.insertText(" ", pos));
 }
 
 // ── Mention decoration plugin ────────────────────────────────────────────────
@@ -419,18 +442,19 @@ export function MilkdownEditor({
   /** People mentioned in the text the editor was given (others are in nameCacheRef). */
   const loadedMentionsRef = useRef<Set<string>>(new Set());
   const isPersonRef = useRef<IsPerson>((id) => nameCacheRef.current.has(id) || loadedMentionsRef.current.has(id));
-  /** Text was composed and not yet checked by separateComposedText. */
-  const composedRef = useRef(false);
+  /** Set until separateComposedText has checked the text composed there. */
+  const composedAfterRef: ComposedAfterRef = useRef(null);
   useImperativeHandle(ref, () => ({
     getMarkdown: () => {
       // A save can come right after a composition ends (tapping Save ends it)
-      crepeRef.current?.editor.action((ctx) => separateComposedText(ctx.get(editorViewCtx), isPersonRef.current, composedRef));
+      crepeRef.current?.editor.action((ctx) => separateComposedText(ctx.get(editorViewCtx), composedAfterRef));
       return crepeRef.current?.getMarkdown() ?? null;
     },
     flush: () => { crepeRef.current?.on((listener) => listener.flush()); },
     replaceText: (markdown) => {
       if (!crepeRef.current) return false;
       loadedMentionsRef.current = mentionIdsIn(markdown);
+      composedAfterRef.current = null;
       crepeRef.current.editor.action((ctx) => {
         const view = ctx.get(editorViewCtx);
         const cursor = view.state.selection.from;
@@ -531,7 +555,7 @@ export function MilkdownEditor({
     const imageDropPlugin = makeImageDropPlugin(onImageUploadRef);
     const afterPlugins: Plugin[] = [
       makeMentionBackspacePlugin(),
-      makeMentionSpacePlugin(isPersonRef.current, composedRef),
+      makeMentionSpacePlugin(isPersonRef.current, composedAfterRef),
       makeMentionDecorPlugin(nameCacheRef),
     ];
     if (enableMentions) afterPlugins.push(makeMentionPlugin(setMentionUIRef, mentionKeyDownRef));

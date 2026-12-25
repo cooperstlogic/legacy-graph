@@ -1264,18 +1264,104 @@ test.describe('story editor', () => {
 
     test("text composed after a mention, as phone keyboards do, isn't doubled or joined to it", async ({ page }) => {
         await fakeApi(page);
-        const server = await storyServer(page, `@${RELATIVES[0]}`);
-        await page.route(url => url.pathname === `/api/people/${RELATIVES[0]}went`, route => route.fulfill({ status: 404, json: { error: 'Not found' } }));
-        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        const mention = `@${RELATIVES[0]}`;
+        const server = await storyServer(page, mention);
         const editor = page.locator('[contenteditable="true"]');
-        await expect(editor.locator('[data-mention-label]')).toBeVisible();
-        await cursorAtEnd(editor.locator('p').first());
         const keyboard = await page.context().newCDPSession(page);
-        for (const text of ['w', 'we', 'wen', 'went']) await keyboard.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
-        await keyboard.send('Input.insertText', { text: 'went' });
-        await button(page, 'Save').click();
+        const compose = async (word: string, commit = word) => {
+            for (let n = 1; n <= word.length; n++) await keyboard.send('Input.imeSetComposition', { text: word.slice(0, n), selectionStart: n, selectionEnd: n });
+            await keyboard.send('Input.insertText', { text: commit });
+        };
+        const cases: Array<[string, () => Promise<void>, string]> = [
+            ['saved at once', () => compose('went'), `${mention} went`],
+            ['a space, then another word', async () => { await compose('went'); await page.keyboard.type(' '); await compose('home'); }, `${mention} went home`],
+            ['the space composed too', async () => { await compose('went', 'went '); await compose('home'); }, `${mention} went home`],
+            ['a full stop', async () => { await compose('went'); await page.keyboard.type('.'); }, `${mention} went.`],
+            ['a new line', async () => { await compose('went'); await page.keyboard.press('Enter'); await compose('Then'); }, `${mention} went\n\nThen`],
+            ['a space first', async () => { await page.keyboard.type(' '); await compose('went'); }, `${mention} went`],
+        ];
+        for (const [name, type, expected] of cases) {
+            server.content = mention;
+            await page.goto(`/stories/${STORY.id}?mode=edit`);
+            await expect(editor.locator('[data-mention-label]')).toBeVisible();
+            await cursorAtEnd(editor.locator('p').first());
+            await type();
+            await button(page, 'Save').click();
+            await expect(button(page, 'Edit Story')).toBeVisible();
+            expect(server.content.trim(), name).toBe(expected);
+        }
+    });
+
+    test('Discard does not wait for an upload, and Save leaves only with every photo in the text', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const editor = page.locator('[contenteditable="true"]');
+        let answer: (route: Route) => Promise<void> = () => new Promise(() => {});
+        let uploads = 0;
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}/media`, (route) => { uploads++; return answer(route); });
+        const start = async () => {
+            uploads = 0;
+            await page.goto(`/stories/${STORY.id}?mode=edit`);
+            await expect(editor).toHaveText(server.content.trim());
+            await editor.click();
+            await paste(editor);
+            await expect.poll(() => uploads).toBe(1);
+        };
+        // An upload that never answers: left by a link, and with an auto-save waiting behind it
+        await start();
+        await topBar(page).getByRole('link', { name: 'Back to Stories' }).click();
+        await button(page.getByRole('dialog', { name: 'Discard changes?' }), 'Discard').click();
+        await expect(page).toHaveURL(/\/stories$/);
+        await start();
+        await page.keyboard.type('Mine');
+        await expect(page.getByText('Saving…', { exact: true })).toBeVisible({ timeout: 8000 });
+        await discard(page);
         await expect(button(page, 'Edit Story')).toBeVisible();
-        expect(server.content.trim()).toBe(`@${RELATIVES[0]} went`);
+        await expect.poll(() => server.content.trim()).toBe('Old text');
+        await expect(page.getByText('Old text')).toBeVisible();
+        await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+
+        // Two photos, the second pasted while Save waits for the first
+        const finish: Array<() => void> = [];
+        answer = async (route) => {
+            await new Promise<void>((resolve) => { finish.push(resolve); });
+            const previous = `v${server.version}`;
+            server.version++;
+            return route.fulfill({
+                json: { ...STORY, content: server.content, _version: `v${server.version}`, metadata: { ...STORY.metadata, assets: [server.version % 2 ? PHOTO : OTHER_PHOTO] } },
+                headers: { ETag: `"v${server.version}"`, 'X-Previous-Version': `"${previous}"` },
+            });
+        };
+        await start();
+        await button(page, 'Save').click();
+        await paste(editor);
+        finish[0]();
+        await expect.poll(() => finish.length).toBe(2);
+        finish[1]();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        for (const photo of [PHOTO, OTHER_PHOTO]) expect(server.content).toContain(photo);
+
+        // One that fails: the text is saved, and the editor stays open to try again
+        server.content = 'Old text';
+        answer = async (route) => { await new Promise(resolve => setTimeout(resolve, 300)); return route.fulfill({ status: 500, json: { error: 'disk full' } }); };
+        await start();
+        await page.keyboard.type('Mine');
+        await button(page, 'Save').click();
+        await expect(page.locator('[data-sonner-toast]').first()).toContainText('Failed to upload photo');
+        await expect.poll(() => server.content).toContain('Mine');
+        await status(page, 'Saved');
+        await expect(editor).toBeVisible();
+    });
+
+    test('a photo whose new story cannot be created says so', async ({ page }) => {
+        await fakeApi(page);
+        await page.route(url => url.pathname === '/api/stories', route => route.request().method() === 'POST' ? route.fulfill({ status: 500, json: { error: 'disk full' } }) : route.fallback());
+        await page.goto('/stories/new');
+        await page.getByPlaceholder('Story title…').fill('A title');
+        const editor = page.locator('[contenteditable="true"]');
+        await editor.click();
+        await paste(editor);
+        await expect(page.locator('[data-sonner-toast]').first()).toContainText('Failed to upload photo');
     });
 
     test('leaving asks while a photo uploads and right after typing', async ({ page }) => {

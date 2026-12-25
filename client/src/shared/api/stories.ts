@@ -125,12 +125,13 @@ export const storiesApi = {
         }
     },
 
-    uploadMedia: async (id: string, file: File): Promise<FullStory> => {
+    uploadMedia: async (id: string, file: File, signal?: AbortSignal): Promise<FullStory> => {
         const formData = new FormData();
         formData.append('file', file);
         const response = await versionedFetch('story', id, `/api/stories/${encodeURIComponent(id)}/media`, {
             method: 'PUT',
             body: formData,
+            signal,
         });
         return response.json();
     },

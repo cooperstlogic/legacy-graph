@@ -323,8 +323,8 @@ export const useDeleteStoryMedia = () => {
 export const useUploadStoryMedia = () => {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: ({ id, file }: { id: string; file: File }) =>
-            storiesApi.uploadMedia(id, file),
+        mutationFn: ({ id, file, signal }: { id: string; file: File; signal?: AbortSignal }) =>
+            storiesApi.uploadMedia(id, file, signal),
         onSuccess: (_result, variables) => {
             queryClient.invalidateQueries({ queryKey: ['story', variables.id] });
         },

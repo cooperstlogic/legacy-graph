@@ -241,8 +241,10 @@ export function StoryDetailPage({ id }: { id: string }) {
         return typedRef.current;
     };
     /** Photos on their way into the text: unsaved work, though nothing is typed. Each settles once
-     *  the photo is in the text, or has failed. */
-    const uploadsRef = useRef(new Set<Promise<void>>());
+     *  the photo is in the text (true), or has failed. */
+    const uploadsRef = useRef(new Set<Promise<boolean>>());
+    /** Discard stops the uploads: other writes to the story wait for them. */
+    const stopUploadsRef = useRef(new AbortController());
     const [uploading, setUploading] = useState(0);
     /** The draft of a new story being created: a photo and a save share one. */
     const creatingRef = useRef<Promise<FullStory> | null>(null);
@@ -380,7 +382,12 @@ export function StoryDetailPage({ id }: { id: string }) {
         setIsSaving(true);
         try {
             // Save and Create leave the editor, so photos must be in the text first
-            if (navigateAfter) await Promise.all(uploadsRef.current);
+            const { signal } = stopUploadsRef.current;
+            while (navigateAfter && uploadsRef.current.size > 0) {
+                // With one missing, save the text but stay, so it can be added again
+                if ((await Promise.all(uploadsRef.current)).includes(false)) navigateAfter = false;
+            }
+            if (signal.aborted) return;
             await creatingRef.current?.catch(() => {});
             // `content` trails the editor by Milkdown's onChange debounce
             const latestContent = editorRef.current?.getMarkdown() ?? contentRef2.current;
@@ -489,6 +496,8 @@ export function StoryDetailPage({ id }: { id: string }) {
         // In the blocker case we call proceed() and the router takes the user to their
         // intended destination. In the toolbar case we navigate explicitly.
         const viaBlocker = blocker.status === 'blocked';
+        stopUploadsRef.current.abort();
+        stopUploadsRef.current = new AbortController();
 
         if (isNew) {
             // Delete the draft, also one still being created, then allow navigation
@@ -581,7 +590,7 @@ export function StoryDetailPage({ id }: { id: string }) {
 
     // ── Image upload handler ──────────────────────────────────────────────────
 
-    const uploadImage = async (file: File): Promise<string> => {
+    const uploadImage = async (file: File, signal: AbortSignal): Promise<string> => {
         let targetId: string;
 
         if (isNew) {
@@ -590,10 +599,6 @@ export function StoryDetailPage({ id }: { id: string }) {
                 targetId = silentlyCreatedIdRef.current;
             } else {
                 const currentFm = fmRef.current;
-                if (!currentFm.title.trim()) {
-                    toast.error('Add a title before uploading images');
-                    throw new Error('No title');
-                }
                 // Auto-create the story so we have an ID to attach media to
                 const isoDate = parseToISO(currentFm.date) || undefined;
                 const created = await createDraft({
@@ -611,19 +616,23 @@ export function StoryDetailPage({ id }: { id: string }) {
             targetId = id;
         }
 
-        try {
-            const updated = await uploadMedia.mutateAsync({ id: targetId, file });
-            return updated.metadata.assets[updated.metadata.assets.length - 1];
-        } catch (error) {
-            toastFailure('Failed to upload photo', error);
-            throw error;
-        }
+        const updated = await uploadMedia.mutateAsync({ id: targetId, file, signal });
+        return updated.metadata.assets[updated.metadata.assets.length - 1];
     };
 
     const handleImageUpload = (file: File): Promise<string> => {
-        const upload = uploadImage(file);
+        // A new story is created to attach the photo to, and that needs a title
+        if (isNew && !silentlyCreatedIdRef.current && !creatingRef.current && !fmRef.current.title.trim()) {
+            toast.error('Add a title before uploading images');
+            return Promise.reject(new Error('No title'));
+        }
+        const { signal } = stopUploadsRef.current;
+        const upload = uploadImage(file, signal);
         // Over once the editor, which waits for the name, has put the photo in: a moment later
-        const over = upload.then(() => {}, () => {}).then(() => new Promise<void>((resolve) => { setTimeout(resolve); }));
+        const over = upload.then(() => true, (error) => {
+            if (!signal.aborted) toastFailure('Failed to upload photo', error);
+            return false;
+        }).then((done) => new Promise<boolean>((resolve) => { setTimeout(() => resolve(done)); }));
         uploadsRef.current.add(over);
         setUploading((n) => n + 1);
         void over.then(() => {
@@ -734,8 +743,10 @@ export function StoryDetailPage({ id }: { id: string }) {
         : canEdit
             ? { label: 'Edit Story', icon: Pencil, onClick: () => navigate({ to: '/stories/$id', params: { id }, search: { mode: 'edit' } }) }
             : undefined;
+    // A save that waits for an upload can take long, and Discard stops the upload
+    const canDiscard = !isSaving || uploading > 0;
     const secondaryActions: PageAction[] = [
-        ...(isEditMode ? [{ label: 'Discard', icon: X, onClick: () => setShowDiscardConfirm(true), disabled: isSaving, footer: true }] : []),
+        ...(isEditMode ? [{ label: 'Discard', icon: X, onClick: () => setShowDiscardConfirm(true), disabled: !canDiscard, footer: true }] : []),
         ...(deleteAction ? [deleteAction] : []),
     ];
     const saveStatus = isEditMode ? (
@@ -889,7 +900,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                         <Button variant="ghost" onClick={keepEditing}>
                             Keep editing
                         </Button>
-                        <Button variant="destructive" onClick={handleDiscard} disabled={isSaving}>
+                        <Button variant="destructive" onClick={handleDiscard} disabled={!canDiscard}>
                             Discard
                         </Button>
                     </DialogFooter>
