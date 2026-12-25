@@ -366,7 +366,6 @@ export function MilkdownEditor({
     contentRef.current = content;
   }, [onChange, onImageUpload, content]);
   const suppressChangeRef = useRef(false);
-  const pendingReadonlyRestoreRef = useRef(false);
   const contentAppliedRef = useRef(false);
   const crepeReadyRef = useRef(false);
   // Track readOnly in a ref so content-apply helpers can access it without stale closures
@@ -410,22 +409,15 @@ export function MilkdownEditor({
   // ── Apply content safely (works in both readonly and editable modes) ─────────
 
   const applyContent = useCallback((crepe: Crepe, md: string) => {
-    const wasReadonly = readOnlyRef.current;
-    if (wasReadonly) {
-      crepe.setReadonly(false);
-      pendingReadonlyRestoreRef.current = true;
-    }
+    if (readOnlyRef.current) crepe.setReadonly(false);
     suppressChangeRef.current = true;
     const safeMd = md.replace(/&#x20;/g, ' ').replace(/\\_/g, '_');
     crepe.editor.action(replaceAll(safeMd));
-    // Safety fallback: clear flags if markdownUpdated never fires (e.g. content unchanged)
-    setTimeout(() => {
-      suppressChangeRef.current = false;
-      if (pendingReadonlyRestoreRef.current) {
-        pendingReadonlyRestoreRef.current = false;
-        crepe.setReadonly(true);
-      }
-    }, 50);
+    // Milkdown reports changes after a delay: have it report this one now, while it is known to
+    // be the loaded text and not something typed
+    crepe.on((listener) => listener.flush());
+    suppressChangeRef.current = false;
+    if (readOnlyRef.current) crepe.setReadonly(true);
   }, []);
 
   // ── Initialize Crepe on mount ─────────────────────────────────────────────
@@ -474,16 +466,10 @@ export function MilkdownEditor({
 
     // Register onChange listener
     crepe.on((listener) => {
-      listener.markdownUpdated((_, markdown) => {
-        if (suppressChangeRef.current) {
-          // Self-clear: the first markdownUpdated after replaceAll ends suppression
-          suppressChangeRef.current = false;
-          if (pendingReadonlyRestoreRef.current) {
-            pendingReadonlyRestoreRef.current = false;
-            crepe.setReadonly(true);
-          }
-          return;
-        }
+      listener.markdownUpdated((_, markdown, previous) => {
+        // The loaded text, or Milkdown tidying its own document (list labels) with the same
+        // text as a result: nothing was typed
+        if (suppressChangeRef.current || markdown === previous) return;
         onChangeRef.current(markdown);
       });
     });

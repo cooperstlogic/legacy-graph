@@ -51,7 +51,7 @@ export function PersonSearchCombobox({
     const people = ((searchResults?.people ?? []) as PersonResult[]).filter(
         (p) => !excludeIds.includes(p.id)
     );
-    const listRef = useDropdownInDialog<HTMLDivElement>(open && !!debouncedQuery && people.length > 0, people.length);
+    const listRef = useDropdownInDialog<HTMLDivElement>(open && !!debouncedQuery && people.length > 0, people.length, () => setOpen(false));
 
     const handleSelect = (p: PersonResult) => {
         onSelect(p.id, getDisplayName(p));

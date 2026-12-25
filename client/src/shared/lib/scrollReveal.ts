@@ -1,7 +1,10 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type RefObject } from 'react';
 
 /** Room left between what is shown and the edge of the part that scrolls. */
 const MARGIN = 4;
+
+/** What clips a list that drops down inside it: a dialog's body, the lightbox's details. */
+const CLIPPING = '[data-slot=dialog-body], [data-dropdown-scroller]';
 
 /** The nearest ancestor that scrolls up and down. */
 export function nearestScroller(el: Element | null): HTMLElement | null {
@@ -35,14 +38,28 @@ export function revealFocused(): void {
 
 /**
  * For a list that drops down from a field inside a dialog (or the asset lightbox): the part that
- * scrolls clips it, so it scrolls to show the list, keeping the field in view. Give the ref to the list, which must be
+ * scrolls clips it, so it scrolls to show the list, keeping the field in view. Escape closes the
+ * list first, and the dialog only when there is none. Give the ref to the list, which must be
  * inside the field's `relative` wrapper; `content` is what the list's height depends on.
  */
-export function useDropdownInDialog<T extends HTMLElement>(open: boolean, content: unknown): RefObject<T | null> {
+export function useDropdownInDialog<T extends HTMLElement>(open: boolean, content: unknown, close: () => void): RefObject<T | null> {
     const ref = useRef<T>(null);
+    const onEscape = useEffectEvent((event: KeyboardEvent) => {
+        if (event.key !== 'Escape' || !ref.current?.closest(CLIPPING)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+    });
+    useEffect(() => {
+        if (!open) return;
+        // On window, so it comes before the dialog's own listener on the document
+        const listener = (event: KeyboardEvent) => onEscape(event);
+        window.addEventListener('keydown', listener, true);
+        return () => window.removeEventListener('keydown', listener, true);
+    }, [open]);
     useLayoutEffect(() => {
         const list = ref.current;
-        if (!open || !list?.closest('[data-slot=dialog-body], [data-dropdown-scroller]')) return;
+        if (!open || !list?.closest(CLIPPING)) return;
         reveal(nearestScroller(list)!, { top: (list.parentElement ?? list).getBoundingClientRect().top, bottom: list.getBoundingClientRect().bottom });
     }, [open, content]);
     return ref;

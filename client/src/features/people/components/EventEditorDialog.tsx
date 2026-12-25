@@ -91,7 +91,7 @@ function PersonSearchCombobox({
     const people = (searchResults?.people ?? []) as Array<{ id: string; names?: Array<{ first?: string; given?: string; last?: string; surname?: string }>; birthDate?: string; sex?: string }>;
 
     const listOpen = showDropdown && !!debouncedQuery && people.length > 0;
-    const listRef = useDropdownInDialog<HTMLDivElement>(listOpen, people.length);
+    const listRef = useDropdownInDialog<HTMLDivElement>(listOpen, people.length, () => setShowDropdown(false));
 
     const handleSelect = (id: string, displayName?: string) => {
         onChange(id);
@@ -143,7 +143,7 @@ function PersonSearchCombobox({
 function EventTypeSelector({ value, onChange }: { value: EventType; onChange: (t: EventType) => void }) {
     const [open, setOpen] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
-    const listRef = useDropdownInDialog<HTMLDivElement>(open, null);
+    const listRef = useDropdownInDialog<HTMLDivElement>(open, null, () => setOpen(false));
     const meta = EVENT_META[value];
     const Icon = meta.icon;
 

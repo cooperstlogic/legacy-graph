@@ -224,8 +224,12 @@
     font-size: 1rem;
   }
 
-  .milkdown-crepe-wrapper .milkdown .ProseMirror :is(h6, code),
-  .milkdown-crepe-wrapper .milkdown :is(input, textarea) {
+  .milkdown-crepe-wrapper .milkdown .ProseMirror :is(h6, code) {
     font-size: 1rem;
+  }
+
+  /* Crepe's own rules for its link and caption fields are more specific */
+  .milkdown-crepe-wrapper .milkdown :is(input, textarea) {
+    font-size: 1rem !important;
   }
 }

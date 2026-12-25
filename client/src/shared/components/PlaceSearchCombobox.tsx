@@ -60,7 +60,7 @@ export function PlaceSearchCombobox({
         () => showDropdown && debouncedQuery.length >= 2 ? (places ?? []) : [],
         [showDropdown, debouncedQuery, places],
     );
-    const listRef = useDropdownInDialog<HTMLDivElement>(visiblePlaces.length > 0, visiblePlaces.length);
+    const listRef = useDropdownInDialog<HTMLDivElement>(visiblePlaces.length > 0, visiblePlaces.length, () => setShowDropdown(false));
 
     // Reset highlight when results change
     useEffect(() => {
@@ -137,7 +137,7 @@ export function PlaceSearchCombobox({
                 {visiblePlaces.length > 0 && (
                     <div
                         ref={listRef}
-                    data-dropdown
+                        data-dropdown
                         className={`absolute z-50 mt-1 bg-popover border border-border rounded-md shadow-lg max-h-48 overflow-auto ring-1 ring-border/50 ${dropdownClassName}`}
                     >
                         {visiblePlaces.map((place, i) => (

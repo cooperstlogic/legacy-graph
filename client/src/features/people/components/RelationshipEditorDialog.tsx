@@ -78,7 +78,7 @@ function PersonSearchCombobox({
 
     const showCreate = !!onCreateNew && !!debouncedQuery;
     const showDropdownPanel = showDropdown && debouncedQuery && (people.length > 0 || showCreate);
-    const listRef = useDropdownInDialog<HTMLDivElement>(!!showDropdownPanel, people.length);
+    const listRef = useDropdownInDialog<HTMLDivElement>(!!showDropdownPanel, people.length, () => setShowDropdown(false));
 
     return (
         <div className="relative">

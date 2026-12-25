@@ -17,13 +17,18 @@ export interface ViewportSizes {
     scale: number;
 }
 
-/** Pixels of the layout viewport's bottom that the keyboard covers; 0 while pinch-zoomed, when
- *  the visual viewport is small for another reason. */
-export function keyboardInset({ layoutHeight, height, offsetTop, scale }: ViewportSizes): number {
+/** The on-screen keyboard's height; 0 while pinch-zoomed, when the visual viewport is small for
+ *  another reason. */
+function keyboardHeight({ layoutHeight, height, scale }: ViewportSizes): number {
     if (scale > 1.01) return 0;
-    if (layoutHeight - height < SMALLEST_KEYBOARD_PX) return 0;
-    // Less than the keyboard's height once the browser has moved the page up to show a field
-    return Math.max(0, Math.round(layoutHeight - offsetTop - height));
+    const taken = layoutHeight - height;
+    return taken >= SMALLEST_KEYBOARD_PX ? taken : 0;
+}
+
+/** Pixels of the layout viewport's bottom that the keyboard covers: less than its height once
+ *  the browser has moved the page up to show a field. */
+export function keyboardInset(sizes: ViewportSizes): number {
+    return Math.max(0, Math.round(keyboardHeight(sizes) - sizes.offsetTop));
 }
 
 /** Keeps `--keyboard-inset` on <html> up to date. Used once, by the app's root. */
@@ -34,14 +39,15 @@ export function useKeyboardInset(): void {
         const root = document.documentElement;
         let last = 0;
         const update = () => {
-            const inset = keyboardInset({
+            const sizes: ViewportSizes = {
                 layoutHeight: Math.max(window.innerHeight, root.clientHeight),
                 height: viewport.height, offsetTop: viewport.offsetTop, scale: viewport.scale,
-            });
-            root.style.setProperty('--keyboard-inset', `${inset}px`);
-            // What scrolls has just become shorter
-            if (inset > last) revealFocused();
-            last = inset;
+            };
+            root.style.setProperty('--keyboard-inset', `${keyboardInset(sizes)}px`);
+            // Only when the keyboard opens or grows, not when the page is moved while it is open
+            const keyboard = keyboardHeight(sizes);
+            if (keyboard > last) revealFocused();
+            last = keyboard;
         };
         update();
         viewport.addEventListener('resize', update);

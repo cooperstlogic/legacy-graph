@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { SlimPersonSummary } from '@/shared/api/people';
 import { yearOf } from '@/shared/lib/dates';
 
@@ -19,6 +19,12 @@ function getDisplayName(person: SlimPersonSummary): string {
 export const MentionList = forwardRef<MentionListHandle, MentionListProps>(
     ({ items, command }, ref) => {
         const [selectedIndex, setSelectedIndex] = useState(0);
+        const listRef = useRef<HTMLDivElement>(null);
+
+        const moveTo = (index: number) => {
+            setSelectedIndex(index);
+            listRef.current?.children[index]?.scrollIntoView({ block: 'nearest' });
+        };
 
         // Reset selection when items change
         useEffect(() => {
@@ -35,11 +41,11 @@ export const MentionList = forwardRef<MentionListHandle, MentionListProps>(
         useImperativeHandle(ref, () => ({
             onKeyDown: ({ key }: KeyboardEvent) => {
                 if (key === 'ArrowUp') {
-                    setSelectedIndex((i) => (i + items.length - 1) % Math.max(items.length, 1));
+                    moveTo((selectedIndex + items.length - 1) % Math.max(items.length, 1));
                     return true;
                 }
                 if (key === 'ArrowDown') {
-                    setSelectedIndex((i) => (i + 1) % Math.max(items.length, 1));
+                    moveTo((selectedIndex + 1) % Math.max(items.length, 1));
                     return true;
                 }
                 if (key === 'Enter') {
@@ -63,6 +69,7 @@ export const MentionList = forwardRef<MentionListHandle, MentionListProps>(
 
         return (
             <div
+                ref={listRef}
                 data-mention-list
                 className="bg-popover border border-border rounded-md shadow-lg min-h-0 min-w-[200px] max-h-48 overflow-y-auto overscroll-contain"
             >

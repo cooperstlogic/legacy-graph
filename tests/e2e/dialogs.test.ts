@@ -490,6 +490,45 @@ test('the field being typed in stays in view when the keyboard opens', async ({ 
     expect(caret).toBeLessThanOrEqual((await footer(page).boundingBox())!.y);
 });
 
+test('moving the page with the keyboard open does not scroll back to the field', async ({ page }) => {
+    await fakeApi(page);
+    await page.setViewportSize(PHONE);
+    await editStory(page);
+    await cursorAtEnd(page.locator('[contenteditable="true"]').getByText('Line 3 of'));
+    await showKeyboard(page, 400, 1, 100);
+    const body = page.getByTestId('page-body');
+    await body.evaluate((e) => { e.scrollTop = 1500; });
+    await showKeyboard(page, 400, 1, 40);
+    expect(await body.evaluate(e => e.scrollTop)).toBe(1500);
+});
+
+test('Escape in an open list closes the list, not the dialog', async ({ page }) => {
+    await fakeApi(page);
+    await page.route(url => url.pathname === '/api/places/search', route => route.fulfill({ json: [{ name: 'Millbrook', lat: 1.5, lng: 2.5 }] }));
+    await page.setViewportSize(PHONE);
+    await openEvent(page);
+    const list = dialog(page).locator('[data-dropdown]');
+    await dialog(page).getByPlaceholder('Job title').fill('Typed');
+    await button(dialog(page), 'Occupation').click();
+    await expect(list).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(list).toHaveCount(0);
+    await expect(dialog(page).getByPlaceholder('Job title')).toHaveValue('Typed');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await gotoPerson(page, 'Profile');
+    await button(page, 'Manage Relationships').click();
+    await dialog(page).getByPlaceholder(/Search/).fill('Found');
+    await expect(list).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(list).toHaveCount(0);
+    await expect(dialog(page).getByPlaceholder(/Search/)).toHaveValue('Found');
+    // Typing opens it again
+    await dialog(page).getByPlaceholder(/Search/).press('x');
+    await expect(list).toBeVisible();
+});
+
 test('lists that open in a dialog can be seen: people to relate, and places', async ({ page }) => {
     await fakeApi(page);
     await page.route(url => url.pathname === `/api/people/${PERSON_ID}`, route => route.fulfill({ json: person(PERSON_ID, 'Ottilie', 'Dialogue') }));
@@ -714,6 +753,38 @@ test.describe('story editor', () => {
         expect(saved[0]).toContain('Line 59 of');
     });
 
+    test('opening a story to edit it changes and saves nothing until something is typed', async ({ page }) => {
+        await fakeApi(page);
+        const content = [
+            'Plain text with **bold** and a [link](https://example.com).', '* one\n* two\n  * nested', '- dash', '3. three\n4. four',
+            '- [ ] to do\n- [x] done', '| a | b |\n| - | - |\n| 1 | 2 |', '> A quote', `Met @${RELATIVES[0]} at the mill_house.`, `![](/assets/${PHOTO})`, '***', 'Hard  \nbreak',
+        ].join('\n\n');
+        const saved: string[] = [];
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}`, (route) => {
+            if (route.request().method() === 'PUT') saved.push(route.request().postDataJSON().content);
+            return route.fulfill({ json: { ...STORY, content } });
+        });
+        const editor = page.locator('[contenteditable="true"]');
+        for (const how of ['link', 'button']) {
+            await page.goto(`/stories/${STORY.id}${how === 'link' ? '?mode=edit' : ''}`);
+            if (how === 'button') {
+                await expect(page.getByText('Plain text with')).toBeVisible();
+                await button(page, 'Edit Story').click();
+            }
+            await expect(editor).toContainText('Plain text with');
+            await editor.getByText('Plain text with').click();
+            // Longer than the auto-save's 3 s
+            await page.waitForTimeout(3600);
+            await expect(page.getByText('Saved', { exact: true }), how).toBeVisible();
+            expect(saved, how).toEqual([]);
+        }
+        // The first thing typed counts, right after loading too
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await editor.getByText('Plain text with').click();
+        await page.keyboard.type('X');
+        await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
+    });
+
     test('turning the phone mid-edit keeps the text, the cursor and the scroll position', async ({ page }) => {
         await fakeApi(page);
         await page.route(url => url.pathname === `/api/stories/${STORY.id}`, route => route.request().method() === 'PUT' ? new Promise(() => {}) : route.fulfill({ json: STORY }));
@@ -794,6 +865,10 @@ test.describe('editing by touch', () => {
         await page.keyboard.type(' and the old weir with @Fou');
         await expect(list).toBeVisible();
         await inside(list);
+        // The arrow keys keep the chosen person in view
+        for (let i = 0; i < 7; i++) await page.keyboard.press('ArrowDown');
+        await expect(list.getByRole('button').nth(7)).toBeInViewport();
+        expect(await list.evaluate(e => e.getBoundingClientRect().bottom - e.lastElementChild!.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(-1);
         await list.getByRole('button').nth(1).tap();
         await expect(editor.locator('[data-mention-id="N_dlg-found-1"]')).toBeVisible();
         await expect(list).toHaveCount(0);
@@ -815,6 +890,16 @@ test.describe('editing by touch', () => {
         const toolbar = page.locator('.milkdown-toolbar[data-show="true"]');
         await expect(toolbar).toBeVisible();
         await inside(toolbar);
+        // The link field is at least 16 px too
+        await toolbar.locator('.toolbar-item').last().tap();
+        const link = page.getByPlaceholder('Paste link...');
+        await expect(link).toBeVisible();
+        expect(await smallFields(page)).toEqual([]);
+        await inside(link);
+        await page.keyboard.press('Escape');
+        // Another line: a double click on the same word again could count as a triple one
+        await editor.getByText('Line 13 of').dblclick({ position: { x: 10, y: 12 } });
+        await expect(toolbar).toBeVisible();
         await toolbar.locator('.toolbar-item').first().tap();
         await expect(editor.locator('strong')).toHaveText('Line');
     });
