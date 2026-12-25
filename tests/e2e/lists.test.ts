@@ -569,6 +569,32 @@ test.describe('Assets', () => {
         expect((await assetsInView(page))[0]).toBe(0);
     });
 
+    test('a new sort or filter also stays at the top when the gallery was at the top already', async ({ page }) => {
+        await fakeAssets(page);
+        for (const name of ['Size', 'Images']) {
+            await openAssets(page, PHONE);
+            // Visited once, so that the list is replaced at once (cached), never empty
+            await button(page, name).click();
+            await expect(body(page).locator('img').first()).toBeVisible();
+            await button(page, name === 'Size' ? 'Name' : 'All').click();
+            await settled(page);
+            // Its second row on top: that row's first picture is in the first row of 3
+            await body(page).evaluate((e) => {
+                const second = e.querySelector('[data-index="1"]')!;
+                e.scrollTop += second.getBoundingClientRect().top - e.getBoundingClientRect().top;
+            });
+            await settled(page);
+            expect((await assetsInView(page))[0]).toBe(2);
+            await resize(page, PHONE_TURNED);
+            expect((await assetsInView(page))[0]).toBe(0);
+            await button(page, name).click();
+            await expect(body(page).locator('img').first()).toBeVisible();
+            await settled(page);
+            await resize(page, PHONE);
+            expect((await assetsInView(page))[0], name).toBe(0);
+        }
+    });
+
     test('a sort or filter starts from the top, also when its files are there at once', async ({ page }) => {
         await fakeAssets(page);
         await openAssets(page, PHONE);

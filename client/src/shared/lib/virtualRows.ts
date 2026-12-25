@@ -20,6 +20,9 @@ export function nextAnchor(anchor: number, row: number, perRow: number): number 
 interface VirtualRowsOptions {
     /** The element that scrolls. Mounted for as long as the list's component is. */
     scrollRef: RefObject<HTMLElement | null>;
+    /** Names the list shown: its search, filter, sort and page. Another list starts at its top;
+     *  the same one loaded again keeps its place. */
+    listKey: string;
     itemCount: number;
     itemsPerRow?: number;
     /** Names the row layout. Heights measured in one layout are not used in another. */
@@ -38,7 +41,7 @@ interface VirtualRowsOptions {
  * estimated height change, every row is measured afresh and the item that was on top stays there.
  */
 export function useVirtualRows({
-    scrollRef, itemCount, itemsPerRow = 1, layout, estimateHeight, before = 0, overscan,
+    scrollRef, listKey, itemCount, itemsPerRow = 1, layout, estimateHeight, before = 0, overscan,
 }: VirtualRowsOptions) {
     const rowCount = Math.ceil(itemCount / itemsPerRow);
     const layoutKey = `${layout}/${itemsPerRow}`;
@@ -71,12 +74,15 @@ export function useVirtualRows({
         return () => scroller.removeEventListener('scroll', onScroll);
     }, [scrollRef, virtualizer, before, rowCount, itemsPerRow]);
 
-    // An emptied list is on its way to showing something else, from the top (a new sort or page)
+    // Not left to the scroll event: there is none when the list is at the top already
+    const shownList = useRef(listKey);
     useLayoutEffect(() => {
-        if (rowCount > 0) return;
+        if (shownList.current === listKey) return;
+        shownList.current = listKey;
         anchor.current = 0;
         restoring.current = null;
-    }, [rowCount]);
+        virtualizer.scrollToOffset(0);
+    }, [listKey, virtualizer]);
 
     const shown = useRef({ layoutKey, estimateHeight });
     useLayoutEffect(() => {

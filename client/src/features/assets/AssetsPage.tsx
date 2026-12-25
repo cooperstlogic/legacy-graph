@@ -196,11 +196,6 @@ export function AssetsPage() {
         return () => clearTimeout(t);
     }, [query]);
 
-    // Another sort or filter starts from the top, also when its files are there at once (cached)
-    useEffect(() => {
-        parentRef.current?.scrollTo({ top: 0 });
-    }, [debouncedQ, chips, typeFilter, sort, order, orphansOnly]);
-
     const queryParams: AssetsQueryParams = {
         q: debouncedQ || undefined,
         personIds: chips.length > 0 ? chips.map((c) => c.id) : undefined,
@@ -220,6 +215,7 @@ export function AssetsPage() {
     const columns = assetColumns(useBreakpoint(), gridWidth);
     const rowVirtualizer = useVirtualRows({
         scrollRef: parentRef,
+        listKey: JSON.stringify([queryParams, orphansOnly]),
         itemCount: filtered.length,
         itemsPerRow: columns,
         layout: 'grid',

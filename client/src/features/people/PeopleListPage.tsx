@@ -126,17 +126,13 @@ export function PeopleListPage() {
     const rowsOffset = grid ? HEADING_HEIGHT : 0;
     const rowVirtualizer = useVirtualRows({
         scrollRef: parentRef,
+        listKey: JSON.stringify([debouncedFilter, offset, sort, order]),
         itemCount: people.length,
         layout: grid ? 'table' : 'cards',
         estimateHeight: grid ? ROW_HEIGHT : CARD_HEIGHT,
         before: rowsOffset,
         overscan: 10,
     });
-
-    // Another page, order or search is another list: start at its top
-    useEffect(() => {
-        parentRef.current?.scrollTo({ top: 0 });
-    }, [offset, sort, order, debouncedFilter]);
 
     const toggleSort = (field: SortField) => {
         if (sort === field) {
@@ -211,7 +207,7 @@ export function PeopleListPage() {
                 />
             }
         >
-            <div ref={parentRef} className="min-h-0 flex-1 overflow-auto px-4 xl:px-6">
+            <div ref={parentRef} className="min-h-0 flex-1 overflow-auto px-4 xl:px-6 [scrollbar-gutter:stable]">
                 {grid && (
                     // Inside the scroller, so its columns line up with the rows' beside a scrollbar too
                     <div
