@@ -23,8 +23,8 @@ interface PanZoomOptions {
  * straight to the DOM while it changes, and to React's state once it stands still.
  *
  * Spread `handlers` on the panel (`containerRef`), mark the SVG with `data-pan-surface` (a gesture
- * starts there or on an open preview's backdrop, not on the buttons over it) and give its content group `transformGroupRef` and
- * `transform`. A click that ends a gesture reaches nothing in the panel.
+ * starts there or on an open preview's backdrop, not on the buttons over it) and give its content
+ * group `transformGroupRef` and `transform`. A click that ends a gesture reaches nothing in the panel.
  */
 export function usePanZoom({ minScale, maxScale, originBelowMiddle = 0, initialView, onViewChange, onUserMove }: PanZoomOptions) {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -104,10 +104,11 @@ export function usePanZoom({ minScale, maxScale, originBelowMiddle = 0, initialV
         return () => panel.removeEventListener('wheel', onWheel);
     }, [moveByUser, fromOrigin, minScale, maxScale]);
 
-    // The pointers that are down, by id, in the order they went down. The first two count.
-    const pointers = useRef(new Map<number, Point>());
+    // Where on screen the pointers are that are down, by id, in the order they went down. The
+    // first two count. (Not relative to the origin, which moves when the panel changes size.)
+    const pointers = useRef(new Map<number, { clientX: number; clientY: number }>());
     /** Where a single pointer went down, until it has moved far enough to be a drag. */
-    const pressedAt = useRef<Point | null>(null);
+    const pressedAt = useRef<{ clientX: number; clientY: number } | null>(null);
     const suppressClick = useRef(false);
 
     const startGesture = useCallback(() => {
@@ -130,10 +131,11 @@ export function usePanZoom({ minScale, maxScale, originBelowMiddle = 0, initialV
             suppressClick.current = false;
         }
         if (e.button !== 0 || !(e.target as Element).closest('[data-pan-surface]')) return;
-        pointers.current.set(e.pointerId, fromOrigin(e));
-        if (pointers.current.size === 1) pressedAt.current = fromOrigin(e);
+        const at = { clientX: e.clientX, clientY: e.clientY };
+        pointers.current.set(e.pointerId, at);
+        if (pointers.current.size === 1) pressedAt.current = at;
         else startGesture();
-    }, [fromOrigin, startGesture]);
+    }, [startGesture]);
 
     const onPointerEnd = useCallback((e: PointerEvent) => {
         if (!pointers.current.delete(e.pointerId) || pointers.current.size > 0) return; // the rest go on
@@ -147,20 +149,20 @@ export function usePanZoom({ minScale, maxScale, originBelowMiddle = 0, initialV
         if (!from) return;
         // A mouse button let go outside the panel before it was a drag
         if (e.pointerType === 'mouse' && e.buttons === 0) return onPointerEnd(e);
-        const to = fromOrigin(e);
+        const to = { clientX: e.clientX, clientY: e.clientY };
         if (pointers.current.size === 1) {
             const pressed = pressedAt.current;
             if (pressed) {
-                if (Math.abs(to.x - pressed.x) + Math.abs(to.y - pressed.y) <= DRAG_THRESHOLD) return;
+                if (Math.abs(to.clientX - pressed.clientX) + Math.abs(to.clientY - pressed.clientY) <= DRAG_THRESHOLD) return;
                 startGesture();
             }
             const { scale, pan } = viewRef.current;
-            moveByUser({ scale, pan: { x: pan.x + to.x - from.x, y: pan.y + to.y - from.y } });
+            moveByUser({ scale, pan: { x: pan.x + to.clientX - from.clientX, y: pan.y + to.clientY - from.clientY } });
         } else {
             const [first, second] = [...pointers.current.keys()];
-            const other = pointers.current.get(e.pointerId === first ? second : first)!;
+            const other = fromOrigin(pointers.current.get(e.pointerId === first ? second : first)!);
             if (e.pointerId === first || e.pointerId === second) {
-                moveByUser(pinch(viewRef.current, [from, other], [to, other], minScale, maxScale));
+                moveByUser(pinch(viewRef.current, [fromOrigin(from), other], [fromOrigin(to), other], minScale, maxScale));
             }
         }
         pointers.current.set(e.pointerId, to);

@@ -179,7 +179,7 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
     } = usePanZoom({ minScale: 0.2, maxScale: 5, originBelowMiddle: FAN_OFFSET_Y_FRAC, initialView, onViewChange });
 
     // Selected arc for preview popover
-    const [selectedArc, setSelectedArc] = useState<FanArc | null>(null);
+    const [selected, setSelectedArc] = useState<FanArc | null>(null);
     // Hovered arc — tracked via React state (not inline DOM mutation) for consistent rendering
     const [hoveredArcId, setHoveredArcId] = useState<string | null>(null);
 
@@ -205,6 +205,10 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
         return { rootNode: root, arcs: computed };
     }, [rootPersonId, nodes, links, maxGen, dims.width, dims.height]);
 
+    // As it is laid out now: the rings change with the panel's size
+    const selectedArc = selected && (arcs.find(a =>
+        a.slot.id === selected.slot.id && a.slot.generation === selected.slot.generation && a.slot.slotIndex === selected.slot.slotIndex) ?? null);
+
     // The whole fan in view: how it starts when no view was saved, and what Reset view shows
     const outerR = Math.max(BASE_R, ...arcs.map((a) => a.outerR));
     const fitScale = Math.min(1, (Math.min(dims.width, dims.height) * 0.45) / outerR);
@@ -217,6 +221,14 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
         setView({ scale: fitScale, pan: { x: 0, y: 0 } });
     }, [arcs, dims.measured, fitScale, untouched, setView]);
     useImperativeHandle(ref, () => ({ resetView: () => setView({ scale: fitScale, pan: { x: 0, y: 0 } }) }));
+    // Another focal person is shown from the start, like in the pedigree
+    const prevRootPersonId = useRef(rootPersonId);
+    useEffect(() => {
+        if (prevRootPersonId.current === rootPersonId) return;
+        prevRootPersonId.current = rootPersonId;
+        setSelectedArc(null);
+        setView({ scale: fitScale, pan: { x: 0, y: 0 } });
+    }, [rootPersonId, fitScale, setView]);
 
     // The rings' width follows the panel's size, and so does the fan's place in it: when the
     // panel changes, keep what was in the middle there. A chart that wasn't moved keeps its place.

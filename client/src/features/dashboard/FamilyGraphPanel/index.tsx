@@ -1285,7 +1285,8 @@ export function FamilyGraphPanel() {
                 className={cn('flex flex-col h-full', isFullscreen && 'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]')}
             >
                 {/* Canvas */}
-                <div ref={containerRef} className="relative flex-1 overflow-clip min-h-0 min-w-0">
+                {/* No gesture is the browser's here, also on what lies over the charts */}
+                <div ref={containerRef} className="relative flex-1 overflow-clip min-h-0 min-w-0" style={{ touchAction: 'none' }}>
                     {isLoading && (
                         <div className="absolute inset-0 flex items-center justify-center p-16">
                             <div className="w-full space-y-3">
@@ -1379,7 +1380,6 @@ export function FamilyGraphPanel() {
                                 visibility: dsState.vizMode === 'force' ? 'visible' : 'hidden',
                                 pointerEvents: dsState.vizMode === 'force' ? 'auto' : 'none',
                                 opacity: forceGraphReady ? 1 : 0,
-                                touchAction: 'none',
                             }}
                             // Capture: the library stops these events on the canvas
                             onTouchStartCapture={countTouches}

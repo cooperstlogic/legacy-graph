@@ -1,10 +1,10 @@
+import type { ViewState } from './panZoom';
+
 // Single localStorage key covering all three viz modes.
 const DS_KEY = 'dashboard-state-v1';
 
 // Legacy key — read once during migration from the force-only state shape.
 const LEGACY_FORCE_KEY = 'fg-state-v5';
-
-import type { ViewState } from './panZoom';
 
 export interface DashboardState {
     rootPersonId: string | null;

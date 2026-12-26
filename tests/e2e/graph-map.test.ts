@@ -87,7 +87,26 @@ const forceZoom = (page: Page) => page.evaluate(() => JSON.parse(localStorage.ge
 /** Waits until the force graph's layout and camera have stopped; returns its zoom and centre. */
 async function forceStill(page: Page) {
     let last = '';
-    await expect.poll(async () => { const was = last; last = JSON.stringify(await forceZoom(page)); return last !== 'null' && last === was; }, { timeout: 20_000, intervals: [600] }).toBe(true);
+    const read = () => page.evaluate(() => { const { zoom, positions } = JSON.parse(localStorage.getItem('dashboard-state-v1')!); return zoom && JSON.stringify({ zoom, positions }); });
+    await expect.poll(async () => { const was = last; last = await read(); return !!last && last === was; }, { timeout: 20_000, intervals: [600] }).toBe(true);
+    return (await forceZoom(page))!;
+}
+
+/** Finds person 5 in the force graph, which brings them to the middle; returns the zoom and centre. */
+async function bringToMiddle(page: Page) {
+    const find = page.getByPlaceholder('Find person…');
+    // Again if they weren't in the middle in the end: people move while the graph is laid out
+    await expect(async () => {
+        await page.getByTitle('Reset view').click();
+        await expect.poll(async () => (await forceZoom(page))?.k ?? 9).toBeLessThan(2.7);
+        await find.fill('Number5');
+        await page.getByTestId('find-person-results').getByRole('button').first().click();
+        await find.blur();
+        await expect.poll(async () => (await forceZoom(page))!.k).toBeCloseTo(2.8, 3);
+        const { cy } = await forceStill(page);
+        const y = await page.evaluate(person => JSON.parse(localStorage.getItem('dashboard-state-v1')!).positions[person].y as number, id(5));
+        expect(Math.abs(cy - y)).toBeLessThan(1);
+    }).toPass({ timeout: 40_000 });
     return (await forceZoom(page))!;
 }
 
@@ -294,18 +313,7 @@ test.describe('Touch', () => {
         await fakeApi(page);
         await openGraph(page, PHONE, 'force');
         await expect(chart(page, 'force')).toBeVisible();
-        // Finding someone brings them to the middle
-        const find = toolbar(page).getByPlaceholder('Find person…');
-        const bringToMiddle = async () => {
-            await page.getByTitle('Reset view').click();
-            await expect.poll(async () => (await forceZoom(page))?.k ?? 9).toBeLessThan(2.7);
-            await find.fill('Number5');
-            await page.getByTestId('find-person-results').getByRole('button').first().click();
-            await find.blur();
-            await expect.poll(async () => (await forceZoom(page))!.k).toBeCloseTo(2.8, 3);
-            return forceStill(page);
-        };
-        const start = await bringToMiddle();
+        const start = await bringToMiddle(page);
         const middle = async () => { const b = (await chart(page, 'force').boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
         const at = await middle();
         const touch = await fingers(page);
@@ -328,7 +336,7 @@ test.describe('Touch', () => {
         await forceStill(page);
         await expect(preview(page)).toHaveCount(0);
 
-        await bringToMiddle();
+        await bringToMiddle(page);
         await touch.twoFingerTap({ x: at.x - 120, y: at.y + 150 }, at);
         await page.waitForTimeout(300);
         await expect(preview(page)).toHaveCount(0);
@@ -341,6 +349,99 @@ test.describe('Touch', () => {
         const now = await middle();
         await expect.poll(async () => Math.abs((await popover.boundingBox())!.x - now.x)).toBeLessThan(40);
     });
+});
+
+test.describe('Touch', () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: PHONE });
+
+    for (const mode of ['force', 'fan', 'pedigree'] as const) {
+        test(`${mode}: pinching with a preview open doesn't zoom the page`, async ({ page }) => {
+            await fakeApi(page);
+            await openGraph(page, PHONE, mode);
+            const touch = await fingers(page);
+            if (mode === 'force') {
+                await bringToMiddle(page);
+                await touch.tap(await centreOf(page.locator('canvas').first()));
+            } else {
+                await touch.tap(await centreOf(mode === 'fan' ? chart(page, 'fan').locator('[data-arc-id="1:0"]') : card(page, 1)));
+            }
+            await expect(preview(page)).toBeVisible();
+            await touch.pinch({ x: 195, y: 350 }, 80, 240);
+            await page.waitForTimeout(300);
+            expect(await page.evaluate(() => visualViewport!.scale)).toBe(1);
+        });
+    }
+});
+
+test('force: the wheel zooms the graph under the open legend', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, { width: 1280, height: 800 }, 'force');
+    const before = await forceStill(page);
+    const at = await centreOf(page.getByText('Parent–child', { exact: true }));
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.wheel(0, -200);
+    await expect.poll(async () => (await forceZoom(page))!.k).toBeGreaterThan(before.k);
+});
+
+test('fan: another focal person is shown from the start position', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, { width: 1280, height: 800 }, 'fan');
+    await expect(chart(page, 'fan').locator('[data-arc-id="1:0"]')).toBeVisible();
+    const start = await view(page, 'fan');
+    await page.mouse.move(300, 700);
+    await page.mouse.down();
+    await page.mouse.move(420, 640, { steps: 5 });
+    await page.mouse.up();
+    expect((await view(page, 'fan')).x).toBeCloseTo(start.x + 120, 0);
+    await picker(page).click();
+    await page.getByRole('banner').getByRole('button', { name: 'Person Number3 ' }).click();
+    await expect(picker(page)).toHaveValue(label(3));
+    const now = await view(page, 'fan');
+    expect({ x: now.x, y: now.y }).toEqual({ x: start.x, y: start.y });
+});
+
+test('fan: an open preview stays at its person when the window changes', async ({ page }) => {
+    await fakeApi(page);
+    const low = { width: 1280, height: 480 };
+    await openGraph(page, low, 'fan');
+    const arc = chart(page, 'fan').locator('[data-arc-id="1:0"]');
+    const place = async () => {
+        await preview(page).evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
+        const { x, y } = (await preview(page).boundingBox())!;
+        return { x: Math.round(x), y: Math.round(y) };
+    };
+    // Where it belongs in the low window
+    await view(page, 'fan');
+    await arc.click();
+    await expect(preview(page)).toBeVisible();
+    const right = await place();
+    await page.mouse.click(300, 440);
+    await expect(preview(page)).toHaveCount(0);
+
+    // Opened in a high one, at the same zoom
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await view(page, 'fan');
+    await arc.click();
+    await expect(preview(page)).toBeVisible();
+    expect(await place()).not.toEqual(right);
+    await page.setViewportSize(low);
+    await expect.poll(place).toEqual(right);
+});
+
+test('a chart that changes size during a drag goes on from where it is', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, { width: 1280, height: 800 }, 'pedigree');
+    await expect(card(page, 1)).toBeVisible();
+    await page.mouse.move(600, 700);
+    await page.mouse.down();
+    await page.mouse.move(640, 700, { steps: 4 });
+    const before = await view(page, 'pedigree');
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await expect.poll(async () => (await view(page, 'pedigree')).y).toBe(before.y - 50);
+    await page.mouse.move(650, 700);
+    const after = await view(page, 'pedigree');
+    expect({ x: after.x, y: after.y }).toEqual({ x: before.x + 10, y: before.y - 50 });
+    await page.mouse.up();
 });
 
 for (const mode of ['fan', 'pedigree'] as const) {
