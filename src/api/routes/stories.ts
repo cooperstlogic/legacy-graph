@@ -1,4 +1,4 @@
-import { FastifyInstance, type FastifyRequest } from 'fastify';
+import { FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { nanoid } from 'nanoid';
 import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
@@ -122,6 +122,7 @@ function parseStory(id: string, raw: string, version: string): FullStory & { _ve
 }
 
 const INVALID_CREATE_KEY = { error: 'create_key must be 16 to 100 letters, digits, - or _', code: 'VALIDATION_ERROR' } as const;
+const INVALID_CONTENT = { error: 'content must be a string', code: 'VALIDATION_ERROR' } as const;
 const STORY_NOT_FOUND = { error: 'Story not found', code: 'STORY_NOT_FOUND' } as const;
 
 /** A `create_key`: made by the client, once per new story. */
@@ -160,6 +161,16 @@ function makePersonNameResolver(
         const n = slim.names[0];
         return [n.first, n.last].filter(Boolean).join(' ') || personId;
     };
+}
+
+/** Answers for a story that wasn't written: refused (`400`), or failed while writing it, so some of
+ *  it can be on the disk (`500`): the client must be able to tell the two apart (§5.5). */
+function writeFailed(request: FastifyRequest, reply: FastifyReply, error: unknown) {
+    if (error instanceof ZodError) {
+        return reply.status(400).send({ error: 'Invalid story data', code: 'VALIDATION_ERROR', details: error.message });
+    }
+    request.log.error({ err: error }, 'Writing a story failed');
+    return reply.status(500).send({ error: 'The story could not be written', code: 'WRITE_FAILED' });
 }
 
 export async function storiesRoutes(server: FastifyInstance) {
@@ -351,6 +362,7 @@ export async function storiesRoutes(server: FastifyInstance) {
         if (!body.title || typeof body.title !== 'string' || body.title.trim() === '') {
             return reply.status(400).send({ error: 'title is required', code: 'VALIDATION_ERROR' });
         }
+        if (body.content !== undefined && typeof body.content !== 'string') return reply.status(400).send(INVALID_CONTENT);
 
         const createKey = body.create_key;
         if (createKey !== undefined && (typeof createKey !== 'string' || !CREATE_KEY.test(createKey))) {
@@ -411,11 +423,7 @@ export async function storiesRoutes(server: FastifyInstance) {
                 return reply.status(200).send(parseStory(existingId, file.content, file.version));
             });
         } catch (error: unknown) {
-            if (error instanceof ZodError) {
-                return reply.status(400).send({ error: 'Invalid story data', code: 'VALIDATION_ERROR', details: error.message });
-            }
-            request.log.error({ err: error }, 'Creating a story failed');
-            return reply.status(500).send({ error: 'The story could not be written', code: 'WRITE_FAILED' });
+            return writeFailed(request, reply, error);
         }
     });
 
@@ -441,6 +449,7 @@ export async function storiesRoutes(server: FastifyInstance) {
         const filePath = safeChildPath(storiesDir, `${id}.md`);
         if (!filePath) return reply.status(404).send(STORY_NOT_FOUND);
 
+        if (body.content !== undefined && typeof body.content !== 'string') return reply.status(400).send(INVALID_CONTENT);
         // Validate and normalize title if provided
         if (body.title !== undefined) {
             const trimmed = body.title.trim();
@@ -501,7 +510,7 @@ export async function storiesRoutes(server: FastifyInstance) {
                 setVersionHeaders(reply, story._version, file.version);
                 return reply.status(200).send(story);
             } catch (error: unknown) {
-                return reply.status(400).send({ error: 'Invalid story data', code: 'VALIDATION_ERROR', details: error instanceof Error ? error.message : String(error) });
+                return writeFailed(request, reply, error);
             }
         });
     });

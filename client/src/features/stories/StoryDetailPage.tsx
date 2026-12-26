@@ -147,12 +147,18 @@ export function StoryDetailPage({ id }: { id: string }) {
             // Milkdown serializes images as ![caption](/assets/filename).
             const escapedFilename = filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const imagePattern = new RegExp(`!\\[[^\\]]*\\]\\(/assets/${escapedFilename}\\)\\n?`, 'g');
-            const cleaned = contentRef2.current.replace(imagePattern, '').replace(/\n{3,}/g, '\n\n').trim();
-            if (cleaned !== contentRef2.current) {
-                setContent(cleaned);
-                setIsDirty(true);
-                setEditorResetKey((k) => k + 1);
-                await saveText(id, { content: cleaned });
+            // A Discard or Delete that took the text with it leaves nothing to clean or save
+            if (!await stoppedRef.current) {
+                // `content` trails the editor by Milkdown's onChange debounce
+                const text = editorRef.current?.getMarkdown() ?? contentRef2.current;
+                const without = text.replace(imagePattern, '');
+                if (without !== text) {
+                    const cleaned = without.replace(/\n{3,}/g, '\n\n').trim();
+                    setContent(cleaned);
+                    setIsDirty(true);
+                    setEditorResetKey((k) => k + 1);
+                    await saveText(id, { content: cleaned }, stopWritesRef.current.signal);
+                }
             }
             toast.success(storyMediaToast(permanent, result));
         } catch (error) {
@@ -278,32 +284,45 @@ export function StoryDetailPage({ id }: { id: string }) {
      *  the story wait for, and nothing typed or added meanwhile is saved, which could bring back
      *  what it takes away. */
     const stopWritesRef = useRef(new AbortController());
-    const stopWrites = () => {
+    /** While one runs: whether it was done in the end. */
+    const stoppedRef = useRef<Promise<boolean> | null>(null);
+    /** Photos it stopped or refused: false for each that is not in the text. */
+    const stoppedPhotosRef = useRef<Array<Promise<boolean>>>([]);
+    /** Runs a Discard or Delete, which says whether it was done, with other writes stopped. When it
+     *  wasn't, auto-save saves what was typed meanwhile, and a photo it cost is said to be missing. */
+    const withWritesStopped = async (run: () => Promise<boolean>) => {
         if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+        stoppedPhotosRef.current = [...uploadsRef.current];
         stopWritesRef.current.abort();
-    };
-    /** Lets writes go on. What was not saved meanwhile is saved by auto-save. */
-    const allowWrites = () => {
+        const running = run().catch((error) => { console.error(error); return false; });
+        stoppedRef.current = running;
+        const done = await running;
+        stoppedRef.current = null;
         stopWritesRef.current = new AbortController();
         setAutoSaveRetry((n) => n + 1);
+        if (!done && (await Promise.all(stoppedPhotosRef.current)).includes(false)) {
+            toast.error('Photo not added. Please add it again.');
+        }
     };
 
     const handleDelete = async () => {
         leavingRef.current = true;
         setShowDeleteConfirm(false);
-        stopWrites();
-        try {
-            await deleteStory.mutateAsync(id);
-        } catch (error) {
-            toastFailure('Failed to delete story', error);
-            allowWrites();
-            return;
-        }
-        toast.success('Story deleted');
-        allowNavigationRef.current = true;
-        await navigate({ to: '/stories' });
-        // Not before the page is gone, which would ask for it again. Going back must not show it
-        queryClient.removeQueries({ queryKey: ['story', id] });
+        await withWritesStopped(async () => {
+            try {
+                await deleteStory.mutateAsync(id);
+            } catch (error) {
+                leavingRef.current = false;
+                toastFailure('Failed to delete story', error);
+                return false;
+            }
+            toast.success('Story deleted');
+            allowNavigationRef.current = true;
+            await navigate({ to: '/stories' });
+            // Not before the page is gone, which would ask for it again. Going back must not show it
+            queryClient.removeQueries({ queryKey: ['story', id] });
+            return true;
+        });
     };
 
     const [uploading, setUploading] = useState(0);
@@ -602,15 +621,11 @@ export function StoryDetailPage({ id }: { id: string }) {
     const handleDiscard = async () => {
         leavingRef.current = true;
         setShowDiscardConfirm(false);
-        stopWrites();
-        try {
-            await discardChanges();
-        } finally {
-            allowWrites();
-        }
+        await withWritesStopped(discardChanges);
     };
 
-    const discardChanges = async () => {
+    /** False when it could not be done, and the editor stays as it is. */
+    const discardChanges = async (): Promise<boolean> => {
         // Was navigation blocked by the router, or was this triggered by the toolbar?
         // In the blocker case we call proceed() and the router takes the user to their
         // intended destination. In the toolbar case we navigate explicitly.
@@ -629,7 +644,8 @@ export function StoryDetailPage({ id }: { id: string }) {
                     leavingRef.current = false;
                     if (viaBlocker) blocker.reset?.();
                     toastFailure('Failed to discard changes', error);
-                    return;
+                    if (mayHaveArrived(error)) setIsDirty(true);
+                    return false;
                 } finally {
                     setIsSaving(false);
                 }
@@ -688,13 +704,15 @@ export function StoryDetailPage({ id }: { id: string }) {
                             allowNavigationRef.current = true;
                             navigate({ to: '/stories' });
                         }
-                        return;
+                        return true;
                     } else if (editBase.get() !== snap.version || unansweredRef.current.some((sent) => sent !== revert)) {
                         // The server has auto-saved edits, or may have, and still does: keep showing them
                         leavingRef.current = false;
                         if (viaBlocker) blocker.reset?.();
                         toastFailure('Failed to discard changes', error);
-                        return;
+                        // Done all the same, it took away what the editor shows: save that again
+                        if (mayHaveArrived(error)) setIsDirty(true);
+                        return false;
                     }
                     // Otherwise nothing was saved since editing started: there is nothing to revert
                 } finally {
@@ -713,6 +731,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 navigate({ to: '/stories/$id', params: { id }, search: {} });
             }
         }
+        return true;
     };
 
     // ── Image upload handler ──────────────────────────────────────────────────
@@ -755,7 +774,10 @@ export function StoryDetailPage({ id }: { id: string }) {
             return Promise.reject(new Error('No title'));
         }
         const { signal } = stopWritesRef.current;
-        if (signal.aborted) return Promise.reject(new Error('Being discarded'));
+        if (signal.aborted) {
+            stoppedPhotosRef.current.push(Promise.resolve(false));
+            return Promise.reject(new DOMException('Being discarded or deleted', 'AbortError'));
+        }
         const upload = uploadImage(file, signal);
         // Over once the editor, which waits for the name, has put the photo in: a moment later
         const over = upload.then(() => true, (error) => {

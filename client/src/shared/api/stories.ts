@@ -114,8 +114,11 @@ export const storiesApi = {
         return response.json();
     },
 
+    /** Done too when it is gone already, such as by an earlier try whose answer was lost. */
     deleteStory: (id: string) =>
-        apiFetch<void>(`/stories/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+        apiFetch<void>(`/stories/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch((error) => {
+            if (!(error instanceof ApiError && error.status === 404)) throw error;
+        }),
 
     /** Deletes the story made with `createKey`, if there is one: for when its id may not be known. */
     deleteCreated: (createKey: string) =>

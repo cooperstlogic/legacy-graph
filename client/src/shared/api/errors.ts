@@ -18,9 +18,10 @@ export class ApiError extends Error {
 }
 
 /** Whether a failed write can have been done all the same: no answer came, or one that says only
- *  that something went wrong (5xx), from the server or from something in front of it. */
+ *  that something went wrong (5xx), from the server or from something in front of it. Not while
+ *  the server is starting, when it does nothing yet. */
 export function mayHaveArrived(error: unknown): boolean {
-    return !(error instanceof ApiError) || error.status >= 500;
+    return !(error instanceof ApiError) || (error.status >= 500 && error.code !== 'HYDRATION_IN_PROGRESS');
 }
 
 /** Why a request failed, for a message. A browser's own text for one that met no server

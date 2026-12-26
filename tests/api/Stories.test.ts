@@ -123,6 +123,20 @@ describe('Stories API', () => {
 
     // ── Creating is safe to repeat (§5.5) ────────────────────────────────────
 
+    it('refuses a text that is not a string', async () => {
+        const { body: { id } } = await request.post('/api/stories').send({ title: 'Test Text', content: 'One' }).expect(201);
+        for (const content of [5, {}, null]) {
+            const sent = JSON.stringify(content);
+            for (const res of [
+                await request.post('/api/stories').send({ title: 'Test Text', content }),
+                await request.put(`/api/stories/${id}`).send({ content }),
+            ]) {
+                expect(res.status, sent).toBe(400);
+                expect(res.body.code, sent).toBe('VALIDATION_ERROR');
+            }
+        }
+    });
+
     describe('POST /api/stories with a create_key', () => {
         const KEY = 'test-key-0123456789abcdef';
         const testFiles = () => fs.readdirSync(STORIES_DIR).filter(f => f.startsWith('test-'));
@@ -165,6 +179,14 @@ describe('Stories API', () => {
                 const { body } = await request.post('/api/stories').send({ title: 'Test Full', content: 'One two three', create_key: KEY }).expect(201);
                 expect(body.content).toBe('One two three');
                 expect(testFiles()).toHaveLength(1);
+            });
+
+            it('says that an edit may have been written, not that it was refused', async () => {
+                const { body: { id } } = await request.post('/api/stories').send({ title: 'Test Full', content: 'One' }).expect(201);
+                fillDisk((text) => text);
+                const failed = await request.put(`/api/stories/${id}`).send({ content: 'One two' }).expect(500);
+                expect(failed.body.code).toBe('WRITE_FAILED');
+                expect(JSON.stringify(failed.body)).not.toContain(TEST_DATA_DIR);
             });
 
             it('leaves nothing without a key either', async () => {

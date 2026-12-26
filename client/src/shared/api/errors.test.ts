@@ -14,9 +14,10 @@ describe('failureReason', () => {
 });
 
 describe('mayHaveArrived', () => {
-    it('is true only when the server itself gave no answer', () => {
+    it('is true unless the server says that it did nothing', () => {
         expect(mayHaveArrived(new TypeError('Failed to fetch'))).toBe(true);
         for (const status of [500, 502, 503, 504, 524]) expect(mayHaveArrived(new ApiError(status, '', undefined)), `${status}`).toBe(true);
+        expect(mayHaveArrived(new ApiError(503, '', { code: 'HYDRATION_IN_PROGRESS' }))).toBe(false);
         for (const status of [400, 401, 403, 404, 409, 413, 429]) expect(mayHaveArrived(new ApiError(status, '', {})), `${status}`).toBe(false);
     });
 });
