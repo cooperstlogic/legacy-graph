@@ -1,3 +1,5 @@
+import { ChartLegend } from '../ChartLegend';
+
 function LegendRow({ color, label }: { color: string; label: string }) {
     return (
         <div className="flex items-center gap-1.5">
@@ -7,10 +9,9 @@ function LegendRow({ color, label }: { color: string; label: string }) {
     );
 }
 
-export function GraphLegend() {
+export function GraphLegend({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
     return (
-        <div className="absolute bottom-3 right-3 rounded-lg border border-border bg-card/90 backdrop-blur-sm px-3 py-2 text-xs space-y-1.5 pointer-events-none">
-            <p className="text-muted-foreground font-mono text-[10px] uppercase tracking-wider mb-1.5">Legend</p>
+        <ChartLegend title="Legend" open={open} onOpenChange={onOpenChange}>
             <LegendRow color="#60a5fa" label="Male" />
             <LegendRow color="#f472b6" label="Female" />
             <LegendRow color="#94a3b8" label="Unknown / Other" />
@@ -45,6 +46,6 @@ export function GraphLegend() {
                     <span className="text-muted-foreground">Lineage highlight</span>
                 </div>
             </div>
-        </div>
+        </ChartLegend>
     );
 }

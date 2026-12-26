@@ -14,12 +14,14 @@ import { useUIStore } from '@/shared/store/uiStore';
 import { sexColor } from '@/shared/lib/sexColors';
 import { PageShell } from '@/shared/components/layout/PageShell';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
+import { cn } from '@/shared/lib/cn';
 import { FocalPersonPicker, type FocalPickerNode } from '@/shared/components/FocalPersonPicker';
 import FanChartPanel from '@/features/dashboard/FanChartPanel';
 import type { FanChartPanelHandle } from '@/features/dashboard/FanChartPanel';
 import PedigreePanel from '@/features/dashboard/PedigreePanel';
 import type { PedigreePanelHandle } from '@/features/dashboard/PedigreePanel';
 import { useDashboardState } from '../useDashboardState';
+import { COMPACT_WIDTH } from '../panZoom';
 import type { SimNode, SimLink } from './types';
 import {
     NODE_R,
@@ -38,6 +40,9 @@ import {
 } from './layout';
 import { GraphLegend } from './GraphLegend';
 
+/** How far a pointer may move between pressing and letting go of a person to be a click (px). */
+const CLICK_DISTANCE = 8;
+
 export function FamilyGraphPanel() {
     const [dsState, updateDs] = useDashboardState();
 
@@ -52,6 +57,7 @@ export function FamilyGraphPanel() {
     const panelRef = useRef<HTMLDivElement>(null);
     const [dims, setDims] = useState({ width: 800, height: 600 });
     const [isFullscreen, setIsFullscreen] = useState(false);
+    const [coarsePointer] = useState(() => window.matchMedia('(pointer: coarse)').matches);
 
     // ── Search state ───────────────────────────────────────────────────────
     const [searchQuery, setSearchQuery] = useState('');
@@ -63,11 +69,13 @@ export function FamilyGraphPanel() {
     const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
     const hoveredNodeIdRef = useRef<string | null>(null);
     const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
-    const tooltipPosRef = useRef({ x: 0, y: 0 });
 
     // ── Click preview state ────────────────────────────────────────────────
     const [clickedNode, setClickedNode] = useState<SimNode | null>(null);
     const [clickedNodeScreenPos, setClickedNodeScreenPos] = useState<{ x: number; y: number } | null>(null);
+
+    const clickedNodeRef = useRef(clickedNode);
+    useEffect(() => { clickedNodeRef.current = clickedNode; }, [clickedNode]);
 
     // ── Position + zoom persistence (read initial values from dsState) ────
     // Capture mount-time snapshot so zoom restore / guard comparisons are stable
@@ -220,7 +228,7 @@ export function FamilyGraphPanel() {
         if (!containerRef.current) return;
         const ro = new ResizeObserver((entries) => {
             const e = entries[0];
-            if (e) setDims({ width: e.contentRect.width, height: Math.max(500, e.contentRect.height) });
+            if (e) setDims({ width: Math.max(1, e.contentRect.width), height: Math.max(1, e.contentRect.height) });
         });
         ro.observe(containerRef.current);
         return () => ro.disconnect();
@@ -397,9 +405,7 @@ export function FamilyGraphPanel() {
         if (!container) return;
         const onMove = (e: MouseEvent) => {
             const rect = container.getBoundingClientRect();
-            const pos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-            tooltipPosRef.current = pos;
-            setTooltipPos(pos);
+            setTooltipPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
         };
         container.addEventListener('mousemove', onMove);
         return () => container.removeEventListener('mousemove', onMove);
@@ -1037,16 +1043,32 @@ export function FamilyGraphPanel() {
         return isDark ? `rgba(148,163,184,${alpha})` : `rgba(71,85,105,${alpha})`;
     }, [matchingIds, genLevels, isDark]);
 
+    // A touch that moved, or was one of two fingers, was panning or pinching: the library calls
+    // it a click all the same when it ends on a person.
+    const touchesRef = useRef({ down: 0, multiple: false });
+    const countTouches = (e: React.TouchEvent) => {
+        const down = e.touches.length;
+        touchesRef.current = { down, multiple: down > 1 || (touchesRef.current.multiple && touchesRef.current.down > 0) };
+    };
     const handleNodeClick = useCallback(
-        (node: NodeObject) => {
-            const simNode = node as SimNode;
-            // Use the current mouse position so the click card appears at the same spot
-            // as the hover card, making the transition look like an expansion.
-            setClickedNode(simNode);
-            setClickedNodeScreenPos({ x: tooltipPosRef.current.x, y: tooltipPosRef.current.y });
+        (node: NodeObject, up: MouseEvent, pressed?: MouseEvent) => {
+            if (touchesRef.current.multiple) return;
+            if (pressed && Math.hypot(up.clientX - pressed.clientX, up.clientY - pressed.clientY) > CLICK_DISTANCE) return;
+            // Where the pointer is, so the click card appears at the same spot as the hover card,
+            // making the transition look like an expansion.
+            const box = containerRef.current!.getBoundingClientRect();
+            setClickedNode(node as SimNode);
+            setClickedNodeScreenPos({ x: up.clientX - box.left, y: up.clientY - box.top });
         },
         [],
     );
+    // The panel changed size (a turned phone): the card follows its person
+    useEffect(() => {
+        if (!clickedNodeRef.current) return;
+        const { x, y } = clickedNodeRef.current;
+        const at = typeof x === 'number' && typeof y === 'number' && fgRef.current?.graph2ScreenCoords(x, y);
+        if (at) setClickedNodeScreenPos(at);
+    }, [dims]);
 
     // ── Fullscreen ─────────────────────────────────────────────────────────
     useEffect(() => {
@@ -1114,11 +1136,14 @@ export function FamilyGraphPanel() {
     const linkCount = stableGraphData?.links.length ?? 0;
     const matchCount = matchingIds?.size ?? 0;
 
-    // Find person: force mode only. From md up it is a toolbar item after the mode switch and
-    // the picker (not PageShell's search, which comes first), so switching modes doesn't move
-    // the buttons. On phones it is PageShell's search: the full-width row above the chip row,
-    // whose sideways scrolling would clip its results list.
+    // Find person: force mode only. From md up the pickers are toolbar items after the mode
+    // switch (not PageShell's search, which comes first), so switching modes doesn't move the
+    // buttons. On phones they are PageShell's search: the full-width row above the chip row,
+    // whose sideways scrolling would clip their lists.
     const phone = useBreakpoint() === 'mobile';
+    const compact = dims.width < COMPACT_WIDTH;
+    const legendOpen = dsState.legendOpen ?? !compact;
+    const setLegendOpen = (open: boolean) => updateDs({ legendOpen: open });
     const findPerson = dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 ? (
         <div ref={searchRef} className="relative">
             <div className="flex items-center gap-1 h-8 rounded-md border border-input bg-background px-2 ring-offset-background focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
@@ -1150,7 +1175,7 @@ export function FamilyGraphPanel() {
                 )}
             </div>
             {searchFocused && dropdownNodes.length > 0 && (
-                <div data-testid="find-person-results" className="absolute right-0 top-full mt-1.5 w-56 z-50 rounded-lg border border-border bg-card shadow-xl overflow-hidden">
+                <div data-testid="find-person-results" className="absolute right-0 top-full mt-1.5 w-56 max-md:w-[calc(100vw-1.5rem)] z-50 rounded-lg border border-border bg-card shadow-xl overflow-hidden">
                     {dropdownNodes.map((node, i) => (
                         <button
                             key={node.id as string}
@@ -1178,9 +1203,17 @@ export function FamilyGraphPanel() {
         </div>
     ) : undefined;
 
+    const focalPicker = !isLoading && !isError && nodeCount > 0 ? (
+        <FocalPersonPicker
+            nodes={focalPickerNodes}
+            value={rootPersonId}
+            onChange={handleSetRoot}
+        />
+    ) : undefined;
+
     const toolbar = (
         <>
-            {/* Visualization mode toggle — icons + text labels */}
+            {/* Visualization mode toggle — icons + text labels, icons only on phones */}
             <div className="flex gap-1 shrink-0">
                 {(
                     [
@@ -1193,31 +1226,25 @@ export function FamilyGraphPanel() {
                         key={mode}
                         onClick={() => updateDs({ vizMode: mode })}
                         title={label}
-                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                        aria-label={label}
+                        aria-pressed={dsState.vizMode === mode}
+                        className={`px-2.5 py-1 max-md:h-8 max-md:w-10 max-md:justify-center rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
                             dsState.vizMode === mode
                                 ? 'bg-primary text-primary-foreground'
                                 : 'bg-muted text-muted-foreground hover:bg-muted/80'
                         }`}
                     >
-                        <Icon className="h-3 w-3" />{label}
+                        <Icon className="h-3 w-3 max-md:h-4 max-md:w-4" />{!phone && label}
                     </button>
                 ))}
             </div>
 
-            {/* Focal person picker */}
-            {!isLoading && !isError && nodeCount > 0 && (
-                <FocalPersonPicker
-                    nodes={focalPickerNodes}
-                    value={rootPersonId}
-                    onChange={handleSetRoot}
-                />
-            )}
-
+            {!phone && focalPicker}
             {!phone && findPerson}
 
-            {/* Stats — right-aligned, all modes */}
+            {/* Stats — right-aligned, all modes; after the controls on phones */}
             {!isLoading && !isError && nodeCount > 0 && (
-                <span className="ml-auto text-xs text-muted-foreground shrink-0 font-mono">
+                <span className="ml-auto max-md:order-last text-xs text-muted-foreground shrink-0 font-mono">
                     {nodeCount} people · {linkCount} connections
                 </span>
             )}
@@ -1238,18 +1265,25 @@ export function FamilyGraphPanel() {
                     title="Reset view">
                     <Scan className="h-3.5 w-3.5" />
                 </button>
-                <button onClick={toggleFullscreen}
-                    className="h-8 w-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
-                    title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
-                    {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                </button>
+                {/* Not on iPhones, which only show videos fullscreen */}
+                {document.fullscreenEnabled && (
+                    <button onClick={toggleFullscreen}
+                        className="h-8 w-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
+                        title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
+                        {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                    </button>
+                )}
             </div>
         </>
     );
 
     return (
-        <PageShell title="Graph" search={phone ? findPerson : undefined} toolbar={toolbar} bodyClassName="overflow-clip">
-            <div ref={panelRef} className="flex flex-col h-full">
+        <PageShell title="Graph" search={phone && focalPicker ? <>{focalPicker}{findPerson}</> : undefined} toolbar={toolbar} bodyClassName="overflow-clip">
+            <div
+                ref={panelRef}
+                // Fullscreen, it is outside the app frame, which pads for the safe areas
+                className={cn('flex flex-col h-full', isFullscreen && 'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]')}
+            >
                 {/* Canvas */}
                 <div ref={containerRef} className="relative flex-1 overflow-clip min-h-0 min-w-0">
                     {isLoading && (
@@ -1304,6 +1338,8 @@ export function FamilyGraphPanel() {
                                 onRootChange={(id) => handleSetRoot(id)}
                                 initialView={dsState.fanView}
                                 onViewChange={(view) => updateDs({ fanView: view })}
+                                legendOpen={dsState.legendOpen}
+                                onLegendOpenChange={setLegendOpen}
                             />
                         </div>
                     )}
@@ -1343,7 +1379,13 @@ export function FamilyGraphPanel() {
                                 visibility: dsState.vizMode === 'force' ? 'visible' : 'hidden',
                                 pointerEvents: dsState.vizMode === 'force' ? 'auto' : 'none',
                                 opacity: forceGraphReady ? 1 : 0,
+                                touchAction: 'none',
                             }}
+                            // Capture: the library stops these events on the canvas
+                            onTouchStartCapture={countTouches}
+                            onTouchEndCapture={countTouches}
+                            onTouchCancelCapture={countTouches}
+                            onPointerDownCapture={(e) => { if (e.pointerType === 'mouse') touchesRef.current.multiple = false; }}
                         >
                             <ForceGraph2D
                                 ref={fgRef as React.RefObject<ForceGraphMethods>}
@@ -1375,16 +1417,18 @@ export function FamilyGraphPanel() {
                                 d3VelocityDecay={0.3}
                                 minZoom={0.1}
                                 maxZoom={10}
-                                enableNodeDrag
+                                // A finger pans and pinches also when it starts on a person
+                                enableNodeDrag={!coarsePointer}
                                 enableZoomInteraction
                                 enablePanInteraction
                             />
                         </div>
                     )}
 
-                    {/* Hover tooltip — force mode only, hidden when click card is open */}
-                    {dsState.vizMode === 'force' && hoveredNodeId && !clickedNode && (
+                    {/* Hover tooltip — force mode only, hidden when click card is open; a finger doesn't hover */}
+                    {dsState.vizMode === 'force' && !coarsePointer && hoveredNodeId && !clickedNode && (
                         <div
+                            data-testid="person-hover-card"
                             className="pointer-events-none absolute z-50"
                             style={{
                                 left: tooltipPos.x + 16,
@@ -1412,7 +1456,7 @@ export function FamilyGraphPanel() {
                             screenY={clickedNodeScreenPos.y}
                             containerWidth={dims.width}
                             containerHeight={dims.height}
-                            isMobile={dims.width < 640}
+                            isMobile={compact}
                             onClose={() => { setClickedNode(null); hoveredNodeIdRef.current = null; setHoveredNodeId(null); }}
                             onMakeFocal={(id) => { handleSetRoot(id); setClickedNode(null); }}
                             onViewProfile={(id) => navigate({ to: '/people/$id', params: { id } })}
@@ -1420,7 +1464,9 @@ export function FamilyGraphPanel() {
                     )}
 
                     {/* Legend — force mode only */}
-                    {dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 && <GraphLegend />}
+                    {dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 && (
+                        <GraphLegend open={legendOpen} onOpenChange={setLegendOpen} />
+                    )}
                 </div>
             </div>
         </PageShell>

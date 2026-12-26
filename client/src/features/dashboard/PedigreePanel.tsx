@@ -1,4 +1,4 @@
-import { useRef, useState, useMemo, useCallback, useEffect, forwardRef, useImperativeHandle } from 'react';
+import { useRef, useState, useMemo, useCallback, useEffect, useLayoutEffect, forwardRef, useImperativeHandle } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowRight, ArrowUp, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Network } from 'lucide-react';
 import type { GraphNodeData, GraphLinkData } from '@/shared/api/hooks';
@@ -10,6 +10,8 @@ import { sexColor as sexStroke } from '@/shared/lib/sexColors';
 import { abbreviateName } from '@/shared/lib/names';
 import { PersonPreviewCard, lifeLine, resolveSpouseLabel } from '@/shared/components/PersonPreviewCard';
 import { useUIStore } from '@/shared/store/uiStore';
+import { panForLayout, type Placed, type ViewState } from './panZoom';
+import { usePanZoom } from './usePanZoom';
 
 // ─── Handle ───────────────────────────────────────────────────────────────────
 
@@ -18,11 +20,6 @@ export interface PedigreePanelHandle {
 }
 
 // ─── Props ────────────────────────────────────────────────────────────────────
-
-interface ViewState {
-    scale: number;
-    pan: { x: number; y: number };
-}
 
 interface ExpandedState {
     up: string[];
@@ -47,7 +44,6 @@ interface PedigreePanelProps {
 
 const DEFAULT_ANCESTOR_DEPTH = 3;
 const DEFAULT_DESCENDANT_DEPTH = 3;
-const MOBILE_BREAKPOINT = 640;
 
 /**
  * Split a full name into [line1, line2|null].
@@ -85,50 +81,21 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
     onExpandChange,
 }, ref) {
     const navigate = useNavigate();
-    const containerRef = useRef<HTMLDivElement>(null);
-    const [dims, setDims] = useState({ width: 800, height: 600 });
-    const [scale, setScale] = useState(initialView?.scale ?? 1);
-    const [pan, setPan] = useState(initialView?.pan ?? { x: 0, y: 0 });
-    const scaleRef = useRef(scale);
-    const panRef = useRef(pan);
-    const dimsRef = useRef(dims);
-    useEffect(() => { scaleRef.current = scale; panRef.current = pan; }, [scale, pan]);
-    useEffect(() => { dimsRef.current = dims; }, [dims]);
-    const transformGroupRef = useRef<SVGGElement>(null);
-    const viewSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** The view before the chart last became compact or stopped being so, until the user moves it. */
+    const viewBeforeRef = useRef<{ compact: boolean; view: ViewState } | null>(null);
+    const {
+        containerRef, transformGroupRef, dims, compact, origin, scale, pan, transform, viewRef, setView,
+        isDragging, handlers,
+    } = usePanZoom({
+        minScale: 0.15, maxScale: 4, initialView, onViewChange,
+        onUserMove: () => { viewBeforeRef.current = null; },
+    });
     const expandSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-    /** Apply transform directly to the DOM — bypasses React render for smooth zoom/pan */
-    const applyTransform = useCallback(() => {
-        const g = transformGroupRef.current;
-        if (!g) return;
-        const d = dimsRef.current;
-        const p = panRef.current;
-        const s = scaleRef.current;
-        g.setAttribute('transform', `translate(${d.width / 2 + p.x}, ${d.height / 2 + p.y}) scale(${s})`);
-    }, []);
-
-    /** Flush ref values to React state (debounced) */
-    const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const scheduleSync = useCallback(() => {
-        if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-        syncTimerRef.current = setTimeout(() => {
-            setScale(scaleRef.current);
-            setPan({ ...panRef.current });
-        }, 150);
-    }, []);
-
-    useImperativeHandle(ref, () => ({
-        resetView: () => {
-            scaleRef.current = 1;
-            panRef.current = { x: 0, y: 0 };
-            applyTransform();
-            setScale(1);
-            setPan({ x: 0, y: 0 });
-        },
-    }));
-    const [isDragging, setIsDragging] = useState(false);
-    const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
+    const resetView = useCallback(() => {
+        viewBeforeRef.current = null;
+        setView({ scale: 1, pan: { x: 0, y: 0 } });
+    }, [setView]);
+    useImperativeHandle(ref, () => ({ resetView }));
 
     // Expansion state — restored from persisted state (reset on root change, see effect below)
     const [expandedUp, setExpandedUp] = useState<Set<string>>(
@@ -144,21 +111,20 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
     // Person preview
     const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
-    const isMobile = dims.width < MOBILE_BREAKPOINT;
-    const ancestorDepth = isMobile ? 2 : DEFAULT_ANCESTOR_DEPTH;
-    const descendantDepth = isMobile ? 2 : DEFAULT_DESCENDANT_DEPTH;
+    const ancestorDepth = compact ? 2 : DEFAULT_ANCESTOR_DEPTH;
+    const descendantDepth = compact ? 2 : DEFAULT_DESCENDANT_DEPTH;
 
     // Card dimensions — orientation + viewport aware
-    const showAvatar = !isMobile;
+    const showAvatar = !compact;
     const CARD_W = orientation === 'horizontal'
-        ? (isMobile ? 140 : 172)
-        : (isMobile ? 96 : 120);
+        ? (compact ? 140 : 172)
+        : (compact ? 96 : 120);
     const CARD_H = orientation === 'horizontal'
-        ? (isMobile ? 44 : 56)
-        : (isMobile ? 68 : 88);
+        ? (compact ? 44 : 56)
+        : (compact ? 68 : 88);
     const NAME_MAX = orientation === 'horizontal'
-        ? (isMobile ? 20 : 19)
-        : (isMobile ? 13 : 16);
+        ? (compact ? 20 : 19)
+        : (compact ? 13 : 16);
 
     // Connector colors — lineage uses the same purple as the force graph highlight
     const theme = useUIStore(s => s.theme);
@@ -177,28 +143,13 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
         setExpandedDown(new Set());
         setExpandedSiblings(new Set());
         setSelectedNodeId(null);
-        setScale(1);
-        setPan({ x: 0, y: 0 });
-    }, [rootPersonId]);
+        resetView();
+    }, [rootPersonId, resetView]);
 
     // Stable refs for callbacks — avoids re-triggering debounce effects
     // when the parent passes new inline arrow functions on every render
-    const onViewChangeRef = useRef(onViewChange);
-    useEffect(() => { onViewChangeRef.current = onViewChange; }, [onViewChange]);
     const onExpandChangeRef = useRef(onExpandChange);
     useEffect(() => { onExpandChangeRef.current = onExpandChange; }, [onExpandChange]);
-
-    // Debounced view state persistence
-    useEffect(() => {
-        if (!onViewChangeRef.current) return;
-        if (viewSaveTimerRef.current) clearTimeout(viewSaveTimerRef.current);
-        viewSaveTimerRef.current = setTimeout(() => {
-            onViewChangeRef.current?.({ scale, pan });
-        }, 300);
-        return () => {
-            if (viewSaveTimerRef.current) clearTimeout(viewSaveTimerRef.current);
-        };
-    }, [scale, pan]);
 
     // Debounced expansion state persistence
     useEffect(() => {
@@ -215,81 +166,6 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
             if (expandSaveTimerRef.current) clearTimeout(expandSaveTimerRef.current);
         };
     }, [expandedUp, expandedDown, expandedSiblings]);
-
-    // Observe container size
-    useEffect(() => {
-        const el = containerRef.current;
-        if (!el) return;
-        const obs = new ResizeObserver((entries) => {
-            const { width, height } = entries[0].contentRect;
-            setDims({ width: Math.max(200, width), height: Math.max(200, height) });
-        });
-        obs.observe(el);
-        return () => obs.disconnect();
-    }, []);
-
-    // Wheel zoom — mutates refs + DOM directly for smooth animation, debounces React sync
-    useEffect(() => {
-        const el = containerRef.current;
-        if (!el) return;
-        const handleWheel = (e: WheelEvent) => {
-            e.preventDefault();
-            const curScale = scaleRef.current;
-            const curDims = dimsRef.current;
-            const factor = e.deltaY < 0 ? 1.05 : 1 / 1.05;
-            const newScale = Math.max(0.15, Math.min(4, curScale * factor));
-            const rect = el.getBoundingClientRect();
-            const cx = e.clientX - rect.left - curDims.width / 2;
-            const cy = e.clientY - rect.top - curDims.height / 2;
-            const ds = newScale - curScale;
-            panRef.current = {
-                x: panRef.current.x - cx * ds / curScale,
-                y: panRef.current.y - cy * ds / curScale,
-            };
-            scaleRef.current = newScale;
-            applyTransform();
-            scheduleSync();
-        };
-        el.addEventListener('wheel', handleWheel, { passive: false });
-        return () => el.removeEventListener('wheel', handleWheel);
-    }, [applyTransform, scheduleSync]);
-
-    const DRAG_THRESHOLD = 5;
-
-    const isDraggingRef = useRef(false);
-
-    const handlePointerDown = useCallback(
-        (e: React.PointerEvent) => {
-            if (e.button !== 0) return;
-            isDraggingRef.current = false;
-            dragRef.current = { startX: e.clientX, startY: e.clientY, panX: panRef.current.x, panY: panRef.current.y };
-        },
-        [],
-    );
-
-    const handlePointerMove = useCallback(
-        (e: React.PointerEvent) => {
-            if (!dragRef.current) return;
-            const dx = e.clientX - dragRef.current.startX;
-            const dy = e.clientY - dragRef.current.startY;
-            if (Math.abs(dx) + Math.abs(dy) > DRAG_THRESHOLD) {
-                if (!isDraggingRef.current) {
-                    isDraggingRef.current = true;
-                    setIsDragging(true);
-                }
-                panRef.current = { x: dragRef.current.panX + dx, y: dragRef.current.panY + dy };
-                applyTransform();
-                scheduleSync();
-            }
-        },
-        [applyTransform, scheduleSync],
-    );
-
-    const handlePointerUp = useCallback(() => {
-        isDraggingRef.current = false;
-        setIsDragging(false);
-        dragRef.current = null;
-    }, []);
 
     // Build family tree layout
     const { treeNodes, treeConnectors } = useMemo(() => {
@@ -311,6 +187,26 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
         return { treeNodes: layout.nodes, treeConnectors: layout.connectors };
     }, [rootPersonId, nodes, links, orientation, ancestorDepth, descendantDepth,
         expandedUp, expandedDown, expandedSiblings, CARD_W, CARD_H]);
+
+    // A chart that becomes compact, or stops being so (a turned phone), lays its cards out anew:
+    // keep who was in the middle there, and the very same view when it is turned back
+    const layoutRef = useRef<{ compact: boolean; places: Placed[] } | null>(null);
+    useLayoutEffect(() => {
+        if (!dims.measured) return;
+        const places = treeNodes.flatMap(({ node, x, y }) => (node.id ? [{ id: node.id, x: x + CARD_W / 2, y: y + CARD_H / 2 }] : []));
+        const was = layoutRef.current;
+        layoutRef.current = { compact, places };
+        if (!was) return;
+        if (was.compact === compact) {
+            // Other people, or the other layout: the view from before the turn was not of these
+            viewBeforeRef.current = null;
+            return;
+        }
+        const view = viewRef.current;
+        const before = viewBeforeRef.current;
+        setView(before?.compact === compact ? before.view : { scale: view.scale, pan: panForLayout(view, was.places, places) });
+        viewBeforeRef.current = { compact: was.compact, view };
+    }, [treeNodes, compact, dims.measured, CARD_W, CARD_H, viewRef, setView]);
 
     // Node lookup for graph data (birthYear, primaryAsset)
     const graphNodeMap = useMemo(
@@ -416,9 +312,6 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
         if (selectedNodeId) setSelectedNodeId(null);
     }, [selectedNodeId]);
 
-    // Keep the DOM transform in sync after React re-renders (e.g. data change, resize)
-    useEffect(() => { applyTransform(); }, [dims, applyTransform]);
-
     if (!rootPersonId) {
         return (
             <div
@@ -433,9 +326,6 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
         );
     }
 
-    const originX = dims.width / 2;
-    const originY = dims.height / 2;
-    const transform = `translate(${originX + pan.x}, ${originY + pan.y}) scale(${scale})`;
 
     // Ancestors branch RIGHT, descendants branch LEFT
     const ExpandAncestorIcon = orientation === 'horizontal' ? ChevronRight : ChevronUp;
@@ -455,16 +345,14 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
             ref={containerRef}
             className="relative w-full h-full min-w-0 min-h-0 overflow-clip"
             style={{ cursor: isDragging ? 'grabbing' : 'grab', touchAction: 'none' }}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
+            {...handlers}
             onClick={handleBackgroundClick}
         >
             <svg
                 width={dims.width}
                 height={dims.height}
                 data-testid="pedigree-svg"
+                data-pan-surface
                 className="select-none"
             >
                 <defs>
@@ -587,7 +475,7 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
                                                 <text
                                                     x={tx}
                                                     y={line2 ? 18 : 22}
-                                                    fontSize={isMobile ? 10 : 11}
+                                                    fontSize={compact ? 10 : 11}
                                                     fontWeight={fw}
                                                     fill="var(--card-foreground)"
                                                     style={{ pointerEvents: 'none' }}
@@ -598,7 +486,7 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
                                                     <text
                                                         x={tx}
                                                         y={30}
-                                                        fontSize={isMobile ? 10 : 11}
+                                                        fontSize={compact ? 10 : 11}
                                                         fontWeight={fw}
                                                         fill="var(--card-foreground)"
                                                         style={{ pointerEvents: 'none' }}
@@ -609,7 +497,7 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
                                                 {!!lifespan && (
                                                     <text
                                                         x={tx}
-                                                        y={line2 ? 42 : (isMobile ? 34 : 40)}
+                                                        y={line2 ? 42 : (compact ? 34 : 40)}
                                                         fontSize={9}
                                                         fill="var(--muted-foreground)"
                                                         style={{ pointerEvents: 'none' }}
@@ -631,7 +519,7 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
                                                     x={tcx}
                                                     y={nameTopY}
                                                     textAnchor="middle"
-                                                    fontSize={isMobile ? 10 : 11}
+                                                    fontSize={compact ? 10 : 11}
                                                     fontWeight={fw}
                                                     fill="var(--card-foreground)"
                                                     style={{ pointerEvents: 'none' }}
@@ -643,7 +531,7 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
                                                         x={tcx}
                                                         y={nameLine2Y}
                                                         textAnchor="middle"
-                                                        fontSize={isMobile ? 10 : 11}
+                                                        fontSize={compact ? 10 : 11}
                                                         fontWeight={fw}
                                                         fill="var(--card-foreground)"
                                                         style={{ pointerEvents: 'none' }}
@@ -878,14 +766,15 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
 
             {/* Hint */}
             <p className="absolute bottom-3 left-3 text-[10px] text-muted-foreground/50 pointer-events-none">
-                Scroll to zoom · drag to pan · click card for options
+                <span className="pointer-coarse:hidden">Scroll to zoom · drag to pan · click card for options</span>
+                <span className="hidden pointer-coarse:inline">Pinch to zoom · drag to pan · tap for options</span>
             </p>
 
             {/* Person preview popover/sheet */}
             {selectedNode && selectedNode.node.id && (() => {
                 const gNode = graphNodeMap.get(selectedNode.node.id!);
-                const screenX = originX + pan.x + (selectedNode.x + CARD_W / 2) * scale;
-                const screenY = originY + pan.y + (selectedNode.y + CARD_H) * scale + 8;
+                const screenX = origin.x + pan.x + (selectedNode.x + CARD_W / 2) * scale;
+                const screenY = origin.y + pan.y + (selectedNode.y + CARD_H) * scale + 8;
                 return (
                     <PersonPreviewCard
                         personId={selectedNode.node.id!}
@@ -899,7 +788,7 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
                         screenY={screenY}
                         containerWidth={dims.width}
                         containerHeight={dims.height}
-                        isMobile={isMobile}
+                        isMobile={compact}
                         onClose={() => setSelectedNodeId(null)}
                         onMakeFocal={handleMakeFocal}
                         onViewProfile={handleViewProfile}
