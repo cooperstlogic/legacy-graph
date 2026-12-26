@@ -484,6 +484,41 @@ test('fan: the whole fan is in view the first time, also when the person was pic
 });
 
 for (const mode of ['fan', 'pedigree'] as const) {
+    test(`${mode}: a person picked on the Map is shown from the start position, the same person where they were`, async ({ page }) => {
+        await fakeApi(page);
+        await openGraph(page, { width: 1280, height: 800 }, mode);
+        const first = mode === 'fan' ? chart(page, 'fan').locator('[data-arc-id="1:0"]') : card(page, 1);
+        await expect(first).toBeVisible();
+        const start = await view(page, mode);
+        await page.mouse.move(400, 700);
+        await page.mouse.down();
+        await page.mouse.move(250, 620, { steps: 5 });
+        await page.mouse.up();
+        // A sideways scroll is not a zoom
+        await page.mouse.wheel(40, 0);
+        const moved = await view(page, mode);
+        expect(moved).toEqual({ k: start.k, x: start.x - 150, y: start.y - 80 });
+        await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem('dashboard-state-v1')!)[key]?.pan.x, `${mode}View`)).toBe(-150);
+
+        const visitMap = async (pick?: string) => {
+            await page.getByRole('link', { name: 'Map', exact: true }).click();
+            await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+            if (pick) {
+                await picker(page).click();
+                await page.getByRole('banner').getByRole('button', { name: `${pick} ` }).click();
+                await expect(picker(page)).toHaveValue(pick);
+            }
+            await page.getByRole('link', { name: 'Graph', exact: true }).click();
+            await expect(chart(page, mode)).toBeVisible();
+            return view(page, mode);
+        };
+        expect(await visitMap()).toEqual(moved);
+        const other = await visitMap(label(3));
+        expect({ x: other.x, y: other.y }).toEqual({ x: start.x, y: start.y });
+    });
+}
+
+for (const mode of ['fan', 'pedigree'] as const) {
     test(`${mode}: the chart can be moved while a preview is open, which follows it`, async ({ page }) => {
         await fakeApi(page);
         await openGraph(page, { width: 1280, height: 800 }, mode);

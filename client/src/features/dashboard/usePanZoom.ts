@@ -98,6 +98,7 @@ export function usePanZoom({ minScale, maxScale, originBelowMiddle = 0, initialV
         if (!panel) return;
         const onWheel = (e: WheelEvent) => {
             e.preventDefault();
+            if (e.deltaY === 0) return; // sideways
             moveByUser(zoomAt(viewRef.current, fromOrigin(e), e.deltaY < 0 ? 1.05 : 1 / 1.05, minScale, maxScale));
         };
         panel.addEventListener('wheel', onWheel, { passive: false });

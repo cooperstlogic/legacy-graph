@@ -827,7 +827,7 @@ The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picke
   - Each generation occupies a ring; root person circle at the center of the viewport.
   - **Color-coded by lineage**: hue-interpolated paternal (blue 220°) → maternal (rose 340°) branches.
   - **Generation depth selector**: buttons to show 3–6 generations.
-  - **Pan/zoom**: see **Moving and zooming** below. It starts, also with another focal person, and Reset view leaves it, scaled down to show the whole fan.
+  - **Pan/zoom**: see **Moving and zooming** below. It starts, also with another focal person (wherever they were picked), and Reset view leaves it, scaled down to show the whole fan.
   - **Click arc → person preview**: clicking a filled ancestor arc opens the same preview as the force graph (popover, or bottom sheet in compact mode); its **Make focal person** re-roots the chart to that person (stays on the page), **View profile** goes to `/people/:id`.
   - Root person selector: shared focal picker in dashboard header.
   - Arc labels (names) shown when the arc's angular width is at least 0.15 rad on the inner curved-text rings (generations 1–3) or 0.05 rad on the outer radial rings; the years line is added from 0.22 rad; labels are truncated to fit.

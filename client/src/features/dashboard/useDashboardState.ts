@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useUIStore } from '@/shared/store/uiStore';
 import { migrateFocalFromDashboardState, useFocalStore } from '@/shared/store/focalStore';
-import { loadDashboardState, saveDashboardState } from './dashboardState';
+import { forFocalPerson, loadDashboardState, saveDashboardState } from './dashboardState';
 import type { DashboardState } from './dashboardState';
 
 /**
@@ -13,8 +13,7 @@ import type { DashboardState } from './dashboardState';
 export function useDashboardState(): [DashboardState, (updates: Partial<DashboardState>) => void] {
     const [dsState, setDsState] = useState<DashboardState>(() => {
         migrateFocalFromDashboardState();
-        const loaded = loadDashboardState();
-        return { ...loaded, rootPersonId: useFocalStore.getState().focalPersonId };
+        return forFocalPerson(loadDashboardState(), useFocalStore.getState().focalPersonId);
     });
     const focalPersonId = useFocalStore((s) => s.focalPersonId);
     const setFocal = useFocalStore((s) => s.setFocal);
@@ -30,7 +29,7 @@ export function useDashboardState(): [DashboardState, (updates: Partial<Dashboar
         setDsState((prev) => {
             const next = { ...prev, ...updates };
             // Don't persist rootPersonId into dashboard-state-v1 — focalStore owns it.
-            saveDashboardState({ ...next, rootPersonId: null });
+            saveDashboardState({ ...next, rootPersonId: null, viewsOf: next.rootPersonId });
             return next;
         });
     }, [setFocal]);
