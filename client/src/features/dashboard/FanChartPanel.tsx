@@ -176,15 +176,16 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
     const lastCursorRef = useRef<{ clientX: number; clientY: number } | null>(null);
     // Selected arc for preview popover
     const [selected, setSelectedArc] = useState<FanArc | null>(null);
-    /** The scale at which the whole fan is in view. */
-    const fitScaleRef = useRef(1);
+    /** Whether the user moved or zoomed the fan. Until then the whole fan is kept in view. (The
+     *  views saved by earlier versions include ones that weren't moved.) */
+    const movedRef = useRef(!!initialView && (initialView.pan.x !== 0 || initialView.pan.y !== 0));
     const {
         containerRef, transformGroupRef, dims, compact, origin, scale, pan, transform, viewRef, setView,
         isDragging, isDraggingRef, handlers,
     } = usePanZoom({
         minScale: 0.2, maxScale: 5, originBelowMiddle: FAN_OFFSET_Y_FRAC, initialView, live: selected !== null,
-        // Nothing to remember while it wasn't moved: it is fitted again, whatever its size is then
-        onViewChange: (view) => onViewChange?.(view.scale === fitScaleRef.current && view.pan.x === 0 && view.pan.y === 0 ? null : view),
+        onUserMove: () => { movedRef.current = true; },
+        onViewChange: (view) => onViewChange?.(movedRef.current ? view : null),
     });
 
     // Hovered arc — tracked via React state (not inline DOM mutation) for consistent rendering
@@ -216,45 +217,42 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
     const selectedArc = selected && (arcs.find(a =>
         a.slot.id === selected.slot.id && a.slot.generation === selected.slot.generation && a.slot.slotIndex === selected.slot.slotIndex) ?? null);
 
-    // The whole fan in view: how it starts when no view was saved, and what Reset view shows
+    // The whole fan in view: how it starts, and what Reset view shows
     const outerR = Math.max(BASE_R, ...arcs.map((a) => a.outerR));
     const fitScale = Math.min(1, (Math.min(dims.width, dims.height) * 0.45) / outerR);
-    const hasAutoFitRef = useRef(false);
-    // Earlier versions saved the view the hidden panel starts with
-    const untouched = !initialView || (initialView.scale === 1 && initialView.pan.x === 0 && initialView.pan.y === 0);
-    useEffect(() => {
-        if (hasAutoFitRef.current || !untouched || !dims.measured || arcs.length === 0) return;
-        hasAutoFitRef.current = true;
+    const resetView = useCallback(() => {
+        movedRef.current = false;
         setView({ scale: fitScale, pan: { x: 0, y: 0 } });
-    }, [arcs, dims.measured, fitScale, untouched, setView]);
-    useImperativeHandle(ref, () => ({ resetView: () => setView({ scale: fitScale, pan: { x: 0, y: 0 } }) }));
+    }, [fitScale, setView]);
+    useImperativeHandle(ref, () => ({ resetView }));
+
     // Another focal person is shown from the start, like in the pedigree
     const prevRootPersonId = useRef(rootPersonId);
     useEffect(() => {
         if (prevRootPersonId.current === rootPersonId) return;
         prevRootPersonId.current = rootPersonId;
         setSelectedArc(null);
-        setView({ scale: fitScale, pan: { x: 0, y: 0 } });
-    }, [rootPersonId, fitScale, setView]);
+        resetView();
+    }, [rootPersonId, resetView]);
 
-    // The rings' width follows the panel's size, and so does the fan's place in it: when the
-    // panel changes, keep what was in the middle there. A fan that wasn't moved is fitted again.
-    const layoutRef = useRef<{ arcs: number; outerR: number; below: number; fitScale: number } | null>(null);
+    // A fan that wasn't moved is fitted again when it or the panel changes size. For one that was,
+    // keep what was in the middle when the panel changes: the rings' width follows the panel's
+    // size, and so does the fan's place in it.
+    const layoutRef = useRef<{ arcs: number; outerR: number; below: number } | null>(null);
     useLayoutEffect(() => {
         if (!dims.measured) return;
         const was = layoutRef.current;
-        const now = { arcs: arcs.length, outerR, below: dims.height * FAN_OFFSET_Y_FRAC, fitScale };
+        const now = { arcs: arcs.length, outerR, below: dims.height * FAN_OFFSET_Y_FRAC };
         layoutRef.current = now;
-        fitScaleRef.current = fitScale;
         const { scale, pan } = viewRef.current;
-        if (!was || was.arcs !== now.arcs || (was.outerR === now.outerR && was.below === now.below)) return;
-        if (pan.x === 0 && pan.y === 0) {
-            if (scale === was.fitScale) setView({ scale: fitScale, pan });
+        if (!movedRef.current) {
+            if (scale !== fitScale) resetView();
             return;
         }
+        if (!was || was.arcs !== now.arcs || (was.outerR === now.outerR && was.below === now.below)) return;
         const ratio = now.outerR / was.outerR;
         setView({ scale, pan: { x: pan.x * ratio, y: (pan.y + was.below) * ratio - now.below } });
-    }, [arcs.length, outerR, fitScale, dims, viewRef, setView]);
+    }, [arcs.length, outerR, fitScale, dims, viewRef, setView, resetView]);
 
     const graphNodeMap = useMemo(
         () => new Map(nodes.map(n => [n.id, n])),

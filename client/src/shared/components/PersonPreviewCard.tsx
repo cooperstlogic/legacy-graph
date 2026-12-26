@@ -163,7 +163,7 @@ export function PersonPreviewCard({
                     <div className="flex gap-2 mt-3">
                         <button
                             onClick={() => onMakeFocal(personId)}
-                            className="flex-1 flex items-center justify-center gap-1.5 h-9 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
+                            className="flex-auto whitespace-nowrap flex items-center justify-center gap-1.5 h-9 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
                             data-testid="make-focal-btn"
                         >
                             <Focus className="h-3.5 w-3.5" />
@@ -171,7 +171,7 @@ export function PersonPreviewCard({
                         </button>
                         <button
                             onClick={() => onViewProfile(personId)}
-                            className="flex-1 h-9 rounded-lg border border-border text-sm font-medium hover:bg-muted/40 transition-colors"
+                            className="flex-auto whitespace-nowrap h-9 rounded-lg border border-border text-sm font-medium hover:bg-muted/40 transition-colors"
                         >
                             View profile
                         </button>

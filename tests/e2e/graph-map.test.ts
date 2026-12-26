@@ -16,11 +16,13 @@ const LONG_NAME = 'Wilhelmina-Philippa Featherstonehaugh-Cholmondeley-Marjoriban
 const PEOPLE = 31;
 const id = (n: number) => `N_tree-${n}`;
 const label = (n: number) => (n === 2 ? LONG_NAME : `Person Number${n}`);
-const NODES = Array.from({ length: PEOPLE }, (_, i) => i + 1).map(n => ({
+const nodesOf = (people: number) => Array.from({ length: people }, (_, i) => i + 1).map(n => ({
     id: id(n), label: label(n), sex: n % 2 ? 'F' : 'M', birthYear: 2000 - 30 * Math.floor(Math.log2(n)),
     deathYear: null, birthPlace: null, deathPlace: null, primaryAsset: null,
 }));
-const EDGES = NODES.slice(1).map((node, i) => ({ source: id(Math.floor((i + 2) / 2)), target: node.id, type: 'parent_child' }));
+const edgesOf = (nodes: { id: string }[]) => nodes.slice(1).map((node, i) => ({ source: id(Math.floor((i + 2) / 2)), target: node.id, type: 'parent_child' }));
+const NODES = nodesOf(PEOPLE);
+const EDGES = edgesOf(NODES);
 
 const PLACE = { lat: 64.15, lng: -21.94 };
 const EVENTS = Array.from({ length: 14 }, (_, i) => ({
@@ -481,6 +483,67 @@ test('fan: the whole fan is in view the first time, also when the person was pic
     const outside = await chart(page, 'fan').locator('[data-arc-id]').evaluateAll(arcs =>
         arcs.filter((a) => { const b = a.getBoundingClientRect(); return b.left < 0 || b.right > innerWidth; }).length);
     expect(outside).toBe(0);
+});
+
+test('fan: until it is moved, it is fitted to its generations and its size', async ({ page }) => {
+    const nodes = nodesOf(127);
+    await fakeApi(page, { nodes, edges: edgesOf(nodes) });
+    await openGraph(page, PHONE, 'fan');
+    const arcs = chart(page, 'fan').locator('[data-arc-id]');
+    const generations = async (n: number, people: number) => {
+        await page.getByRole('button', { name: String(n), exact: true }).click();
+        await expect(arcs).toHaveCount(people);
+    };
+    const outside = () => arcs.evaluateAll((all) => {
+        const panel = all[0].closest('svg')!.getBoundingClientRect();
+        return all.filter((a) => { const b = a.getBoundingClientRect(); return b.left < panel.left || b.right > panel.right || b.top < panel.top; }).length;
+    });
+    await generations(3, 14);
+    const small = await view(page, 'fan');
+    await generations(6, 126);
+    await view(page, 'fan');
+    expect(await outside()).toBe(0);
+    await page.setViewportSize(PHONE_TURNED);
+    await view(page, 'fan');
+    expect(await outside(), 'turned').toBe(0);
+    await page.setViewportSize(PHONE);
+    await view(page, 'fan');
+    expect(await outside(), 'turned back').toBe(0);
+    await generations(3, 14);
+    expect(await view(page, 'fan')).toEqual(small);
+    // Moved, it keeps its zoom
+    const { width, height } = PHONE;
+    await page.mouse.move(width / 2, height - 200);
+    await page.mouse.down();
+    await page.mouse.move(width / 2 + 30, height - 200, { steps: 3 });
+    await page.mouse.up();
+    await generations(6, 126);
+    expect((await view(page, 'fan')).k).toBe(small.k);
+});
+
+test('fan: a drag right after Reset view goes on undisturbed', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, { width: 1280, height: 800 }, 'fan');
+    await expect(chart(page, 'fan').locator('[data-arc-id="1:0"]')).toBeVisible();
+    const start = await view(page, 'fan');
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('dashboard-state-v1')!).fanView?.pan.x);
+    await page.mouse.move(400, 700);
+    await page.mouse.down();
+    await page.mouse.move(500, 700, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(saved).toBe(100);
+    await page.reload();
+    await expect.poll(async () => (await view(page, 'fan')).x).toBe(start.x + 100);
+    await page.getByTitle('Reset view').click();
+    await page.mouse.move(400, 700);
+    await page.mouse.down();
+    // Longer than it takes to save the reset view
+    for (let i = 1; i <= 12; i++) {
+        await page.mouse.move(400 + 10 * i, 700);
+        await page.waitForTimeout(50);
+    }
+    await page.mouse.up();
+    expect((await view(page, 'fan')).x).toBe(start.x + 120);
 });
 
 for (const mode of ['fan', 'pedigree'] as const) {
