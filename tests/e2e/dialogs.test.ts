@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
+import { test, expect, type Dialog, type Locator, type Page, type Route } from '@playwright/test';
 
 // Dialogs, the asset lightbox, the story editor's footer, the Command Palette and input sizes
 // by width (SPECIFICATION.md §6.2.2, §6.4, §6.9.3 and §6.10, docs/responsive-plan.md step 5).
@@ -1198,7 +1198,7 @@ test.describe('story editor', () => {
         data.items.add(new File([new Uint8Array(bytes)], 'new.png', { type: 'image/png' }));
         e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     }, [...PNG_BYTES]);
-    const status = (page: Page, text: 'Saved' | 'Unsaved') => expect(page.getByText(text, { exact: true })).toBeVisible();
+    const status = (page: Page, text: 'Saved' | 'Unsaved', timeout = 5000) => expect(page.getByText(text, { exact: true })).toBeVisible({ timeout });
 
     test('after a new copy: undo cannot bring the old text back, an edit back to the old text counts, the cursor stays', async ({ page }) => {
         await fakeApi(page);
@@ -1762,6 +1762,38 @@ test.describe('story editor', () => {
         await button(page.getByRole('dialog', { name: 'Discard changes?' }), 'Discard').click();
         await expect(button(page, 'Edit Story')).toBeVisible();
         await expect.poll(() => server.content.trim()).toBe('Old text');
+    });
+
+    test('reloading asks only when something would be lost', async ({ page }) => {
+        // Chromium asks only on a page the user has touched, and only then is there a dialog
+        const reload = async (path: string, change: (editor: Locator) => Promise<void>, role: Role = 'admin') => {
+            await page.unrouteAll({ behavior: 'ignoreErrors' });
+            await fakeApi(page, role);
+            const server = await storyServer(page, 'Old text');
+            const asked: string[] = [];
+            const onDialog = (d: Dialog) => { asked.push(d.type()); void d.accept(); };
+            page.on('dialog', onDialog);
+            await page.goto(path);
+            await page.getByText(path.includes('new') ? 'New Story' : 'Old text').first().click();
+            await change(page.locator('[contenteditable="true"]'));
+            await page.reload();
+            page.off('dialog', onDialog);
+            return { asked, server };
+        };
+        const story = `/stories/${STORY.id}`;
+        const nothing = async () => {};
+        const type = async (editor: Locator) => { await editor.click(); await page.keyboard.type('X'); };
+        for (const role of ['admin', 'viewer', 'guest'] as const) {
+            expect((await reload(story, nothing, role)).asked, `${role} reading`).toEqual([]);
+        }
+        expect((await reload(`${story}?mode=edit`, nothing)).asked, 'editing, nothing typed').toEqual([]);
+        expect((await reload('/stories/new', nothing)).asked, 'a new story, nothing typed').toEqual([]);
+        expect((await reload(`${story}?mode=edit`, type)).asked, 'just typed').toEqual(['beforeunload']);
+        expect((await reload('/stories/new', type)).asked, 'typed in a new story').toEqual(['beforeunload']);
+        // Once it is saved, or discarded and only read again, no more
+        expect((await reload(`${story}?mode=edit`, async (editor) => { await type(editor); await status(page, 'Unsaved'); await status(page, 'Saved', 10_000); })).asked, 'auto-saved').toEqual([]);
+        expect((await reload(`${story}?mode=edit`, async (editor) => { await type(editor); await button(page, 'Save').click(); await expect(button(page, 'Edit Story')).toBeVisible(); })).asked, 'saved').toEqual([]);
+        expect((await reload(`${story}?mode=edit`, async (editor) => { await type(editor); await discard(page); await expect(button(page, 'Edit Story')).toBeVisible(); })).asked, 'discarded').toEqual([]);
     });
 
     test('a photo whose new story cannot be created says so', async ({ page }) => {

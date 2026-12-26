@@ -23,6 +23,13 @@ export function mayHaveArrived(error: unknown): boolean {
     return !(error instanceof ApiError) || error.status === 502 || error.status >= 504;
 }
 
+/** Why a request failed, for a message. A browser's own text for one that met no server
+ *  ("Failed to fetch", "Load failed") says little; `fetch` rejects with a TypeError then. */
+export function failureReason(error: unknown, fallback: string): string {
+    if (error instanceof TypeError) return "Can't reach the server. Check your connection and try again.";
+    return error instanceof Error && error.message ? error.message : fallback;
+}
+
 /** Throw an ApiError for a failed response (reads its JSON error body if any). */
 export async function throwApiError(response: Response): Promise<never> {
     let body: unknown = undefined;

@@ -10,7 +10,7 @@ import { useEditBase } from '@/shared/api/useEditBase';
 import { ConflictDialog } from '@/shared/components/ConflictDialog';
 import { notifyConflict } from '@/shared/lib/conflictToast';
 import { useQueryClient } from '@tanstack/react-query';
-import { storiesApi } from '@/shared/api/stories';
+import { newCreateKey, storiesApi } from '@/shared/api/stories';
 import {
     Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle,
     DialogDescription, DialogFooter,
@@ -33,7 +33,7 @@ import type { Place } from '@/shared/api/people';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
 import { PlaceSearchCombobox as PlaceSearchComboboxBase } from '@/shared/components/PlaceSearchCombobox';
 import { PageShell, type PageAction } from '@/shared/components/layout/PageShell';
-import { frontmatterOf, isSaveOf, sameText, type FrontmatterState } from './storyText';
+import { frontmatterOf, isCreatedFrom, isSaveOf, sameText, type FrontmatterState } from './storyText';
 
 /** The date and place as a save sends them: null removes one from the story. A date that can't be
  *  read is left out, so the story keeps it. */
@@ -42,6 +42,9 @@ function dateAndPlaceOf(fm: FrontmatterState): Pick<UpdateStoryInput, 'date' | '
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+/** A base version no story has: a save from it conflicts. */
+const UNSEEN_VERSION = 'unseen';
 
 const STORIES_BACK = { label: 'Stories', to: '/stories' } as const;
 
@@ -124,6 +127,8 @@ export function StoryDetailPage({ id }: { id: string }) {
     const handleDeleteAsset = useCallback(async (permanent: boolean) => {
         if (!deleteAssetTarget) return;
         const filename = deleteAssetTarget;
+        const position = queryClient.getQueryData<FullStory>(['story', id])?.metadata.assets.indexOf(filename) ?? -1;
+        let removed = false;
         setDeleteAssetTarget(null);
         if (lightboxAsset === filename) setLightboxAsset(null);
 
@@ -136,6 +141,7 @@ export function StoryDetailPage({ id }: { id: string }) {
 
         try {
             const result = await deleteStoryMedia.mutateAsync({ id, filename, permanent });
+            removed = true;
 
             // Strip any inline image references to the deleted asset from the body.
             // Milkdown serializes images as ![caption](/assets/filename).
@@ -157,7 +163,15 @@ export function StoryDetailPage({ id }: { id: string }) {
                     updateStory.mutate({ id, data: { content: contentRef2.current }, baseVersion: version });
                 },
             })) return;
-            // Roll back the optimistic update on failure
+            // Roll back the optimistic update on failure: at once, as the refetch may have no server
+            if (!removed && position >= 0) {
+                queryClient.setQueryData(['story', id], (old: FullStory | undefined) => {
+                    if (!old || old.metadata.assets.includes(filename)) return old;
+                    const assets = [...old.metadata.assets];
+                    assets.splice(position, 0, filename);
+                    return { ...old, metadata: { ...old.metadata, assets } };
+                });
+            }
             queryClient.invalidateQueries({ queryKey: ['story', id] });
             toastFailure('Failed to remove photo', error);
         }
@@ -276,12 +290,28 @@ export function StoryDetailPage({ id }: { id: string }) {
     const [uploading, setUploading] = useState(0);
     /** The draft of a new story being created: a photo and a save share one. */
     const creatingRef = useRef<Promise<FullStory> | null>(null);
+    const [createKey] = useState(newCreateKey);
+    /** Creations without an answer. One can have reached the server all the same: creating again
+     *  then returns that story, whatever it was sent (§5.5). */
+    const unansweredCreatesRef = useRef<CreateStoryInput[]>([]);
+    /** Whether the server has, or may have, a draft of this new story. */
+    const mayHaveDraft = () => !!silentlyCreatedIdRef.current || !!creatingRef.current || unansweredCreatesRef.current.length > 0;
     const createDraft = (input: CreateStoryInput) => {
-        creatingRef.current ??= createStory.mutateAsync(input).then((created) => {
+        creatingRef.current ??= createStory.mutateAsync({ data: input, createKey }).then((created) => {
             silentlyCreatedIdRef.current = created.id;
-            editBase.reset(created._version);
-            savedText(created);
+            const unanswered = unansweredCreatesRef.current;
+            unansweredCreatesRef.current = [];
+            if (unanswered.length === 0 || [...unanswered, input].some((sent) => isCreatedFrom(created, sent))) {
+                editBase.reset(created._version);
+                savedText(created);
+            } else {
+                // Someone else has changed it since: the next save must conflict
+                editBase.reset(UNSEEN_VERSION);
+            }
             return created;
+        }, (error) => {
+            if (mayHaveArrived(error)) unansweredCreatesRef.current.push(input);
+            throw error;
         }).finally(() => { creatingRef.current = null; });
         return creatingRef.current;
     };
@@ -334,13 +364,15 @@ export function StoryDetailPage({ id }: { id: string }) {
     // Block all router navigation (sidebar, back, programmatic) when there are
     // unsaved edits. allowNavigationRef bypasses the guard for intentional saves/discards.
 
+    const leavingLosesWork = useCallback(() => {
+        if (allowNavigationRef.current) return false;
+        return isEditMode && (isDirty || mayHaveDraft() || uploadsRef.current.size > 0 || reportsTyping());
+    }, [isEditMode, isDirty]);
     const blocker = useBlocker({
-        shouldBlockFn: useCallback(() => {
-            if (allowNavigationRef.current) return false;
-            return isEditMode && (isDirty || !!silentlyCreatedIdRef.current || !!creatingRef.current || uploadsRef.current.size > 0 || reportsTyping());
-        }, [isEditMode, isDirty]),
+        shouldBlockFn: leavingLosesWork,
         withResolver: true,
-        enableBeforeUnload: true,
+        // Reloading and closing the tab: the browser asks, in the same cases
+        enableBeforeUnload: leavingLosesWork,
     });
 
     // Surface the existing discard dialog whenever the blocker intercepts navigation
@@ -351,13 +383,13 @@ export function StoryDetailPage({ id }: { id: string }) {
     // On unmount: if a draft was auto-created but never explicitly saved, delete it + its assets.
     useEffect(() => {
         return () => {
-            const draftId = silentlyCreatedIdRef.current;
-            if (!draftId || userExplicitlySavedRef.current) return;
+            if (userExplicitlySavedRef.current || !mayHaveDraft()) return;
             // Fire-and-forget. The server also deletes the draft's uploads that nothing else
             // uses when the user may delete files (admins); for editors they stay as orphans.
-            storiesApi.deleteStory(draftId).catch(() => {});
+            storiesApi.deleteCreated(createKey).catch(() => {});
         };
-    }, []); // Intentionally empty: runs only on unmount. storiesApi is a stable module singleton; refs are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs only on unmount; the key never changes, and the rest reads refs
+    }, []);
     // Latest fm/content for async callbacks that read them after an await.
     const fmRef = useRef(fm);
     const contentRef2 = useRef(content);
@@ -408,6 +440,13 @@ export function StoryDetailPage({ id }: { id: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [content, fm, isDirty, autoSavePaused, conflict, autoSaveRetry]);
 
+    // What could not be saved while offline is saved once the connection is back
+    useEffect(() => {
+        const retry = () => setAutoSaveRetry((n) => n + 1);
+        window.addEventListener('online', retry);
+        return () => window.removeEventListener('online', retry);
+    }, []);
+
     const doSave = async (navigateAfter = true): Promise<void> => {
         // Not the state: a save that follows another runs before the next render's
         const fm = fmRef.current;
@@ -448,9 +487,30 @@ export function StoryDetailPage({ id }: { id: string }) {
                 people: mentionedPeople,
                 private: fm.isPrivate,
             };
-            if (isNew && silentlyCreatedIdRef.current) {
-                const createdId = silentlyCreatedIdRef.current;
-                await saveText(createdId, payload, signal);
+            if (isNew) {
+                let createdId = silentlyCreatedIdRef.current;
+                let saved = false;
+                if (!createdId) {
+                    const input: CreateStoryInput = {
+                        ...payload, title: fm.title, date: payload.date ?? undefined, place: payload.place ?? undefined,
+                    };
+                    const mayExist = mayHaveDraft();
+                    const created = await createDraft(input);
+                    if (signal.aborted) return;
+                    createdId = created.id;
+                    // An earlier try can have made it, with what was sent then
+                    saved = !mayExist || isCreatedFrom(created, input);
+                }
+                if (!saved) {
+                    try {
+                        await saveText(createdId, payload, signal);
+                    } catch (error) {
+                        if (signal.aborted || !(error instanceof ApiError && error.status === 404)) throw error;
+                        // The draft is gone, such as by a Discard whose answer was lost: make it again
+                        silentlyCreatedIdRef.current = null;
+                        return await doSave(navigateAfter);
+                    }
+                }
                 if (signal.aborted) return;
                 if (!markSaved() && navigateAfter) return await doSave();
                 if (leaves()) {
@@ -458,18 +518,6 @@ export function StoryDetailPage({ id }: { id: string }) {
                     userExplicitlySavedRef.current = true;
                     allowNavigationRef.current = true;
                     navigate({ to: '/stories/$id', params: { id: createdId } });
-                }
-            } else if (isNew) {
-                const created = await createDraft({
-                    ...payload, title: fm.title, date: payload.date ?? undefined, place: payload.place ?? undefined,
-                });
-                if (signal.aborted) return;
-                if (!markSaved() && navigateAfter) return await doSave();
-                if (leaves()) {
-                    toast.success('Story created');
-                    userExplicitlySavedRef.current = true;
-                    allowNavigationRef.current = true;
-                    navigate({ to: '/stories/$id', params: { id: created.id } });
                 }
             } else {
                 await saveText(id, payload, signal);
@@ -549,13 +597,23 @@ export function StoryDetailPage({ id }: { id: string }) {
         if (isNew) {
             // Delete the draft, also one still being created, then allow navigation
             await creatingRef.current?.catch(() => {});
-            const draftId = silentlyCreatedIdRef.current;
-            if (draftId) {
+            if (mayHaveDraft()) {
+                setIsSaving(true);
                 try {
                     // Deleting the story also deletes its unused uploads for admins (see unmount)
-                    await storiesApi.deleteStory(draftId);
-                    silentlyCreatedIdRef.current = null;
-                } catch { /* best-effort */ }
+                    await storiesApi.deleteCreated(createKey);
+                } catch (error) {
+                    // The draft is, or may be, still there: stay, so it can be tried again
+                    leavingRef.current = false;
+                    if (viaBlocker) blocker.reset?.();
+                    toastFailure('Failed to discard changes', error);
+                    setAutoSaveRetry((n) => n + 1);
+                    return;
+                } finally {
+                    setIsSaving(false);
+                }
+                silentlyCreatedIdRef.current = null;
+                unansweredCreatesRef.current = [];
             }
             if (viaBlocker) {
                 blocker.proceed?.();

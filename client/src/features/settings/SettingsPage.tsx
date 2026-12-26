@@ -4,7 +4,7 @@ import { usePermissions } from '@/shared/api/auth';
 import { useGedcomExport } from '@/shared/lib/useGedcomExport';
 import { useRebuilding } from '@/shared/lib/useForceRebuild';
 import { ForceRebuildDialog } from '@/shared/components/ForceRebuildDialog';
-import { throwApiError } from '@/shared/api/errors';
+import { failureReason, throwApiError } from '@/shared/api/errors';
 import { isForbidden } from '@/shared/lib/errorToast';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
@@ -133,7 +133,7 @@ export function SettingsPage() {
         } catch (err) {
             setImporting(false);
             // A 403 already shows the permission toast (AuthGate): don't repeat it inline
-            if (!isForbidden(err)) setImportError(err instanceof Error && err.message ? err.message : 'Upload failed');
+            if (!isForbidden(err)) setImportError(failureReason(err, 'Upload failed'));
         }
     }, [importFile, importMode, navigate]);
 

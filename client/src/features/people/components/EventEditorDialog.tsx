@@ -882,11 +882,21 @@ export function EventEditorDialog({
                                 const idx = visibleEventAssets.indexOf(fn);
                                 const next = idx >= 0 ? (visibleEventAssets[idx + 1] ?? visibleEventAssets[idx - 1] ?? null) : null;
                                 setDeleteAssetTarget(null);
+                                const position = eventAssets.indexOf(fn);
+                                const eventId = openEventIdRef.current;
                                 setEventAssets(prev => prev.filter(a => a !== fn));
                                 if (lightboxFile === fn) setLightboxFile(next);
                                 deleteGalleryAsset.mutate(
                                     { filename: fn, force: true },
-                                    { onError: (error) => toastFailure('Failed to delete asset.', error) }
+                                    {
+                                        onError: (error) => {
+                                            // Still there: an Update must not take it off the event
+                                            if (openEventIdRef.current === eventId) {
+                                                setEventAssets(prev => prev.includes(fn) ? prev : [...prev.slice(0, position), fn, ...prev.slice(position)]);
+                                            }
+                                            toastFailure('Failed to delete asset.', error);
+                                        },
+                                    }
                                 );
                             }}
                         >

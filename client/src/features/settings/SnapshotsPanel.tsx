@@ -5,6 +5,7 @@ import { RestoreDialog } from '@/shared/components/RestoreDialog';
 import { useCreateSnapshot, useDeleteSnapshot, useSnapshots } from '@/shared/api/hooks';
 import { usePermissions } from '@/shared/api/auth';
 import type { GitSnapshot } from '@/shared/api/git';
+import { failureReason } from '@/shared/api/errors';
 import { isForbidden, toastFailure } from '@/shared/lib/errorToast';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -138,7 +139,7 @@ export function NewSnapshotDialog({ onClose }: { onClose: () => void }) {
             },
             onError: (err) => {
                 // A 403 already shows the permission toast (AuthGate)
-                if (!isForbidden(err)) setError(err instanceof Error && err.message ? err.message : 'Could not create the snapshot');
+                if (!isForbidden(err)) setError(failureReason(err, 'Could not create the snapshot'));
             },
         });
     };

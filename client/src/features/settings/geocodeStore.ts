@@ -7,6 +7,7 @@ import {
     clearBatchGeocodeResults,
     applyBatchGeocode,
 } from '@/shared/api/client';
+import { failureReason } from '@/shared/api/errors';
 
 export type ConfidenceFilter = 'all' | 'high' | 'medium' | 'low' | 'unmatched';
 export type SortBy = 'alpha' | 'events';
@@ -180,7 +181,7 @@ export const useGeocodeStore = create<GeocodeState>((set, get) => ({
             // Poll for progress
             pollForResults(set);
         } catch (err) {
-            set({ status: 'error', error: err instanceof Error ? err.message : 'Failed to start scan', progress: null });
+            set({ status: 'error', error: failureReason(err, 'Failed to start scan'), progress: null });
         }
     },
 

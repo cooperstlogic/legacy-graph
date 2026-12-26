@@ -17,7 +17,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const queryClient = useQueryClient();
     const session = useSession();
     const { requested: loginRequested, dismiss } = useLoginRequest();
-    const logout = useLogout();
+    const logout = useLogout("Can't reach the server. Try again in a moment.");
 
     useEffect(() => {
         if (reportingInstalled) return;

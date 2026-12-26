@@ -1,4 +1,4 @@
-import type { FullStory, UpdateStoryInput } from '@/shared/api/stories';
+import type { CreateStoryInput, FullStory, UpdateStoryInput } from '@/shared/api/stories';
 import type { Place } from '@/shared/api/people';
 
 /** The fields of a story the editor writes, besides its text. */
@@ -35,6 +35,11 @@ export function isSaveOf(story: FullStory, data: UpdateStoryInput, before: FullS
         && now.date === (data.date === undefined ? was.date : data.date ?? '')
         && samePlace(now.place, data.place === undefined ? was.place : data.place)
         && now.isPrivate === (data.private ?? was.isPrivate);
+}
+
+/** Whether `story` is what creating one with `data` gives, in everything the editor writes. */
+export function isCreatedFrom(story: FullStory, { title, content = '', date, place, private: isPrivate = false }: CreateStoryInput): boolean {
+    return isSaveOf(story, { title, content, date: date ?? null, place: place ?? null, private: isPrivate }, story);
 }
 
 /** Whether everything the editor writes is the same in both (their photos can differ). */

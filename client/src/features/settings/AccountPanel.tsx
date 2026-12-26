@@ -5,6 +5,7 @@ import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
 import { useChangePassword, useLogout, useSession } from '@/shared/api/auth';
+import { failureReason } from '@/shared/api/errors';
 import { SettingsSection } from '@/features/settings/SettingsSection';
 
 const MIN_PASSWORD_LENGTH = 12;
@@ -32,7 +33,7 @@ export function AccountPanel() {
                 setCurrent(''); setNext(''); setRepeat('');
                 toast.success('Password changed. Your other sessions have been signed out.');
             },
-            onError: (err) => setError(err instanceof Error ? err.message : 'Could not change the password.'),
+            onError: (err) => setError(failureReason(err, 'Could not change the password.')),
         });
     };
 

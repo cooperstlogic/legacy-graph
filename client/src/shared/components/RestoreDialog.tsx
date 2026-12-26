@@ -2,6 +2,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { AlertTriangle, Loader2, ShieldCheck } from 'lucide-react';
 import { useGitCommitDetail, useRestore } from '@/shared/api/hooks';
+import { failureReason } from '@/shared/api/errors';
 import { isForbidden } from '@/shared/lib/errorToast';
 import { relativeTime } from '@/shared/lib/gitFormat';
 import { comparePersonSummaries, findPersonFile, summarizePersonYaml, type PersonSummary } from '@/shared/lib/personSnapshot';
@@ -58,7 +59,7 @@ export function RestoreDialog(props: RestoreDialogProps) {
             },
             onError: (err) => {
                 // A 403 already shows the permission toast (AuthGate)
-                if (!isForbidden(err)) setError(err instanceof Error && err.message ? err.message : 'Restore failed');
+                if (!isForbidden(err)) setError(failureReason(err, 'Restore failed'));
             },
         });
     };

@@ -268,7 +268,7 @@ export const useStory = (id: string) => {
 export const useCreateStory = () => {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: (data: CreateStoryInput) => storiesApi.createStory(data),
+        mutationFn: ({ data, createKey }: { data: CreateStoryInput; createKey: string }) => storiesApi.createStory(data, createKey),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['stories'] });
             queryClient.invalidateQueries({ queryKey: ['search'] });
