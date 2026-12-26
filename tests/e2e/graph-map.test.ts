@@ -78,9 +78,10 @@ async function view(page: Page, mode: 'fan' | 'pedigree') {
         const m = (g as SVGGElement).transform.baseVal.consolidate()!.matrix;
         return { k: m.a, x: m.e, y: m.f };
     });
-    let last = await read();
-    await expect.poll(async () => { const now = await read(); const same = now.k === last.k && now.x === last.x && now.y === last.y; last = now; return same; }, { intervals: [250] }).toBe(true);
-    return last;
+    // The first read is at once, the next ones 250 ms apart
+    let last: Awaited<ReturnType<typeof read>> | null = null;
+    await expect.poll(async () => { const was = last; last = await read(); return was && last.k === was.k && last.x === was.x && last.y === was.y; }, { intervals: [250] }).toBe(true);
+    return last!;
 }
 
 /** The force graph's saved zoom and centre. */
@@ -576,6 +577,14 @@ for (const mode of ['fan', 'pedigree'] as const) {
             return view(page, mode);
         };
         expect(await visitMap()).toEqual(moved);
+        // Also when that person is picked again
+        expect(await visitMap(label(1))).toEqual(moved);
+        await picker(page).click();
+        await page.getByRole('banner').getByRole('button', { name: `${label(1)} ` }).click();
+        await page.waitForTimeout(600); // longer than it takes to save
+        await page.reload();
+        await expect(first).toBeVisible();
+        expect(await view(page, mode)).toEqual(moved);
         const other = await visitMap(label(3));
         expect({ x: other.x, y: other.y }).toEqual({ x: start.x, y: start.y });
     });
@@ -595,6 +604,8 @@ for (const mode of ['fan', 'pedigree'] as const) {
         await page.mouse.down();
         await page.mouse.move(460, 620, { steps: 5 });
         await page.mouse.up();
+        // Nor does the drag select the page's text
+        expect(await page.evaluate(() => getSelection()!.toString())).toBe('');
         const after = await view(page, mode);
         expect({ x: Math.round(after.x - before.x), y: Math.round(after.y - before.y) }).toEqual({ x: 60, y: -30 });
         await expect.poll(async () => Math.round((await preview(page).boundingBox())!.x - was.x)).toBe(60);

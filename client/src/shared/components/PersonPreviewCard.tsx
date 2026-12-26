@@ -134,7 +134,7 @@ export function PersonPreviewCard({
         return (
             <>
                 {/* The chart below can still be moved (usePanZoom) */}
-                <div data-pan-surface className="absolute inset-0 z-20 bg-black/20" onClick={onClose} />
+                <div data-pan-surface className="absolute inset-0 z-20 select-none bg-black/20" onClick={onClose} />
                 <div
                     className="absolute bottom-0 left-0 right-0 z-30 rounded-t-2xl border-t border-border bg-card p-4 shadow-lg animate-in slide-in-from-bottom duration-200"
                     data-testid="person-preview-sheet"
@@ -188,7 +188,7 @@ export function PersonPreviewCard({
 
     return (
         <>
-            <div data-pan-surface className="fixed inset-0 z-20" onClick={onClose} />
+            <div data-pan-surface className="fixed inset-0 z-20 select-none" onClick={onClose} />
             <div
                 // transition-none: the duration is for opening, not for moving along with the chart
                 className="absolute z-30 w-60 rounded-xl border border-border bg-card shadow-lg p-3 animate-in fade-in zoom-in-95 duration-150 transition-none"

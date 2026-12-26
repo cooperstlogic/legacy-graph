@@ -415,11 +415,12 @@ export function FamilyGraphPanel() {
     const handleSetRoot = useCallback((id: string | null) => {
         // We no longer reheat on root change — keep the stable topological layout
         // and just update the visual highlighting and camera focus.
+        const changed = id !== rootPersonIdRef.current;
         rootPersonIdRef.current = id;
         setRootPersonId(id);
         saveForceState(id);
         // Clear fan/pedigree view+expand state so the fresh root starts at default zoom
-        updateDs({ fanView: null, pedigreeView: null, pedigreeExpanded: null });
+        if (changed) updateDs({ fanView: null, pedigreeView: null, pedigreeExpanded: null });
 
         // Always freeze simulation synchronously — this runs before the next rAF tick,
         // so nodes stop immediately instead of drifting until the forces effect fires.
