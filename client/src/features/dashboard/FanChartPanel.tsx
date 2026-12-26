@@ -209,11 +209,13 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
     const outerR = Math.max(BASE_R, ...arcs.map((a) => a.outerR));
     const fitScale = Math.min(1, (Math.min(dims.width, dims.height) * 0.45) / outerR);
     const hasAutoFitRef = useRef(false);
+    // The hidden panel saves the view it starts with, before there is a person to show
+    const untouched = !initialView || (initialView.scale === 1 && initialView.pan.x === 0 && initialView.pan.y === 0);
     useEffect(() => {
-        if (hasAutoFitRef.current || initialView || !dims.measured || arcs.length === 0) return;
+        if (hasAutoFitRef.current || !untouched || !dims.measured || arcs.length === 0) return;
         hasAutoFitRef.current = true;
         setView({ scale: fitScale, pan: { x: 0, y: 0 } });
-    }, [arcs, dims.measured, fitScale, initialView, setView]);
+    }, [arcs, dims.measured, fitScale, untouched, setView]);
     useImperativeHandle(ref, () => ({ resetView: () => setView({ scale: fitScale, pan: { x: 0, y: 0 } }) }));
 
     // The rings' width follows the panel's size, and so does the fan's place in it: when the
@@ -626,7 +628,7 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
             </ChartLegend>
 
             {/* Hint */}
-            <p className="absolute bottom-3 left-3 text-[10px] text-muted-foreground/50 pointer-events-none">
+            <p className="absolute bottom-3 left-3 max-w-[calc(100%-9rem)] text-[10px] text-muted-foreground/50 pointer-events-none">
                 <span className="pointer-coarse:hidden">Scroll to zoom · drag to pan · click arc for options</span>
                 <span className="hidden pointer-coarse:inline">Pinch to zoom · drag to pan · tap for options</span>
             </p>

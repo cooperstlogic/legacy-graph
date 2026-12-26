@@ -103,6 +103,12 @@ async function fingers(page: Page) {
             for (let i = 1; i <= 8; i++) await send('touchMove', [{ x: from.x + by.x * i / 8, y: from.y + by.y * i / 8 }]);
             await send('touchEnd', []);
         },
+        async twoFingerTap(first: Point, second: Point) {
+            await send('touchStart', [first]);
+            await send('touchStart', [first, second]);
+            await send('touchEnd', [second]);
+            await send('touchEnd', []);
+        },
         /** Two fingers, `from` apart, moved to `to` apart around `centre`, then lifted one by one. */
         async pinch(centre: Point, from: number, to: number) {
             const at = (d: number) => [{ x: centre.x - d / 2, y: centre.y }, { x: centre.x + d / 2, y: centre.y }];
@@ -308,6 +314,8 @@ test.describe('Touch', () => {
         const panned = await forceStill(page);
         expect((start.cy - panned.cy) * start.k).toBeCloseTo(70, -1);
         await expect(preview(page)).toHaveCount(0);
+        // Nor the card a mouse gets by hovering
+        await expect(page.getByTestId('person-hover-card')).toHaveCount(0);
         // Again, now that a person was touched last: they must not be what moves
         await touch.drag({ x: at.x, y: at.y + 70 }, { x: 0, y: -70 });
         expect((await forceStill(page)).cy).toBeCloseTo(start.cy, 0);
@@ -321,6 +329,9 @@ test.describe('Touch', () => {
         await expect(preview(page)).toHaveCount(0);
 
         await bringToMiddle();
+        await touch.twoFingerTap({ x: at.x - 120, y: at.y + 150 }, at);
+        await page.waitForTimeout(300);
+        await expect(preview(page)).toHaveCount(0);
         await touch.tap(at);
         await expect(page.getByTestId('person-preview-sheet')).toContainText('Number5');
         await page.setViewportSize(PHONE_TURNED);
@@ -350,6 +361,46 @@ for (const mode of ['fan', 'pedigree'] as const) {
         const under = (v: typeof before) => ({ x: (350 - v.x) / v.k, y: (300 - v.y) / v.k });
         expect(under(after).x).toBeCloseTo(under(before).x, 0);
         expect(under(after).y).toBeCloseTo(under(before).y, 0);
+    });
+}
+
+test('fan: the whole fan is in view the first time, also when the person was picked elsewhere', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, PHONE, 'force', null);
+    // Long enough for the page to have saved everything it saves by itself
+    await page.waitForTimeout(1000);
+    await page.goto('/map');
+    await picker(page).click();
+    await toolbar(page).getByRole('button', { name: 'Person Number1 ' }).click();
+    await page.getByRole('button', { name: 'Open navigation' }).click();
+    await page.getByRole('link', { name: 'Graph' }).click();
+    await modeButton(page, 'fan').click();
+    await expect(chart(page, 'fan').locator('[data-arc-id="1:0"]')).toBeVisible();
+    await view(page, 'fan');
+    const outside = await chart(page, 'fan').locator('[data-arc-id]').evaluateAll(arcs =>
+        arcs.filter((a) => { const b = a.getBoundingClientRect(); return b.left < 0 || b.right > innerWidth; }).length);
+    expect(outside).toBe(0);
+});
+
+for (const mode of ['fan', 'pedigree'] as const) {
+    test(`${mode}: the chart can be moved while a preview is open, which follows it`, async ({ page }) => {
+        await fakeApi(page);
+        await openGraph(page, { width: 1280, height: 800 }, mode);
+        await (mode === 'fan' ? chart(page, 'fan').locator('[data-arc-id="1:0"]') : card(page, 1)).click();
+        await expect(preview(page)).toBeVisible();
+        const before = await view(page, mode);
+        // It grows a little as it opens
+        await preview(page).evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
+        const was = (await preview(page).boundingBox())!;
+        await page.mouse.move(400, 650);
+        await page.mouse.down();
+        await page.mouse.move(460, 620, { steps: 5 });
+        await page.mouse.up();
+        const after = await view(page, mode);
+        expect({ x: Math.round(after.x - before.x), y: Math.round(after.y - before.y) }).toEqual({ x: 60, y: -30 });
+        await expect.poll(async () => Math.round((await preview(page).boundingBox())!.x - was.x)).toBe(60);
+        await page.mouse.click(400, 650);
+        await expect(preview(page)).toHaveCount(0);
     });
 }
 
@@ -399,6 +450,36 @@ test.describe('Turning the phone', () => {
         await expect(card(page, 8)).toHaveCount(0);
         const back = await view(page, 'pedigree');
         for (const key of ['k', 'x', 'y'] as const) expect(back[key], key).toBeCloseTo(before[key], 1);
+    });
+
+    test('pedigree: the layout switched between turns starts from its own view', async ({ page }) => {
+        await fakeApi(page);
+        await openGraph(page, PHONE, 'pedigree');
+        await expect(card(page, 1)).toBeVisible();
+        await page.mouse.move(300, 650);
+        await page.mouse.down();
+        await page.mouse.move(60, 650, { steps: 5 });
+        await page.mouse.up();
+        const portrait = await view(page, 'pedigree');
+        await page.setViewportSize(PHONE_TURNED);
+        await expect(card(page, 8)).toHaveCount(1);
+        await page.getByTitle('Vertical layout').click();
+        const nearest = () => chart(page, 'pedigree').evaluate((svg) => {
+            const box = svg.getBoundingClientRect();
+            return [...svg.querySelectorAll('[data-person-id]')].map((e) => {
+                const b = e.querySelector('rect')!.getBoundingClientRect();
+                return { id: e.getAttribute('data-person-id'), d: Math.hypot(b.x + b.width / 2 - box.x - box.width / 2, b.y + b.height / 2 - box.y - box.height / 2) };
+            }).sort((a, b) => a.d - b.d)[0];
+        });
+        await view(page, 'pedigree');
+        const turned = await nearest();
+        await page.setViewportSize(PHONE);
+        await expect(card(page, 8)).toHaveCount(0);
+        const back = await view(page, 'pedigree');
+        // Not the other layout's position
+        expect(Math.abs(back.x - portrait.x) + Math.abs(back.y - portrait.y)).toBeGreaterThan(5);
+        const now = await nearest();
+        expect(now.d).toBeLessThan(turned.d + 60);
     });
 
     test('mode, focal person, zoom and the open preview are kept', async ({ page }) => {

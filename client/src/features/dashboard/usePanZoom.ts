@@ -23,7 +23,7 @@ interface PanZoomOptions {
  * straight to the DOM while it changes, and to React's state once it stands still.
  *
  * Spread `handlers` on the panel (`containerRef`), mark the SVG with `data-pan-surface` (a gesture
- * starts there, not on the buttons over it) and give its content group `transformGroupRef` and
+ * starts there or on an open preview's backdrop, not on the buttons over it) and give its content group `transformGroupRef` and
  * `transform`. A click that ends a gesture reaches nothing in the panel.
  */
 export function usePanZoom({ minScale, maxScale, originBelowMiddle = 0, initialView, onViewChange, onUserMove }: PanZoomOptions) {

@@ -196,7 +196,12 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
         const places = treeNodes.flatMap(({ node, x, y }) => (node.id ? [{ id: node.id, x: x + CARD_W / 2, y: y + CARD_H / 2 }] : []));
         const was = layoutRef.current;
         layoutRef.current = { compact, places };
-        if (!was || was.compact === compact) return;
+        if (!was) return;
+        if (was.compact === compact) {
+            // Other people, or the other layout: the view from before the turn was not of these
+            viewBeforeRef.current = null;
+            return;
+        }
         const view = viewRef.current;
         const before = viewBeforeRef.current;
         setView(before?.compact === compact ? before.view : { scale: view.scale, pan: panForLayout(view, was.places, places) });

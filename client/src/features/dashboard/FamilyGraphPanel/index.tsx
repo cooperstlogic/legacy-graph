@@ -1381,9 +1381,11 @@ export function FamilyGraphPanel() {
                                 opacity: forceGraphReady ? 1 : 0,
                                 touchAction: 'none',
                             }}
-                            onTouchStart={countTouches}
-                            onTouchEnd={countTouches}
-                            onTouchCancel={countTouches}
+                            // Capture: the library stops these events on the canvas
+                            onTouchStartCapture={countTouches}
+                            onTouchEndCapture={countTouches}
+                            onTouchCancelCapture={countTouches}
+                            onPointerDownCapture={(e) => { if (e.pointerType === 'mouse') touchesRef.current.multiple = false; }}
                         >
                             <ForceGraph2D
                                 ref={fgRef as React.RefObject<ForceGraphMethods>}
@@ -1423,9 +1425,10 @@ export function FamilyGraphPanel() {
                         </div>
                     )}
 
-                    {/* Hover tooltip — force mode only, hidden when click card is open */}
-                    {dsState.vizMode === 'force' && hoveredNodeId && !clickedNode && (
+                    {/* Hover tooltip — force mode only, hidden when click card is open; a finger doesn't hover */}
+                    {dsState.vizMode === 'force' && !coarsePointer && hoveredNodeId && !clickedNode && (
                         <div
+                            data-testid="person-hover-card"
                             className="pointer-events-none absolute z-50"
                             style={{
                                 left: tooltipPos.x + 16,
