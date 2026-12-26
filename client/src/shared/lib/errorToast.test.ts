@@ -16,11 +16,16 @@ describe('toastFailure', () => {
         expect(toast.error).toHaveBeenCalledWith('Failed to link.');
     });
 
-    it('says why a file was refused for its size', () => {
-        toastFailure('Upload failed.', new ApiError(413, 'Payload Too Large', {}));
-        toastFailure('Failed to upload photo', new ApiError(413, 'Payload Too Large', {}));
+    it('says why a file or a text was refused for its size', () => {
+        const refused = (code?: string) => new ApiError(413, 'Payload Too Large', { code });
+        toastFailure('Upload failed.', refused('FILE_TOO_LARGE'));
+        toastFailure('Failed to upload photo', refused('FST_REQ_FILE_TOO_LARGE'));
+        toastFailure('Failed to save story', refused('FST_ERR_CTP_BODY_TOO_LARGE'));
+        // Refused by something in front of the server, whose limit is not known
+        toastFailure('Upload failed.', refused());
         expect(vi.mocked(toast.error).mock.calls).toEqual([
             ['Upload failed: the file is larger than 50 MB'], ['Failed to upload photo: the file is larger than 50 MB'],
+            ['Failed to save story: it is larger than 1 MB'], ['Upload failed: it is too large'],
         ]);
     });
 

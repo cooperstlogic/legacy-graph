@@ -1488,27 +1488,62 @@ test.describe('story editor', () => {
         }
     });
 
-    test('Discard after a failed Overwrite leaves the other version alone', async ({ page }) => {
+    for (const photo of [false, true]) {
+        test(`Discard after a failed Overwrite${photo ? ' and then a photo' : ''} leaves the other version alone`, async ({ page }) => {
+            await fakeApi(page);
+            const server = await storyServer(page, 'Old text');
+            // As the real server: a photo is added whatever the version
+            await page.route(url => url.pathname === `/api/stories/${STORY.id}/media`, (route) => {
+                const previous = `v${server.version}`;
+                server.version++;
+                return route.fulfill({
+                    json: { ...STORY, content: server.content, _version: `v${server.version}`, metadata: { ...STORY.metadata, title: server.title, date: server.date ?? undefined, assets: [PHOTO] } },
+                    headers: { ETag: `"v${server.version}"`, 'X-Previous-Version': `"${previous}"` },
+                });
+            });
+            const editor = page.locator('[contenteditable="true"]');
+            const toasts = page.locator('[data-sonner-toast]');
+            await page.goto(`/stories/${STORY.id}?mode=edit`);
+            await expect(editor).toHaveText('Old text');
+            await editor.click();
+            await page.keyboard.type('Mine');
+            byOther(server, 'Their text');
+            await button(page, 'Save').click();
+            const conflict = page.getByRole('dialog', { name: 'Someone else changed this story' });
+            await expect(conflict).toBeVisible();
+            server.fail = true;
+            await button(conflict, 'Overwrite with mine').click();
+            await expect(toasts.filter({ hasText: 'Failed to save story' })).toBeVisible();
+            if (photo) {
+                // Auto-save keeps failing until Discard, so only the photo gets through
+                await paste(editor);
+                await expect(editor.locator('img').first()).toBeAttached();
+            }
+            await openDiscard(page);
+            server.fail = false;
+            await button(page.getByRole('dialog', { name: 'Discard changes?' }), 'Discard').click();
+            await expect(toasts.filter({ hasText: 'Not reverted' })).toBeVisible();
+            expect(server.content).toBe('Their text');
+            expect(server.title).toBe('Their title');
+            await expect(page.getByText('Their text')).toBeVisible();
+        });
+    }
+
+    test('Discard puts a date back as it was written', async ({ page }) => {
         await fakeApi(page);
         const server = await storyServer(page, 'Old text');
-        const editor = page.locator('[contenteditable="true"]');
-        const toasts = page.locator('[data-sonner-toast]');
-        await page.goto(`/stories/${STORY.id}?mode=edit`);
-        await expect(editor).toHaveText('Old text');
-        await editor.click();
-        await page.keyboard.type('Mine');
-        byOther(server, 'Their text');
-        await button(page, 'Save').click();
-        const conflict = page.getByRole('dialog', { name: 'Someone else changed this story' });
-        await expect(conflict).toBeVisible();
-        server.fail = true;
-        await button(conflict, 'Overwrite with mine').click();
-        await expect(toasts.filter({ hasText: 'Failed to save story' })).toBeVisible();
-        server.fail = false;
-        await discard(page);
-        await expect(toasts.filter({ hasText: 'Not reverted' })).toBeVisible();
-        expect(server.content).toBe('Their text');
-        await expect(page.getByText('Their text')).toBeVisible();
+        const date = page.getByPlaceholder('Date (e.g. 15 Jun 1944)');
+        for (const written of ['Summer 1944', '1901']) {
+            server.date = written;
+            await page.goto(`/stories/${STORY.id}?mode=edit`);
+            await expect(date).toHaveValue(written);
+            await date.fill('1950');
+            await expect.poll(() => server.date, { timeout: 8000 }).toContain('1950');
+            await status(page, 'Saved');
+            await discard(page);
+            await expect(button(page, 'Edit Story')).toBeVisible();
+            await expect.poll(() => server.date).toBe(written);
+        }
     });
 
     test('a story\'s date can be removed, and Discard removes one that was added', async ({ page }) => {

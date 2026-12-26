@@ -168,7 +168,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 setContent(cleaned);
                 setIsDirty(true);
                 setEditorResetKey((k) => k + 1);
-                ownCopyRef.current = await updateStory.mutateAsync({ id, data: { content: cleaned }, baseVersion: baseFor(id) });
+                savedText(await updateStory.mutateAsync({ id, data: { content: cleaned }, baseVersion: baseFor(id) }));
             }
             toast.success(storyMediaToast(permanent, result));
         } catch (error) {
@@ -241,27 +241,31 @@ export function StoryDetailPage({ id }: { id: string }) {
     /** The story as this session last loaded or saved it. A newer copy with the same text differs
      *  only by photos the user added here, also when an upload's answer never came. */
     const ownCopyRef = useRef<FullStory | null>(null);
-    /** The version of someone else's copy the user chose to overwrite, until a save has done so. */
-    const overwritingRef = useRef<string | null>(null);
+    /** The user chose to overwrite someone else's text, and no save has done so yet. Not told by the
+     *  version: adding or removing a photo moves that on, and the text is still theirs. */
+    const overwritePendingRef = useRef(false);
+    const savedText = (saved: FullStory) => {
+        ownCopyRef.current = saved;
+        overwritePendingRef.current = false;
+    };
     /** Saves the editor's text. A conflict in which everything a save writes is still as this session
      *  left it is only a photo of the user's own, whose upload's answer never came: nobody's change
      *  would be lost, so it is sent again. Not once `signal` says the session was discarded. */
     const saveText = async (targetId: string, data: UpdateStoryInput, signal?: AbortSignal, baseVersion: BaseVersion = baseFor(targetId)) => {
         try {
-            ownCopyRef.current = await updateStory.mutateAsync({ id: targetId, data, baseVersion });
+            savedText(await updateStory.mutateAsync({ id: targetId, data, baseVersion }));
         } catch (error) {
             const current = conflictOf<FullStory>(error)?.current;
             const ownCopy = ownCopyRef.current;
             if (signal?.aborted || !current || !ownCopy || !sameText(current, ownCopy)) throw error;
             editBase.reset(current._version);
-            ownCopyRef.current = await updateStory.mutateAsync({ id: targetId, data, baseVersion: baseFor(targetId) });
+            savedText(await updateStory.mutateAsync({ id: targetId, data, baseVersion: baseFor(targetId) }));
         }
     };
     /** What an edit session starts from: the base version of its saves, and what Discard goes back to. */
     const startSessionFrom = (from: FullStory) => {
         editBase.reset(from._version);
-        ownCopyRef.current = from;
-        overwritingRef.current = null;
+        savedText(from);
         snapRef.current = { content: from.content ?? '', fm: frontmatterOf(from), version: from._version ?? null };
     };
     /** Set whenever the editor reports something typed. */
@@ -284,7 +288,7 @@ export function StoryDetailPage({ id }: { id: string }) {
         creatingRef.current ??= createStory.mutateAsync(input).then((created) => {
             silentlyCreatedIdRef.current = created.id;
             editBase.reset(created._version);
-            ownCopyRef.current = created;
+            savedText(created);
             return created;
         }).finally(() => { creatingRef.current = null; });
         return creatingRef.current;
@@ -510,7 +514,7 @@ export function StoryDetailPage({ id }: { id: string }) {
         if (!conflict) return;
         const theirs = overwriteVersion(conflict.body);
         editBase.reset(theirs);
-        overwritingRef.current = theirs;
+        overwritePendingRef.current = true;
         const navigateAfter = conflict.navigateAfter;
         setConflict(null);
         await doSave(navigateAfter);
@@ -578,13 +582,15 @@ export function StoryDetailPage({ id }: { id: string }) {
                     await saveText(id, {
                         title: snap.fm.title,
                         content: snap.content,
-                        ...dateAndPlaceOf(snap.fm),
+                        // As it was written, also a date the app can't read
+                        date: snap.fm.date || null,
+                        place: snap.fm.place ?? null,
                         people: extractMentionIds(snap.content),
                         private: snap.fm.isPrivate,
                     }, undefined, () => {
                         const base = baseFor(id)();
                         // An Overwrite that failed: their version is not this session's to revert
-                        return base === overwritingRef.current ? ownCopyRef.current?._version ?? base : base;
+                        return overwritePendingRef.current ? ownCopyRef.current?._version ?? base : base;
                     });
                 } catch (error) {
                     const body = conflictOf<FullStory>(error);

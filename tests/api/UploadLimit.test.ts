@@ -41,9 +41,14 @@ describe('an upload over 50 MB is refused and leaves nothing behind', () => {
         for (const url of [`${story}/media`, `${PERSON}/media`, `${PERSON}/events/fixture-birth-event/media`]) {
             const res = await send(url, LIMIT + 1);
             expect(res.status, url).toBe(413);
+            expect(res.body.code, url).toBe('FILE_TOO_LARGE');
             expect(files(), url).toEqual([]);
         }
         expect((await request.get(story)).body.metadata.assets).toEqual([]);
+        // Too much text is told apart from a file, by the code the client's message goes by
+        // (Injected: over a socket the answer can come, and the connection close, while still sending)
+        const text = await server.inject({ method: 'PUT', url: story, payload: { content: 'x'.repeat(1024 * 1024) } });
+        expect([text.statusCode, text.json().code]).toEqual([413, 'FST_ERR_CTP_BODY_TOO_LARGE']);
         expect((await request.get(PERSON)).body._version).toBe(version);
     });
 
