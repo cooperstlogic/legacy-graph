@@ -17,9 +17,10 @@ import { buildMapLayers, prepareEvents, timeFilterRange, PIN_LAYER_ID, type Prep
 import { BASEMAP_MAX_ZOOM } from './constants';
 import { useTimeStore, initWindowForExtent, seedWindowFromUrl, computeYearHistogram } from './timeStore';
 import { TimeSlider } from './TimeSlider';
-import { MapToolbar } from './MapToolbar';
+import { MapFocalPicker, MapToolbar } from './MapToolbar';
 import { EventDrawer } from './EventDrawer';
 import { PageShell } from '@/shared/components/layout/PageShell';
+import { useBreakpoint } from '@/shared/lib/breakpoint';
 import type { MapEvent, MapSearch } from './types';
 import type { EventType } from './eventTypes';
 
@@ -27,6 +28,7 @@ setWorkerUrl(maplibreWorkerUrl);
 
 export function MapView() {
     const theme = useUIStore((s) => s.theme);
+    const phone = useBreakpoint() === 'mobile';
     const focalPersonId = useFocalStore((s) => s.focalPersonId);
     const setFocal = useFocalStore((s) => s.setFocal);
     const scope = useMapPrefsStore((s) => s.scope);
@@ -357,7 +359,7 @@ export function MapView() {
     const hasNoEvents = !!events.data && events.data.events.length === 0;
 
     return (
-        <PageShell title="Map" toolbar={<MapToolbar />} bodyClassName="relative overflow-clip">
+        <PageShell title="Map" search={phone ? <MapFocalPicker /> : undefined} toolbar={<MapToolbar />} bodyClassName="relative overflow-clip">
             <div ref={containerRef} className="h-full w-full" />
             <TimeSlider histogram={histogram} />
             {isLoading && (
@@ -368,7 +370,8 @@ export function MapView() {
                 </div>
             )}
             {hasNoEvents && (
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                // Centred in what the time slider leaves
+                <div className="absolute inset-0 flex items-center justify-center p-3 pb-36 pointer-events-none">
                     <div className="pointer-events-auto max-w-sm rounded-lg border border-border bg-card/95 shadow-lg p-5 text-sm text-center">
                         <p className="font-medium">No events with coordinates yet</p>
                         <p className="mt-1 text-muted-foreground">

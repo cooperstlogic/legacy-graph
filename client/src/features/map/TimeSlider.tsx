@@ -117,8 +117,9 @@ export const TimeSlider = memo(function TimeSlider({ histogram }: TimeSliderProp
 
     return (
         <TooltipProvider delayDuration={300}>
-            <div className="absolute left-4 right-4 bottom-4 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[640px] rounded-lg border border-border bg-card/90 backdrop-blur-sm shadow-lg p-3 space-y-1.5">
-                <div className="flex items-center gap-2">
+            {/* The app frame pads for the safe areas, so the bottom edge is already clear of them */}
+            <div data-testid="time-slider" className="absolute left-4 right-4 bottom-4 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[640px] rounded-lg border border-border bg-card/90 backdrop-blur-sm shadow-lg p-3 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
                     <Button variant="ghost" size="icon" onClick={() => setPlaying(!isPlaying)} aria-label={isPlaying ? 'Pause' : 'Play'}>
                         {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                     </Button>
@@ -174,12 +175,11 @@ export const TimeSlider = memo(function TimeSlider({ histogram }: TimeSliderProp
                         </TooltipTrigger>
                         <TooltipContent side="top">Playback speed multiplier</TooltipContent>
                     </Tooltip>
-                    <div className="flex-1" />
                     <Tooltip>
                         <TooltipTrigger asChild>
-                            <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
+                            <label className="ml-auto flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground cursor-pointer select-none">
                                 <input type="checkbox" className="h-3 w-3" checked={showUndated} onChange={(e) => setShowUndated(e.target.checked)} />
-                                <Clock className="h-3 w-3" /> Show undated
+                                <Clock className="h-3 w-3" /> <span><span className="max-md:sr-only">Show </span>undated</span>
                             </label>
                         </TooltipTrigger>
                         <TooltipContent side="top">

@@ -119,8 +119,9 @@ client/src/
                  components/ (AssetLightbox,
                  AssetPickerDialog, AssetSearchBar, BulkUploadDialog)
     dashboard/   FamilyGraphPanel/ (force graph), FanChartPanel,
-                 PedigreePanel, pedigreeLayout, dashboardState,
-                 useDashboardState
+                 PedigreePanel, pedigreeLayout, panZoom and usePanZoom
+                 (moving and zooming, compact width), ChartLegend,
+                 dashboardState, useDashboardState
     people/      PeopleListPage, peopleList (sorts and columns by
                  width), PersonDetailPage, eventTypeConfig,
                  personPanels (desktop column layout rules),

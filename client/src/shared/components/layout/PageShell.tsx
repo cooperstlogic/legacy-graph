@@ -40,7 +40,8 @@ interface PageShellProps {
     primaryAction?: PageAction;
     /** Next to the primary action from md up; in a "⋯" menu on phones. */
     secondaryActions?: PageAction[];
-    /** The page's search field. In the top bar from md up; full width in the toolbar row on phones. */
+    /** The page's search field (or person pickers). In the top bar from md up; on phones full width in
+     *  the toolbar row, sharing it when there are two. */
     search?: ReactNode;
     /** Filters, sorts, mode switches, summaries. In the top bar from md up (wrapping); a chip
      *  row that scrolls sideways inside itself on phones. */
@@ -158,7 +159,7 @@ export function PageShell({
             {mobile && (search || toolbar) && (
                 <div data-testid="page-toolbar" className="flex shrink-0 flex-col gap-2 border-b border-border bg-background py-2">
                     {/* Full width: the fields' own max widths are for the top bar */}
-                    {search && <div className="flex px-3 *:max-w-none *:flex-1">{search}</div>}
+                    {search && <div className="flex gap-2 px-3 *:min-w-0 *:max-w-none *:flex-1">{search}</div>}
                     {toolbar && (
                         <div data-scroll-x className="flex items-center gap-2 overflow-x-auto px-3 *:shrink-0">
                             {toolbar}

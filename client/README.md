@@ -14,8 +14,8 @@ React 19 + Vite 7 + TypeScript client for the LegacyGraph genealogy platform.
 - **Virtualization**: `@tanstack/react-virtual` (Timeline, People table, Stories feed, Search results, Asset gallery)
 - **Resizable panels**: `react-resizable-panels` (the person page's three desktop columns)
 - **Rich text editor**: Milkdown Crepe (`@milkdown/crepe`) with `@mention` support
-- **Map**: `react-leaflet` + OpenStreetMap
-- **Graph viz**: `react-force-graph-2d` (Force Graph); D3 (Fan Chart, Pedigree)
+- **Map**: `maplibre-gl` + deck.gl layers
+- **Graph viz**: `react-force-graph-2d` (Force Graph); SVG with `usePanZoom` (Fan Chart, Pedigree)
 
 ## Commands
 

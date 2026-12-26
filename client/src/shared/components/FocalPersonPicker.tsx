@@ -99,7 +99,7 @@ export function FocalPersonPicker({
                         }
                     }}
                     placeholder={placeholder}
-                    className="w-36 bg-transparent text-base md:text-xs outline-none placeholder:text-muted-foreground"
+                    className="w-36 max-md:w-auto max-md:min-w-0 max-md:flex-1 bg-transparent text-base md:text-xs outline-none placeholder:text-muted-foreground"
                 />
                 {value && !focused && (
                     <button
@@ -113,7 +113,7 @@ export function FocalPersonPicker({
                 )}
             </div>
             {focused && dropdownNodes.length > 0 && (
-                <div className="absolute left-0 top-full mt-1.5 w-56 z-50 rounded-lg border border-border bg-card shadow-xl overflow-hidden">
+                <div className="absolute left-0 top-full mt-1.5 w-56 max-md:w-[calc(100vw-1.5rem)] z-50 rounded-lg border border-border bg-card shadow-xl overflow-hidden">
                     {dropdownNodes.map((node, i) => (
                         <button
                             key={node.id}

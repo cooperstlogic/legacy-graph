@@ -1,13 +1,10 @@
+import type { ViewState } from './panZoom';
+
 // Single localStorage key covering all three viz modes.
 const DS_KEY = 'dashboard-state-v1';
 
 // Legacy key — read once during migration from the force-only state shape.
 const LEGACY_FORCE_KEY = 'fg-state-v5';
-
-export interface ViewState {
-    scale: number;
-    pan: { x: number; y: number };
-}
 
 export interface DashboardState {
     rootPersonId: string | null;
@@ -19,6 +16,10 @@ export interface DashboardState {
     fanView: ViewState | null;
     pedigreeView: ViewState | null;
     pedigreeExpanded: { up: string[]; down: string[]; siblings: string[] } | null;
+    /** The focal person that fanView, pedigreeView and pedigreeExpanded were saved for. */
+    viewsOf?: string | null;
+    /** Whether the charts' legends are open. null until the user chooses: closed in compact charts. */
+    legendOpen: boolean | null;
 }
 
 export const DS_DEFAULTS: DashboardState = {
@@ -31,6 +32,7 @@ export const DS_DEFAULTS: DashboardState = {
     fanView: null,
     pedigreeView: null,
     pedigreeExpanded: null,
+    legendOpen: null,
 };
 
 export function loadDashboardState(): DashboardState {
@@ -55,6 +57,16 @@ export function loadDashboardState(): DashboardState {
         }
     } catch { /* ignore */ }
     return { ...DS_DEFAULTS };
+}
+
+/** The saved state for this focal person: another one (picked on the Map) is shown from the start. */
+export function forFocalPerson(state: DashboardState, focalPersonId: string | null): DashboardState {
+    const own = state.viewsOf === undefined || state.viewsOf === focalPersonId;
+    return {
+        ...state,
+        rootPersonId: focalPersonId,
+        ...(own ? {} : { fanView: null, pedigreeView: null, pedigreeExpanded: null }),
+    };
 }
 
 export function saveDashboardState(state: DashboardState): void {

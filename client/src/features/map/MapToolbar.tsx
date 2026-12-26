@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Filter, Globe, User, Users } from 'lucide-react';
 import { useFocalStore } from '@/shared/store/focalStore';
 import { useGraphData } from '@/shared/api/hooks';
+import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { FocalPersonPicker, type FocalPickerNode } from '@/shared/components/FocalPersonPicker';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/shared/ui/tooltip';
@@ -23,27 +24,28 @@ const SCOPES: ReadonlyArray<readonly [MapScope, typeof Globe, string]> = [
     ['lineage', Users, 'Focal lineage'],
 ] as const;
 
-/** The map's page toolbar (PageShell `toolbar`, SPECIFICATION.md §6.11): scope toggle,
- *  focal-person picker, and event-type filter. */
-export function MapToolbar() {
+/** The focal-person picker, sharing its store with the Graph page. In the toolbar from md up; on
+ *  phones the page's full-width search row, as the chip row would clip its list. */
+export function MapFocalPicker() {
     const focalPersonId = useFocalStore((s) => s.focalPersonId);
     const setFocal = useFocalStore((s) => s.setFocal);
+    const { data: graphData } = useGraphData();
+    const nodes = useMemo<FocalPickerNode[]>(
+        () => (graphData?.nodes ?? []).map(({ id, label, sex, birthYear }) => ({ id, label, sex, birthYear })),
+        [graphData],
+    );
+    return <FocalPersonPicker nodes={nodes} value={focalPersonId} onChange={setFocal} />;
+}
+
+/** The map's page toolbar (PageShell `toolbar`, SPECIFICATION.md §6.11): scope toggle,
+ *  focal-person picker (from md up), and event-type filter. */
+export function MapToolbar() {
+    const phone = useBreakpoint() === 'mobile';
+    const focalPersonId = useFocalStore((s) => s.focalPersonId);
     const { scope, setScope } = useMapPrefsStore();
     const eventTypes = useMapPrefsStore((s) => s.eventTypes);
     const setEventTypes = useMapPrefsStore((s) => s.setEventTypes);
     const [filterOpen, setFilterOpen] = useState(false);
-
-    const { data: graphData } = useGraphData();
-
-    const focalNodes = useMemo<FocalPickerNode[]>(() => {
-        if (!graphData) return [];
-        return graphData.nodes.map((n) => ({
-            id: n.id,
-            label: n.label,
-            sex: n.sex,
-            birthYear: n.birthYear,
-        }));
-    }, [graphData]);
 
     const hasFocal = !!focalPersonId;
 
@@ -109,12 +111,7 @@ export function MapToolbar() {
                 </div>
             </TooltipProvider>
 
-            {/* Focal person picker — shared store with the Graph page */}
-            <FocalPersonPicker
-                nodes={focalNodes}
-                value={focalPersonId}
-                onChange={setFocal}
-            />
+            {!phone && <MapFocalPicker />}
 
             {/* Event-type filter popover */}
             <Popover open={filterOpen} onOpenChange={setFilterOpen}>
