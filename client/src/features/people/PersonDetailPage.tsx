@@ -295,7 +295,15 @@ export function PersonDetailPage({ id }: { id: string }) {
         const save = beginNotebookSave(unsavedKey, id, latest, notebookBase.get());
         try {
             // Not mutate's callbacks: they are dropped when another save starts or the page closes
-            await updatePerson.mutateAsync({ id, updates: { scrapbook_md: latest }, baseVersion: save.baseVersion });
+            const send = () => updatePerson.mutateAsync({ id, updates: { scrapbook_md: latest }, baseVersion: save.baseVersion });
+            await send().catch((error) => {
+                const current = conflictOf<PersonDetail>(error)?.current;
+                const base = save.baseVersion();
+                if (!current?._version || !save.continueFrom(current.scrapbook_md ?? '', current._version)) throw error;
+                // An edit from the same version, also one opened since, goes on from there too
+                if (notebookBase.get() === base) notebookBase.reset(current._version);
+                return send();
+            });
             save.succeeded();
             toast.success('Notebook saved.');
             // Only this edit is done, and only if nothing was typed since

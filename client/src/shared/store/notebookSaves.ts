@@ -30,6 +30,9 @@ let lastOrder = 0;
 /** The latest successful save's order, by notebook: an earlier save's failure can be reported
  *  after it. */
 const lastSucceeded = new Map<string, number>();
+/** Texts of the saves that failed since the last one that didn't, by notebook. One can have
+ *  reached the server all the same, with only its answer lost. */
+const failedTexts = new Map<string, string[]>();
 /** Grows at every reset, so saves from before it leave nothing behind. */
 let resets = 0;
 
@@ -59,9 +62,18 @@ export function beginNotebookSave(key: string, personId: string, text: string, b
     set('saving', key, entry);
     const end = () => { if (useNotebookSaves.getState().saving[key] === entry) set('saving', key, undefined); };
     return {
-        baseVersion: entry.base.get,
+        baseVersion: () => entry.base.get(),
+        /** After a conflict with `current`: if that is what an earlier failed save sent, it is this
+         *  user's own text and nobody's change. True then, with `version` as the save's new base. */
+        continueFrom: (current: string, version: string): boolean => {
+            if (startedIn !== resets || !failedTexts.get(key)?.some(sent => sent.trim() === current.trim())) return false;
+            entry.base.stop();
+            entry.base = followWrites('person', personId, version);
+            return true;
+        },
         succeeded: () => {
             end();
+            failedTexts.delete(key);
             entry.base.stop();
             lastSucceeded.set(key, Math.max(entry.order, lastSucceeded.get(key) ?? 0));
             const kept = unsavedNotebook(key);
@@ -69,6 +81,7 @@ export function beginNotebookSave(key: string, personId: string, text: string, b
         },
         failed: (): NotebookText | undefined => {
             end();
+            if (startedIn === resets) failedTexts.set(key, [...failedTexts.get(key) ?? [], text]);
             const latest = Math.max(unsavedNotebook(key)?.order ?? 0, lastSucceeded.get(key) ?? 0);
             if (startedIn !== resets || latest > entry.order) {
                 entry.base.stop();
@@ -85,6 +98,7 @@ export function beginNotebookSave(key: string, personId: string, text: string, b
 export function resetNotebookSaves(): void {
     resets++;
     lastSucceeded.clear();
+    failedTexts.clear();
     const { saving, unsaved } = useNotebookSaves.getState();
     for (const entry of [...Object.values(saving), ...Object.values(unsaved)]) entry?.base.stop();
     useNotebookSaves.setState({ saving: {}, unsaved: {} });
