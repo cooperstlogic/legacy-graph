@@ -541,6 +541,30 @@ test.describe('desktop: three collapsible columns', () => {
             expect(await notes(page, seed.parentId)).toBe('Theirs');
         });
 
+        test('a save queued behind one whose answer is lost goes through', async ({ page }) => {
+            await openNotebook(page);
+            // Every write has these asked for again; they never answer
+            await page.route(/\/api\/(system\/git-status|stats)$/, () => {});
+            let release = () => {};
+            const held = new Promise<void>(resolve => { release = resolve; });
+            let puts = 0;
+            await page.route(`**/api/people/${seed.parentId}`, async (route) => {
+                if (route.request().method() !== 'PUT' || puts++ > 0) return route.continue();
+                await held;
+                await route.fetch();
+                return route.abort('connectionreset');
+            });
+            await typeAndSave(page, 'First ');
+            await editor(page).click();
+            await page.keyboard.type('Second ');
+            await expect(editor(page)).toContainText('Second');
+            await button(page, 'Save').click();
+            release();
+            await expect(page.getByText('Notebook saved.')).toBeVisible();
+            await expect(page.getByRole('dialog')).toHaveCount(0);
+            expect(await notes(page, seed.parentId)).toContain('Second');
+        });
+
         test('text kept from a failed save is gone after signing out', async ({ page }) => {
             let username: string | null = 'anna';
             await page.route('**/api/auth/*', async (route) => {

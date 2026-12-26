@@ -17,6 +17,12 @@ export class ApiError extends Error {
     }
 }
 
+/** Whether a failed write can have been done all the same: no answer came, or only one from
+ *  something in front of the server (502, 504 and above) that got none. */
+export function mayHaveArrived(error: unknown): boolean {
+    return !(error instanceof ApiError) || error.status === 502 || error.status >= 504;
+}
+
 /** Throw an ApiError for a failed response (reads its JSON error body if any). */
 export async function throwApiError(response: Response): Promise<never> {
     let body: unknown = undefined;

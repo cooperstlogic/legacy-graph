@@ -42,6 +42,7 @@ function PersonSearchCombobox({
     onCreateNew,
     forcedQuery = '',
 }: {
+    /** The person picked; '' once the text is changed after that. */
     onChange: (id: string) => void;
     placeholder?: string;
     excludeIds?: string[];
@@ -85,7 +86,8 @@ function PersonSearchCombobox({
             <Input
                 placeholder={placeholder}
                 value={query}
-                onChange={(e) => { setQuery(e.target.value); setShowDropdown(true); }}
+                // Other text no longer names the person picked before
+                onChange={(e) => { onChange(''); setQuery(e.target.value); setShowDropdown(true); }}
                 onFocus={() => setShowDropdown(true)}
                 onBlur={() => setTimeout(() => setShowDropdown(false), 150)}
                 className="md:h-8"

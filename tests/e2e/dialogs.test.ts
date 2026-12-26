@@ -548,6 +548,26 @@ test('moving the page with the keyboard open does not scroll back to the field',
     expect(await body.evaluate(e => e.scrollTop)).toBe(1500);
 });
 
+test('the relationship editor drops the picked person once the search text is changed', async ({ page }) => {
+    await fakeApi(page);
+    await page.setViewportSize(DESKTOP);
+    await gotoPerson(page);
+    await button(page, 'Manage Relationships').click();
+    const editor = page.getByRole('dialog');
+    for (const kind of ['Parent', 'Child', 'Spouse', 'Sibling']) {
+        await editor.getByRole('tab', { name: new RegExp(`^${kind.slice(0, 5)}`) }).click();
+        const search = editor.getByPlaceholder(/^Search/);
+        const add = button(editor, new RegExp(`^(Add|Link) ${kind}$`, 'i'));
+        await search.fill('Found');
+        await editor.getByRole('button', { name: /Found Person0/ }).click();
+        await expect(search).toHaveValue(/^Found Person0/);
+        if (kind === 'Sibling') await editor.getByRole('checkbox').first().check();
+        await expect(add, kind).toBeEnabled();
+        await search.fill('Someone else');
+        await expect(add, kind).toBeDisabled();
+    }
+});
+
 test('Escape in an open list closes the list, not the dialog', async ({ page }) => {
     await fakeApi(page);
     await page.route(url => url.pathname === '/api/places/search', route => route.fulfill({ json: [{ name: 'Millbrook', lat: 1.5, lng: 2.5 }] }));
@@ -899,7 +919,7 @@ test.describe('story editor', () => {
 
     /** A story kept as the server keeps it: a version per write, and a conflict for an old one. */
     async function storyServer(page: Page, content: string) {
-        const server = { content, title: 'The mill story', date: '1901' as string | null, version: 1, fail: false, loseAnswer: false, puts: [] as string[], hold: null as Promise<void> | null, holdPut: null as Promise<void> | null, deleted: false, assets: [] as string[] };
+        const server = { content, title: 'The mill story', date: '1901' as string | null, version: 1, fail: false, offline: false, loseAnswer: false, puts: [] as string[], hold: null as Promise<void> | null, holdPut: null as Promise<void> | null, deleted: false, assets: [] as string[] };
         const story = () => ({ ...STORY, content: server.content, _version: `v${server.version}`, metadata: { ...STORY.metadata, title: server.title, date: server.date ?? undefined, assets: server.assets } });
         await page.route(url => url.pathname === `/api/stories/${STORY.id}`, async (route) => {
             const request = route.request();
@@ -910,6 +930,7 @@ test.describe('story editor', () => {
                 return route.fulfill({ json }).catch(() => {});
             }
             if (server.fail) return route.fulfill({ status: 500, json: { error: 'disk full' } });
+            if (server.offline) return route.abort('internetdisconnected');
             await server.holdPut;
             const previous = `v${server.version}`;
             if (request.headers()['if-match'] !== `"${previous}"`) {
@@ -1574,6 +1595,17 @@ test.describe('story editor', () => {
         await expect.poll(() => server.content.trim()).toBe('Old text');
         await expect(toasts.filter({ hasText: 'Not reverted' })).toHaveCount(0);
 
+        // Discard while still offline: the server may have the text, so it is no success
+        await start();
+        server.offline = true;
+        await discard(page);
+        await expect(toasts.filter({ hasText: 'Failed to discard' })).toBeVisible();
+        await expect(editor).toContainText('One');
+        server.offline = false;
+        await discard(page);
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        await expect.poll(() => server.content.trim()).toBe('Old text');
+
         // A save after it that never arrived changes nothing about that
         await start();
         server.fail = true;
@@ -1612,6 +1644,29 @@ test.describe('story editor', () => {
         await button(page, 'Save').click();
         await expect(conflict).toBeVisible();
         expect(server.content).toBe('Their text');
+    });
+
+    test('a lost answer is known as such before the next save, however slow the git status is', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        // Every write has these asked for again; they never answer
+        let slow = false;
+        for (const path of ['/api/system/git-status', '/api/stats']) {
+            await page.route(url => url.pathname === path, route => slow ? undefined : route.fallback());
+        }
+        const editor = page.locator('[contenteditable="true"]');
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await expect(editor).toHaveText('Old text');
+        slow = true;
+        server.loseAnswer = true;
+        await editor.click();
+        await page.keyboard.type('One');
+        await expect.poll(() => server.content, { timeout: 8000 }).toContain('One');
+        server.loseAnswer = false;
+        await page.keyboard.type('Two');
+        await expect.poll(() => server.content, { timeout: 8000 }).toContain('Two');
+        await status(page, 'Saved');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
     });
 
     test('Discard puts a date back as it was written', async ({ page }) => {

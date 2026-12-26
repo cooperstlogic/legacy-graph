@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { toastFailure } from '@/shared/lib/errorToast';
-import { ApiError } from '@/shared/api/errors';
+import { ApiError, mayHaveArrived } from '@/shared/api/errors';
 import type { CreateStoryInput, UpdateStoryInput, FullStory } from '@/shared/api/stories';
 import type { Place } from '@/shared/api/people';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
@@ -222,13 +222,13 @@ export function StoryDetailPage({ id }: { id: string }) {
     /** The user chose to overwrite someone else's text, and no save has done so yet. Not told by the
      *  version: adding or removing a photo moves that on, and the text is still theirs. */
     const overwritePendingRef = useRef(false);
-    /** Saves that failed since the last one that didn't. One can have reached the server all the
-     *  same, with only its answer lost: the story's text is then the user's own. */
-    const failedSavesRef = useRef<UpdateStoryInput[]>([]);
+    /** Saves without an answer since the last one that succeeded. One can have reached the server
+     *  all the same: the story's text is then the user's own. */
+    const unansweredRef = useRef<UpdateStoryInput[]>([]);
     const savedText = (saved: FullStory) => {
         ownCopyRef.current = saved;
         overwritePendingRef.current = false;
-        failedSavesRef.current = [];
+        unansweredRef.current = [];
     };
     /** Saves the editor's text. A conflict in which everything a save writes is as this session left
      *  it is only the user's own write, whose answer never came: a photo, or an earlier save. Nobody's
@@ -238,8 +238,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             try {
                 savedText(await updateStory.mutateAsync({ id: targetId, data, baseVersion: base }));
             } catch (error) {
-                // A conflict says that nothing was written
-                if (!conflictOf(error)) failedSavesRef.current.push(data);
+                if (mayHaveArrived(error)) unansweredRef.current.push(data);
                 throw error;
             }
         };
@@ -249,7 +248,7 @@ export function StoryDetailPage({ id }: { id: string }) {
             const current = conflictOf<FullStory>(error)?.current;
             const ownCopy = ownCopyRef.current;
             if (signal?.aborted || !current || !ownCopy) throw error;
-            if (!sameText(current, ownCopy) && !failedSavesRef.current.some((sent) => isSaveOf(current, sent, ownCopy))) throw error;
+            if (!sameText(current, ownCopy) && !unansweredRef.current.some((sent) => isSaveOf(current, sent, ownCopy))) throw error;
             savedText(current);
             editBase.reset(current._version);
             await send(baseFor(targetId));
@@ -570,17 +569,18 @@ export function StoryDetailPage({ id }: { id: string }) {
             if (snap) {
                 // On a conflict the server keeps the other person's version: show that, not the snapshot
                 let shown: { content: string; fm: FrontmatterState } = { content: snap.content, fm: snap.fm };
+                const revert: UpdateStoryInput = {
+                    title: snap.fm.title,
+                    content: snap.content,
+                    // As it was written, also a date the app can't read
+                    date: snap.fm.date || null,
+                    place: snap.fm.place ?? null,
+                    people: extractMentionIds(snap.content),
+                    private: snap.fm.isPrivate,
+                };
                 setIsSaving(true);
                 try {
-                    await saveText(id, {
-                        title: snap.fm.title,
-                        content: snap.content,
-                        // As it was written, also a date the app can't read
-                        date: snap.fm.date || null,
-                        place: snap.fm.place ?? null,
-                        people: extractMentionIds(snap.content),
-                        private: snap.fm.isPrivate,
-                    }, undefined, () => {
+                    await saveText(id, revert, undefined, () => {
                         const base = baseFor(id)();
                         // An Overwrite that failed: their version is not this session's to revert
                         return overwritePendingRef.current ? ownCopyRef.current?._version ?? base : base;
@@ -610,8 +610,8 @@ export function StoryDetailPage({ id }: { id: string }) {
                             navigate({ to: '/stories' });
                         }
                         return;
-                    } else if (editBase.get() !== snap.version) {
-                        // The server has auto-saved edits and still does: keep showing them
+                    } else if (editBase.get() !== snap.version || unansweredRef.current.some((sent) => sent !== revert)) {
+                        // The server has auto-saved edits, or may have, and still does: keep showing them
                         leavingRef.current = false;
                         if (viaBlocker) blocker.reset?.();
                         toastFailure('Failed to discard changes', error);
