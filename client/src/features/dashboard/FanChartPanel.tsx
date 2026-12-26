@@ -31,7 +31,8 @@ interface FanChartPanelProps {
     onMaxGenChange: (gen: number) => void;
     onRootChange: (id: string) => void;
     initialView?: ViewState | null;
-    onViewChange?: (view: ViewState) => void;
+    /** null while the chart is where it starts. */
+    onViewChange?: (view: ViewState | null) => void;
     /** null: open unless the chart is compact. */
     legendOpen: boolean | null;
     onLegendOpenChange: (open: boolean) => void;
@@ -173,13 +174,19 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
     // Last known cursor position inside the SVG — used to re-evaluate hover when the
     // geometry changes (pan, zoom, resize) without requiring cursor movement.
     const lastCursorRef = useRef<{ clientX: number; clientY: number } | null>(null);
+    // Selected arc for preview popover
+    const [selected, setSelectedArc] = useState<FanArc | null>(null);
+    /** The scale at which the whole fan is in view. */
+    const fitScaleRef = useRef(1);
     const {
         containerRef, transformGroupRef, dims, compact, origin, scale, pan, transform, viewRef, setView,
         isDragging, isDraggingRef, handlers,
-    } = usePanZoom({ minScale: 0.2, maxScale: 5, originBelowMiddle: FAN_OFFSET_Y_FRAC, initialView, onViewChange });
+    } = usePanZoom({
+        minScale: 0.2, maxScale: 5, originBelowMiddle: FAN_OFFSET_Y_FRAC, initialView, live: selected !== null,
+        // Nothing to remember while it wasn't moved: it is fitted again, whatever its size is then
+        onViewChange: (view) => onViewChange?.(view.scale === fitScaleRef.current && view.pan.x === 0 && view.pan.y === 0 ? null : view),
+    });
 
-    // Selected arc for preview popover
-    const [selected, setSelectedArc] = useState<FanArc | null>(null);
     // Hovered arc — tracked via React state (not inline DOM mutation) for consistent rendering
     const [hoveredArcId, setHoveredArcId] = useState<string | null>(null);
 
@@ -213,7 +220,7 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
     const outerR = Math.max(BASE_R, ...arcs.map((a) => a.outerR));
     const fitScale = Math.min(1, (Math.min(dims.width, dims.height) * 0.45) / outerR);
     const hasAutoFitRef = useRef(false);
-    // The hidden panel saves the view it starts with, before there is a person to show
+    // Earlier versions saved the view the hidden panel starts with
     const untouched = !initialView || (initialView.scale === 1 && initialView.pan.x === 0 && initialView.pan.y === 0);
     useEffect(() => {
         if (hasAutoFitRef.current || !untouched || !dims.measured || arcs.length === 0) return;
@@ -231,18 +238,23 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
     }, [rootPersonId, fitScale, setView]);
 
     // The rings' width follows the panel's size, and so does the fan's place in it: when the
-    // panel changes, keep what was in the middle there. A chart that wasn't moved keeps its place.
-    const layoutRef = useRef<{ arcs: number; outerR: number; below: number } | null>(null);
+    // panel changes, keep what was in the middle there. A fan that wasn't moved is fitted again.
+    const layoutRef = useRef<{ arcs: number; outerR: number; below: number; fitScale: number } | null>(null);
     useLayoutEffect(() => {
         if (!dims.measured) return;
         const was = layoutRef.current;
-        const now = { arcs: arcs.length, outerR, below: dims.height * FAN_OFFSET_Y_FRAC };
+        const now = { arcs: arcs.length, outerR, below: dims.height * FAN_OFFSET_Y_FRAC, fitScale };
         layoutRef.current = now;
+        fitScaleRef.current = fitScale;
         const { scale, pan } = viewRef.current;
-        if (!was || was.arcs !== now.arcs || (was.outerR === now.outerR && was.below === now.below) || (pan.x === 0 && pan.y === 0)) return;
+        if (!was || was.arcs !== now.arcs || (was.outerR === now.outerR && was.below === now.below)) return;
+        if (pan.x === 0 && pan.y === 0) {
+            if (scale === was.fitScale) setView({ scale: fitScale, pan });
+            return;
+        }
         const ratio = now.outerR / was.outerR;
         setView({ scale, pan: { x: pan.x * ratio, y: (pan.y + was.below) * ratio - now.below } });
-    }, [arcs.length, outerR, dims, viewRef, setView]);
+    }, [arcs.length, outerR, fitScale, dims, viewRef, setView]);
 
     const graphNodeMap = useMemo(
         () => new Map(nodes.map(n => [n.id, n])),

@@ -83,12 +83,15 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
     const navigate = useNavigate();
     /** The view before the chart last became compact or stopped being so, until the user moves it. */
     const viewBeforeRef = useRef<{ compact: boolean; view: ViewState } | null>(null);
+    // Person preview
+    const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
     const {
         containerRef, transformGroupRef, dims, compact, origin, scale, pan, transform, viewRef, setView,
         isDragging, handlers,
     } = usePanZoom({
         minScale: 0.15, maxScale: 4, initialView, onViewChange,
         onUserMove: () => { viewBeforeRef.current = null; },
+        live: selectedNodeId !== null,
     });
     const expandSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const resetView = useCallback(() => {
@@ -107,9 +110,6 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
     const [expandedSiblings, setExpandedSiblings] = useState<Set<string>>(
         () => new Set(initialExpanded?.siblings ?? [])
     );
-
-    // Person preview
-    const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
     const ancestorDepth = compact ? 2 : DEFAULT_ANCESTOR_DEPTH;
     const descendantDepth = compact ? 2 : DEFAULT_DESCENDANT_DEPTH;
@@ -203,6 +203,7 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
             return;
         }
         const view = viewRef.current;
+        if (view.scale === 1 && view.pan.x === 0 && view.pan.y === 0) return; // not moved: the focal person stays in place
         const before = viewBeforeRef.current;
         setView(before?.compact === compact ? before.view : { scale: view.scale, pan: panForLayout(view, was.places, places) });
         viewBeforeRef.current = { compact: was.compact, view };

@@ -190,7 +190,8 @@ export function PersonPreviewCard({
         <>
             <div data-pan-surface className="fixed inset-0 z-20" onClick={onClose} />
             <div
-                className="absolute z-30 w-60 rounded-xl border border-border bg-card shadow-lg p-3 animate-in fade-in zoom-in-95 duration-150"
+                // transition-none: the duration is for opening, not for moving along with the chart
+                className="absolute z-30 w-60 rounded-xl border border-border bg-card shadow-lg p-3 animate-in fade-in zoom-in-95 duration-150 transition-none"
                 style={{ left, top }}
                 data-testid="person-preview-popover"
             >

@@ -540,6 +540,30 @@ for (const mode of ['fan', 'pedigree'] as const) {
     });
 }
 
+for (const mode of ['fan', 'pedigree'] as const) {
+    test(`${mode}: an open preview moves along with a drag, not after it`, async ({ page }) => {
+        await fakeApi(page);
+        await openGraph(page, { width: 1280, height: 800 }, mode);
+        await view(page, mode);
+        await (mode === 'fan' ? chart(page, 'fan').locator('[data-arc-id="1:0"]') : card(page, 1)).click();
+        await expect(preview(page)).toBeVisible();
+        // How far the preview is from the chart's origin, once the last move has been drawn
+        const apart = () => chart(page, mode).locator('> g').evaluate(async (g) => {
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            const card = document.querySelector<HTMLElement>('[data-testid="person-preview-popover"]')!;
+            return Math.round(card.offsetLeft - (g as SVGGElement).transform.baseVal.consolidate()!.matrix.e);
+        });
+        const start = await apart();
+        await page.mouse.move(400, 650);
+        await page.mouse.down();
+        for (let i = 1; i <= 6; i++) {
+            await page.mouse.move(400 - 20 * i, 650);
+            expect(await apart(), `move ${i}`).toBe(start);
+        }
+        await page.mouse.up();
+    });
+}
+
 test('dragging by a person moves the chart and opens nothing', async ({ page }) => {
     await fakeApi(page);
     await openGraph(page, { width: 1280, height: 800 }, 'pedigree');
@@ -586,6 +610,39 @@ test.describe('Turning the phone', () => {
         await expect(card(page, 8)).toHaveCount(0);
         const back = await view(page, 'pedigree');
         for (const key of ['k', 'x', 'y'] as const) expect(back[key], key).toBeCloseTo(before[key], 1);
+    });
+
+    test('a chart that was not moved is shown from its start position at every size', async ({ page }) => {
+        await fakeApi(page);
+        await openGraph(page, PHONE, 'pedigree');
+        const middle = async (mode: 'fan' | 'pedigree') => { const b = (await chart(page, mode).boundingBox())!; return { width: b.width, height: b.height }; };
+        const offset = async () => { const v = await view(page, 'pedigree'); const b = await middle('pedigree'); return { x: v.x - b.width / 2, y: v.y - b.height / 2 }; };
+        /** How the fan is shown, and how Reset view shows it. */
+        const fan = async () => {
+            await modeButton(page, 'fan').click();
+            const shown = await view(page, 'fan');
+            await page.getByTitle('Reset view').click();
+            const reset = await view(page, 'fan');
+            await modeButton(page, 'pedigree').click();
+            return { shown, reset };
+        };
+        await expect(card(page, 1)).toBeVisible();
+        expect(await offset()).toEqual({ x: 0, y: 0 });
+        // Turned before the fan chart was ever looked at, and again afterwards
+        for (const size of [PHONE_TURNED, PHONE, { width: 1280, height: 300 }]) {
+            await page.setViewportSize(size);
+            await expect(card(page, 8)).toHaveCount(size === PHONE ? 0 : 1);
+            expect(await offset(), `${size.width}`).toEqual({ x: 0, y: 0 });
+            const { shown, reset } = await fan();
+            expect(shown, `${size.width}`).toEqual(reset);
+        }
+        // And when the page was left in between
+        await page.waitForTimeout(600); // saved
+        await page.goto('/map');
+        await page.setViewportSize(PHONE);
+        await page.goto('/');
+        const { shown, reset } = await fan();
+        expect(shown).toEqual(reset);
     });
 
     test('pedigree: the layout switched between turns starts from its own view', async ({ page }) => {

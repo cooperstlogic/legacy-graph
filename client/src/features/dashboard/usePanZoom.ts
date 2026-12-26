@@ -15,18 +15,21 @@ interface PanZoomOptions {
     onViewChange?: (view: ViewState) => void;
     /** The user moved or zoomed the chart. */
     onUserMove?: () => void;
+    /** Something drawn by React (an open preview) moves with the chart: keep the state up to date
+     *  during a gesture too. */
+    live?: boolean;
 }
 
 /**
  * Moving and zooming for the charts drawn as SVG, the fan chart and the pedigree: one finger or
  * the mouse pans, two fingers pinch, the wheel zooms around the pointer. The view is written
- * straight to the DOM while it changes, and to React's state once it stands still.
+ * straight to the DOM while it changes, and to React's state once it stands still (or `live`).
  *
  * Spread `handlers` on the panel (`containerRef`), mark the SVG with `data-pan-surface` (a gesture
  * starts there or on an open preview's backdrop, not on the buttons over it) and give its content
  * group `transformGroupRef` and `transform`. A click that ends a gesture reaches nothing in the panel.
  */
-export function usePanZoom({ minScale, maxScale, originBelowMiddle = 0, initialView, onViewChange, onUserMove }: PanZoomOptions) {
+export function usePanZoom({ minScale, maxScale, originBelowMiddle = 0, initialView, onViewChange, onUserMove, live = false }: PanZoomOptions) {
     const containerRef = useRef<HTMLDivElement>(null);
     const transformGroupRef = useRef<SVGGElement>(null);
     const [dims, setDims] = useState({ width: 800, height: 600, measured: false });
@@ -59,19 +62,20 @@ export function usePanZoom({ minScale, maxScale, originBelowMiddle = 0, initialV
         setViewState(next);
     }, [draw]);
 
-    const callbacks = useRef({ onViewChange, onUserMove });
-    useEffect(() => { callbacks.current = { onViewChange, onUserMove }; });
+    const latest = useRef({ onViewChange, onUserMove, live });
+    useEffect(() => { latest.current = { onViewChange, onUserMove, live }; });
 
     const moveByUser = useCallback((next: ViewState) => {
         viewRef.current = next;
         draw();
-        callbacks.current.onUserMove?.();
+        latest.current.onUserMove?.();
         if (syncTimer.current) clearTimeout(syncTimer.current);
+        if (latest.current.live) return setViewState(next);
         syncTimer.current = setTimeout(() => setViewState(viewRef.current), 150);
     }, [draw]);
 
     useEffect(() => {
-        const timer = setTimeout(() => callbacks.current.onViewChange?.(view), 300);
+        const timer = setTimeout(() => latest.current.onViewChange?.(view), 300);
         return () => clearTimeout(timer);
     }, [view]);
 
