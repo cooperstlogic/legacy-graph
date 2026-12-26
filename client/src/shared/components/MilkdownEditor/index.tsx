@@ -13,10 +13,12 @@ import "./MilkdownEditor.css";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
 import { editorViewCtx, prosePluginsCtx } from "@milkdown/core";
-import { Plugin, PluginKey } from "@milkdown/prose/state";
-import { Decoration, DecorationSet } from "@milkdown/prose/view";
 import { replaceAll } from "@milkdown/utils";
+import { Plugin, PluginKey, Selection, type EditorState } from "@milkdown/prose/state";
+import type { EditorView } from "@milkdown/prose/view";
+import { Decoration, DecorationSet } from "@milkdown/prose/view";
 import { createPortal } from "react-dom";
+import { MentionPopup, type MentionAnchor } from "./MentionPopup";
 import { MentionList } from "./MentionList";
 import type { MentionListHandle } from "./MentionList";
 import type { SlimPersonSummary } from "@/shared/api/people";
@@ -34,10 +36,12 @@ interface MentionPluginState {
 }
 
 interface MentionUIState extends MentionPluginState {
-  rect: { left: number; top: number } | null;
+  rect: MentionAnchor | null;
 }
 
 export interface MilkdownEditorProps {
+  /** Read only when the editor mounts: mount it once the text is there, and give it a new key to
+   *  show another, or use `replaceText`. */
   content: string;
   onChange: (md: string) => void;
   onImageUpload?: (file: File) => Promise<string>;
@@ -56,6 +60,11 @@ export interface MilkdownEditorHandle {
    * the editor has initialised.
    */
   getMarkdown: () => string | null;
+  /** Calls onChange now for anything typed that it hasn't been told of yet. */
+  flush: () => void;
+  /** Shows another text, as if the editor had been mounted with it: not reported as typed, and
+   *  undo stops at it. Keeps the focus and the cursor's place. False when the editor isn't ready yet. */
+  replaceText: (markdown: string) => boolean;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -77,6 +86,8 @@ function insertImage(
   src: string,
   alt: string,
 ) {
+  // The editor may be gone by the time an upload ends
+  if (view.isDestroyed) return;
   const { schema } = view.state;
   if (schema.nodes["image-block"]) {
     const node = schema.nodes["image-block"].createAndFill({ src, caption: "" });
@@ -89,6 +100,11 @@ function insertImage(
     const node = schema.nodes.image?.createAndFill({ src, alt });
     if (node) view.dispatch(view.state.tr.insert(pos, node));
   }
+}
+
+/** The page has told the user of a failed upload; one it stopped itself is no error. */
+function logUnlessStopped(error: unknown) {
+  if (!(error instanceof DOMException && error.name === "AbortError")) console.error(error);
 }
 
 // ── Image drop/paste plugin ──────────────────────────────────────────────────
@@ -118,7 +134,7 @@ function makeImageDropPlugin(
                 insertImage(view, dropPos, `/assets/${filename}`, file.name);
               } catch { /* ignore insertion errors */ }
             })
-            .catch(console.error);
+            .catch(logUnlessStopped);
         }
         return true;
       },
@@ -139,7 +155,7 @@ function makeImageDropPlugin(
                 insertImage(view, pos, `/assets/${filename}`, file.name);
               } catch { /* ignore insertion errors */ }
             })
-            .catch(console.error);
+            .catch(logUnlessStopped);
         }
         return true;
       },
@@ -201,7 +217,7 @@ function makeMentionPlugin(
               const c = view.coordsAtPos(s.from);
               onUpdate.current({
                 ...s,
-                rect: { left: c.left, top: c.bottom + 4 },
+                rect: { left: c.left, top: c.top, bottom: c.bottom },
               });
             } catch {
               onUpdate.current({
@@ -250,6 +266,83 @@ function makeMentionBackspacePlugin(): Plugin {
       },
     },
   });
+}
+
+// ── Mention space plugin ─────────────────────────────────────────────────────
+// A letter typed straight after a mention would become part of the person's ID (Markdown
+// drops the space at a line's end, so there often is none): put a space before it.
+
+const mentionIdsIn = (markdown: string) =>
+  new Set(Array.from(markdown.replace(/\\_/g, "_").matchAll(/@(N_[a-zA-Z0-9_-]+)/g), (m) => m[1]));
+
+type IsPerson = (id: string) => boolean;
+/** Where the mention ends that a composition started right after; null when there is none.
+ *  "starting" until the first composed change: only that tells where the composition is, as the
+ *  editor can still be unaware of a tap that just moved the cursor. */
+type ComposedAfterRef = React.MutableRefObject<number | "starting" | null>;
+
+/** The end of the known mention right before `pos`, if there is one: `pos` itself, or null. */
+function mentionEndAt(state: EditorState, pos: number, isPerson: IsPerson): number | null {
+  const $pos = state.doc.resolve(pos);
+  if (!$pos.parent.isTextblock) return null;
+  const before = $pos.parent.textBetween(Math.max(0, $pos.parentOffset - 200), $pos.parentOffset);
+  const mention = /@(N_[a-zA-Z0-9_-]+)$/.exec(before);
+  return mention && isPerson(mention[1]) ? pos : null;
+}
+
+function makeMentionSpacePlugin(isPerson: IsPerson, composedAfterRef: ComposedAfterRef): Plugin {
+  return new Plugin({
+    // The place moves with the text
+    appendTransaction(transactions, oldState) {
+      const changes = transactions.filter((tr) => tr.docChanged);
+      if (composedAfterRef.current === "starting" && changes.length > 0) {
+        let start: number | null = null;
+        changes[0].mapping.maps[0].forEach((from) => { start ??= from; });
+        composedAfterRef.current = start === null ? null : mentionEndAt(oldState, start, isPerson);
+      }
+      for (const tr of changes) {
+        if (typeof composedAfterRef.current === "number") composedAfterRef.current = tr.mapping.map(composedAfterRef.current, -1);
+      }
+      return null;
+    },
+    props: {
+      handleTextInput(view, from, to, text) {
+        // Changing the text during a composition (a phone's keyboard) garbles it: wait for its end
+        if (view.composing || !/^[a-zA-Z0-9_-]/.test(text)) return false;
+        if (mentionEndAt(view.state, from, isPerson) === null) return false;
+        view.dispatch(view.state.tr.insertText(` ${text}`, from, to));
+        return true;
+      },
+      handleDOMEvents: {
+        compositionstart() {
+          // Kept if the last one is still to be dealt with: words can follow each other quickly
+          composedAfterRef.current ??= "starting";
+          return false;
+        },
+        compositionend(view) {
+          // Once ProseMirror has taken in the composed text
+          setTimeout(() => { if (!view.isDestroyed) separateComposedText(view, composedAfterRef); }, 50);
+          return false;
+        },
+      },
+    },
+  });
+}
+
+/** Puts the missing space between a mention and text composed straight after it, wherever the
+ *  cursor has gone since. */
+function separateComposedText(view: EditorView, composedAfterRef: ComposedAfterRef) {
+  const pos = composedAfterRef.current;
+  if (pos === null || view.composing) return;
+  composedAfterRef.current = null;
+  if (pos === "starting") return;
+  const { doc } = view.state;
+  if (pos >= doc.content.size) return;
+  const $pos = doc.resolve(pos);
+  if (!$pos.parent.isTextblock || $pos.parentOffset === $pos.parent.content.size) return;
+  if (!/^[a-zA-Z0-9_-]/.test(doc.textBetween(pos, pos + 1))) return;
+  // "Appended": undone together with the text before it, or undo would join them again
+  view.dispatch(view.state.tr.insertText(" ", pos).setMeta("appendedTransaction", view.state.tr));
 }
 
 // ── Mention decoration plugin ────────────────────────────────────────────────
@@ -352,21 +445,44 @@ export function MilkdownEditor({
 }: MilkdownEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const crepeRef = useRef<Crepe | null>(null);
+  /** People mentioned in the text the editor was given (others are in nameCacheRef). */
+  const loadedMentionsRef = useRef<Set<string>>(new Set());
+  const isPersonRef = useRef<IsPerson>((id) => nameCacheRef.current.has(id) || loadedMentionsRef.current.has(id));
+  /** Set until separateComposedText has checked the text composed there. */
+  const composedAfterRef: ComposedAfterRef = useRef(null);
   useImperativeHandle(ref, () => ({
-    getMarkdown: () => crepeRef.current?.getMarkdown() ?? null,
+    getMarkdown: () => {
+      // A save can come right after a composition ends (tapping Save ends it)
+      crepeRef.current?.editor.action((ctx) => separateComposedText(ctx.get(editorViewCtx), composedAfterRef));
+      return crepeRef.current?.getMarkdown() ?? null;
+    },
+    flush: () => { crepeRef.current?.on((listener) => listener.flush()); },
+    replaceText: (markdown) => {
+      if (!crepeRef.current) return false;
+      loadedMentionsRef.current = mentionIdsIn(markdown);
+      composedAfterRef.current = null;
+      crepeRef.current.editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const cursor = view.state.selection.from;
+        const focused = view.hasFocus();
+        // A new document state: no undo history, and changes are reported against the new text.
+        // It also rebuilds the plugins' elements, which drops the focus and the cursor
+        replaceAll(markdown, true)(ctx);
+        const { doc, tr } = view.state;
+        view.dispatch(tr.setSelection(Selection.near(doc.resolve(Math.min(cursor, doc.content.size)))));
+        if (focused) view.focus();
+      });
+      return true;
+    },
   }), []);
   // Latest props for editor callbacks that outlive the render they came from
   const onChangeRef = useRef(onChange);
   const onImageUploadRef = useRef(onImageUpload);
-  const contentRef = useRef(content);
+  const initialContentRef = useRef(content);
   useEffect(() => {
     onChangeRef.current = onChange;
     onImageUploadRef.current = onImageUpload;
-    contentRef.current = content;
-  }, [onChange, onImageUpload, content]);
-  const suppressChangeRef = useRef(false);
-  const pendingReadonlyRestoreRef = useRef(false);
-  const contentAppliedRef = useRef(false);
+  }, [onChange, onImageUpload]);
   const crepeReadyRef = useRef(false);
   // Track readOnly in a ref so content-apply helpers can access it without stale closures
   const readOnlyRef = useRef(readOnly);
@@ -406,36 +522,15 @@ export function MilkdownEditor({
   // key events to the MentionList before ProseMirror handles them.
   const mentionKeyDownRef = useRef<(key: string) => boolean>(() => false);
 
-  // ── Apply content safely (works in both readonly and editable modes) ─────────
-
-  const applyContent = useCallback((crepe: Crepe, md: string) => {
-    const wasReadonly = readOnlyRef.current;
-    if (wasReadonly) {
-      crepe.setReadonly(false);
-      pendingReadonlyRestoreRef.current = true;
-    }
-    suppressChangeRef.current = true;
-    const safeMd = md.replace(/&#x20;/g, ' ').replace(/\\_/g, '_');
-    crepe.editor.action(replaceAll(safeMd));
-    // Safety fallback: clear flags if markdownUpdated never fires (e.g. content unchanged)
-    setTimeout(() => {
-      suppressChangeRef.current = false;
-      if (pendingReadonlyRestoreRef.current) {
-        pendingReadonlyRestoreRef.current = false;
-        crepe.setReadonly(true);
-      }
-    }, 50);
-  }, []);
-
   // ── Initialize Crepe on mount ─────────────────────────────────────────────
 
   useEffect(() => {
     if (!containerRef.current) return;
 
-    const initialContent = contentRef.current;
+    loadedMentionsRef.current = mentionIdsIn(initialContentRef.current);
     const crepe = new Crepe({
       root: containerRef.current,
-      defaultValue: initialContent,
+      defaultValue: initialContentRef.current,
       features: {
         [CrepeFeature.CodeMirror]: false,
         [CrepeFeature.Latex]: false,
@@ -464,7 +559,11 @@ export function MilkdownEditor({
     // and handlePaste win priority over all other handlers (including Milkdown's
     // default base64-uploader). Decoration/mention plugins go after built-ins.
     const imageDropPlugin = makeImageDropPlugin(onImageUploadRef);
-    const afterPlugins: Plugin[] = [makeMentionBackspacePlugin(), makeMentionDecorPlugin(nameCacheRef)];
+    const afterPlugins: Plugin[] = [
+      makeMentionBackspacePlugin(),
+      makeMentionSpacePlugin(isPersonRef.current, composedAfterRef),
+      makeMentionDecorPlugin(nameCacheRef),
+    ];
     if (enableMentions) afterPlugins.push(makeMentionPlugin(setMentionUIRef, mentionKeyDownRef));
 
     crepe.editor.config((ctx) => {
@@ -473,16 +572,10 @@ export function MilkdownEditor({
 
     // Register onChange listener
     crepe.on((listener) => {
-      listener.markdownUpdated((_, markdown) => {
-        if (suppressChangeRef.current) {
-          // Self-clear: the first markdownUpdated after replaceAll ends suppression
-          suppressChangeRef.current = false;
-          if (pendingReadonlyRestoreRef.current) {
-            pendingReadonlyRestoreRef.current = false;
-            crepe.setReadonly(true);
-          }
-          return;
-        }
+      listener.markdownUpdated((_, markdown, previous) => {
+        // Milkdown tidying its own document (list labels), with the same text as a result:
+        // nothing was typed
+        if (markdown === previous) return;
         onChangeRef.current(markdown);
       });
     });
@@ -503,13 +596,6 @@ export function MilkdownEditor({
       crepeReadyRef.current = true;
       crepe.setReadonly(readOnlyRef.current);
 
-      if (initialContent) {
-        contentAppliedRef.current = true;
-      } else if (contentRef.current && !contentAppliedRef.current) {
-        contentAppliedRef.current = true;
-        applyContent(crepe, contentRef.current);
-      }
-
       // If names were cached before Crepe was ready (fast-fetch path), patch chips now
       if (nameCacheRef.current.size > 0) {
         patchChipLabels(containerRef.current, nameCacheRef.current);
@@ -519,20 +605,11 @@ export function MilkdownEditor({
     return () => {
       disposed = true;
       crepeReadyRef.current = false;
-      contentAppliedRef.current = false;
       if (crepeRef.current === crepe) crepeRef.current = null;
       if (created) crepe.destroy();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // Only on mount — content/readOnly handled by separate effects
-
-  // ── Apply content when it arrives externally ──────────────────────────────
-
-  useEffect(() => {
-    if (contentAppliedRef.current || !content || !crepeReadyRef.current || !crepeRef.current) return;
-    contentAppliedRef.current = true;
-    applyContent(crepeRef.current, content);
-  }, [content, applyContent]);
+  }, []); // Only on mount
 
   // ── Toggle readOnly ───────────────────────────────────────────────────────
 
@@ -618,6 +695,21 @@ export function MilkdownEditor({
     if (nameCacheVersion === 0) return;
     patchChipLabels(containerRef.current, nameCacheRef.current);
   }, [nameCacheVersion]);
+
+  // ── Where the mention being typed is now ─────────────────────────────────
+
+  const mentionFrom = mentionUI.from;
+  const mentionRect = mentionUI.rect;
+  const getMentionAnchor = useCallback((): MentionAnchor | null => {
+    let anchor: MentionAnchor | null = mentionRect;
+    crepeRef.current?.editor.action((ctx) => {
+      try {
+        const { left, top, bottom } = ctx.get(editorViewCtx).coordsAtPos(mentionFrom);
+        anchor = { left, top, bottom };
+      } catch { /* the text changed under it: the plugin's next update moves or closes it */ }
+    });
+    return anchor;
+  }, [mentionFrom, mentionRect]);
 
   // ── Insert mention ────────────────────────────────────────────────────────
 
@@ -755,20 +847,13 @@ export function MilkdownEditor({
         !!mentionUI.rect &&
         mentionItems.length > 0 &&
         createPortal(
-          <div
-            style={{
-              position: "fixed",
-              left: mentionUI.rect.left,
-              top: mentionUI.rect.top,
-              zIndex: 9999,
-            }}
-          >
+          <MentionPopup anchor={getMentionAnchor} within={containerRef}>
             <MentionList
               ref={mentionListRef}
               items={mentionItems}
               command={insertMention}
             />
-          </div>,
+          </MentionPopup>,
           document.body,
         )}
       {mentionHover && (

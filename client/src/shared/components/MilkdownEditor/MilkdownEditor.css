@@ -183,7 +183,8 @@
   border: 1px solid color-mix(in srgb, var(--primary) 25%, transparent);
   border-radius: 9999px;
   padding: 0 7px;
-  white-space: nowrap;
+  /* Not nowrap: where spaces collapse, a browser types non-breaking ones, also after the chip */
+  white-space: pre;
   cursor: default;
   /* Fallback (name not yet cached): show raw @N_xxx dimmed */
   color: color-mix(in srgb, var(--primary) 55%, transparent);
@@ -214,4 +215,22 @@
 /* Pointer cursor in read-only mode */
 .milkdown-crepe-wrapper.read-only .milkdown .mention-chip {
   cursor: pointer;
+}
+
+/* ── Phones ───────────────────────────────────────────────────────────────────
+   Every editable field is at least 16 px, or iOS zooms in when it takes focus
+   (SPECIFICATION.md §6.2.2 Touch rules). Below md (48rem). */
+@media (width < 48rem) {
+  .milkdown-crepe-wrapper .milkdown {
+    font-size: 1rem;
+  }
+
+  .milkdown-crepe-wrapper .milkdown .ProseMirror :is(h6, code) {
+    font-size: 1rem;
+  }
+
+  /* Crepe's own rules for its link and caption fields are more specific */
+  .milkdown-crepe-wrapper .milkdown :is(input, textarea) {
+    font-size: 1rem !important;
+  }
 }

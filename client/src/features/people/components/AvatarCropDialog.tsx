@@ -27,12 +27,13 @@ export function AvatarCropDialog({ imageSrc, onConfirm, onCancel }: AvatarCropDi
 
     return (
         <Dialog open onOpenChange={(open) => { if (!open) onCancel(); }}>
-            <DialogContent className="max-w-sm gap-0 p-0 overflow-hidden">
-                <DialogHeader className="px-4 pt-4 pb-2">
+            <DialogContent>
+                <DialogHeader>
                     <DialogTitle>Crop avatar</DialogTitle>
                 </DialogHeader>
 
-                <div className="relative w-full" style={{ height: 320 }}>
+                {/* Takes the height there is: 320 px from md up, less on a phone turned sideways */}
+                <div className="relative -mx-4 min-h-0 flex-1 md:-mx-6 md:basis-80">
                     <Cropper
                         image={imageSrc}
                         crop={crop}
@@ -46,10 +47,11 @@ export function AvatarCropDialog({ imageSrc, onConfirm, onCancel }: AvatarCropDi
                     />
                 </div>
 
-                <div className="px-6 pt-4 pb-2 flex items-center gap-3">
+                <div className="flex shrink-0 items-center gap-3">
                     <span className="text-xs text-muted-foreground shrink-0">Zoom</span>
                     <input
                         type="range"
+                        aria-label="Zoom"
                         min={1}
                         max={3}
                         step={0.01}
@@ -59,7 +61,7 @@ export function AvatarCropDialog({ imageSrc, onConfirm, onCancel }: AvatarCropDi
                     />
                 </div>
 
-                <DialogFooter className="px-4 pb-4 pt-2">
+                <DialogFooter>
                     <Button variant="outline" size="sm" onClick={onCancel}>Cancel</Button>
                     <Button size="sm" onClick={handleConfirm} disabled={!croppedArea}>Apply</Button>
                 </DialogFooter>

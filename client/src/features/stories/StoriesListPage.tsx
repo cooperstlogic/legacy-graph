@@ -106,7 +106,7 @@ export function StoriesListPage() {
     // Delete confirmation
     const overlays = (
         <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-            <DialogContent>
+            <DialogContent size="fit">
                 <DialogHeader>
                     <DialogTitle>Delete Story</DialogTitle>
                     <DialogDescription>

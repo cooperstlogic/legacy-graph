@@ -214,23 +214,22 @@ test.describe('Page anatomy: story reader and editor', () => {
             await open(page, size, `/stories/${seed.storyId}?mode=edit`);
             await expect(page.getByPlaceholder('Story title…')).toHaveValue(seed.storyTitle);
             await expectTitle(page, seed.storyTitle);
-            await expect(topBar(page).getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+            // On phones Save and Discard are in the footer that stays in view (§6.9.3)
+            const actions = name === 'mobile' ? page.getByTestId('page-footer') : topBar(page);
+            await expect(actions.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
             await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 
             if (name === 'mobile') {
                 await moreActions(page).click();
-                await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
-                await page.getByRole('menuitem', { name: 'Discard' }).click();
-            } else {
-                await topBar(page).getByRole('button', { name: 'Discard', exact: true }).click();
+                await expect(page.getByRole('menuitem')).toHaveText(['Delete']);
+                await page.keyboard.press('Escape');
             }
+            await actions.getByRole('button', { name: 'Discard', exact: true }).click();
             const confirm = page.getByRole('dialog', { name: 'Discard changes?' });
             await expect(confirm).toBeVisible();
             await confirm.getByRole('button', { name: 'Keep editing' }).click();
             await expect(confirm).toHaveCount(0);
-            await expect(name === 'mobile'
-                ? moreActions(page)
-                : topBar(page).getByRole('button', { name: 'Discard', exact: true })).toBeFocused();
+            await expect(actions.getByRole('button', { name: 'Discard', exact: true })).toBeFocused();
             // The story is untouched
             await expect(page.getByPlaceholder('Story title…')).toHaveValue(seed.storyTitle);
         });

@@ -72,6 +72,22 @@ describe('notebookSaves', () => {
         expect(unsavedNotebook(anna)?.base.get()).toBe('v2');
     });
 
+    it('knows a failed save that had arrived all the same, and goes on from it', () => {
+        begin('one').failed();
+        begin('two').failed();
+        const save = begin('three');
+        expect(save.continueFrom('Theirs', 'v2')).toBe(false);
+        expect(save.baseVersion()).toBe('v1');
+        // Written before the other failed; the file ends its text with a line break
+        expect(save.continueFrom('one\n', 'v2')).toBe(true);
+        expect(save.baseVersion()).toBe('v2');
+        save.succeeded();
+        // Only until a save succeeds, and only for this user
+        expect(begin('four').continueFrom('one', 'v9')).toBe(false);
+        begin('five').failed();
+        expect(begin('six', 'v1', notebookKey('bob', 'p1')).continueFrom('five', 'v2')).toBe(false);
+    });
+
     it('is per user, and a reset (sign-out) also drops saves still running', () => {
         begin('one').failed();
         expect(kept(notebookKey('bob', 'p1'))).toBeUndefined();

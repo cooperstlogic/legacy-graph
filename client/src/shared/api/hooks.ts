@@ -282,9 +282,9 @@ export const useUpdateStory = () => {
         /** `baseVersion`: the version the change was made from; defaults to the cached story's. */
         mutationFn: ({ id, data, baseVersion }: { id: string; data: UpdateStoryInput; baseVersion?: BaseVersion }) =>
             storiesApi.updateStory(id, data, baseVersion ?? (() => cachedStoryVersion(queryClient, id))),
-        onSuccess: (result, variables) => {
-            // Use setQueryData instead of invalidate so the story effect in StoryPage
-            // doesn't fire and overwrite the editor's in-progress content.
+        onSuccess: async (result, variables) => {
+            // A copy asked for before this save is out of date: it must not replace the result
+            await queryClient.cancelQueries({ queryKey: ['story', variables.id] });
             queryClient.setQueryData(['story', variables.id], result);
             queryClient.invalidateQueries({ queryKey: ['stories'] });
             queryClient.invalidateQueries({ queryKey: ['search'] });
@@ -323,8 +323,8 @@ export const useDeleteStoryMedia = () => {
 export const useUploadStoryMedia = () => {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: ({ id, file }: { id: string; file: File }) =>
-            storiesApi.uploadMedia(id, file),
+        mutationFn: ({ id, file, signal }: { id: string; file: File; signal?: AbortSignal }) =>
+            storiesApi.uploadMedia(id, file, signal),
         onSuccess: (_result, variables) => {
             queryClient.invalidateQueries({ queryKey: ['story', variables.id] });
         },

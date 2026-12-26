@@ -8,6 +8,7 @@ import { Badge } from '@/shared/ui/badge';
 import { Input } from '@/shared/ui/input';
 import {
     Dialog,
+    DialogBody,
     DialogContent,
     DialogHeader,
     DialogTitle,
@@ -273,7 +274,7 @@ export function BatchGeocodePanel() {
 
             <Dialog open={store.dialogOpen} onOpenChange={store.setDialogOpen}>
                 <DialogContent
-                    className="md:max-w-3xl max-h-[85vh] flex flex-col"
+                    className="md:max-w-[min(48rem,calc(100%-2rem))]"
                     onEscapeKeyDown={(e) => { if (editingRow) e.preventDefault(); }}
                 >
                     <DialogHeader>
@@ -318,117 +319,119 @@ export function BatchGeocodePanel() {
 
                     {store.status === 'completed' && store.stats && (
                         <>
-                            <div className="flex flex-wrap gap-2">
-                                <StatBadge label="High" count={store.stats.high} color="emerald" active={store.filter === 'high'} onClick={() => handleFilterToggle('high')} />
-                                <StatBadge label="Medium" count={store.stats.medium} color="amber" active={store.filter === 'medium'} onClick={() => handleFilterToggle('medium')} />
-                                <StatBadge label="Low" count={store.stats.low} color="orange" active={store.filter === 'low'} onClick={() => handleFilterToggle('low')} />
-                                <StatBadge label="No match" count={store.stats.unmatched} color="red" active={store.filter === 'unmatched'} onClick={() => handleFilterToggle('unmatched')} />
-                                {store.filter !== 'all' && (
-                                    <button className="text-xs text-muted-foreground hover:text-foreground ml-1" onClick={() => store.setFilter('all')}>
-                                        Show all
-                                    </button>
-                                )}
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                                <div className="relative flex-1">
-                                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                                    <Input
-                                        placeholder="Search locations or matched places..."
-                                        value={inputQuery}
-                                        onChange={(e) => setInputQuery(e.target.value)}
-                                        className="pl-8 h-9"
-                                    />
+                            {/* Scrolls as a whole only where the list would be too short (a phone turned sideways) */}
+                            <DialogBody className="flex flex-col gap-4">
+                                <div className="flex flex-wrap gap-2">
+                                    <StatBadge label="High" count={store.stats.high} color="emerald" active={store.filter === 'high'} onClick={() => handleFilterToggle('high')} />
+                                    <StatBadge label="Medium" count={store.stats.medium} color="amber" active={store.filter === 'medium'} onClick={() => handleFilterToggle('medium')} />
+                                    <StatBadge label="Low" count={store.stats.low} color="orange" active={store.filter === 'low'} onClick={() => handleFilterToggle('low')} />
+                                    <StatBadge label="No match" count={store.stats.unmatched} color="red" active={store.filter === 'unmatched'} onClick={() => handleFilterToggle('unmatched')} />
+                                    {store.filter !== 'all' && (
+                                        <button className="text-xs text-muted-foreground hover:text-foreground ml-1" onClick={() => store.setFilter('all')}>
+                                            Show all
+                                        </button>
+                                    )}
                                 </div>
-                            </div>
 
-                            {/* Sort + select-all bar */}
-                            <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                <div className="flex items-center gap-1">
-                                    <span className="mr-1">Sort:</span>
-                                    {(['alpha', 'events'] as const).map(s => {
-                                        const isActive = store.sortBy === s;
-                                        const SortIcon = isActive
-                                            ? (store.sortOrder === 'asc' ? ChevronUp : ChevronDown)
-                                            : ArrowUpDown;
-                                        return (
-                                            <button
-                                                key={s}
-                                                onClick={() => store.setSortBy(s)}
-                                                className={`flex items-center gap-0.5 px-2 py-0.5 rounded-md transition-colors ${isActive ? 'bg-primary/10 text-primary font-medium' : 'hover:bg-muted'}`}
-                                            >
-                                                {s === 'alpha' ? 'Name' : 'Events'}
-                                                <SortIcon className={`h-3 w-3 ${isActive ? '' : 'opacity-40'}`} />
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                                {visibleMatchable.length > 0 && (
-                                    <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                                        <input
-                                            type="checkbox"
-                                            checked={allVisibleChecked}
-                                            ref={el => { if (el) el.indeterminate = visibleCheckedCount > 0 && !allVisibleChecked; }}
-                                            onChange={handleSelectAll}
-                                            className="h-3.5 w-3.5 rounded border-border accent-primary"
+                                <div className="flex items-center gap-2">
+                                    <div className="relative flex-1">
+                                        <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                                        <Input
+                                            placeholder="Search locations or matched places..."
+                                            value={inputQuery}
+                                            onChange={(e) => setInputQuery(e.target.value)}
+                                            className="pl-8 h-9"
                                         />
-                                        <span>
-                                            {visibleCheckedCount === 0
-                                                ? `Select all ${visibleMatchable.length}`
-                                                : allVisibleChecked
-                                                    ? `All ${visibleMatchable.length} selected`
-                                                    : `${visibleCheckedCount} of ${visibleMatchable.length} selected`
-                                            }
-                                        </span>
-                                    </label>
-                                )}
-                            </div>
+                                    </div>
+                                </div>
 
-                            <div ref={setScrollEl} className="flex-1 overflow-y-auto min-h-0 -mx-6 px-6">
-                                {filteredResults.length === 0 ? (
-                                    <p className="text-sm text-muted-foreground text-center py-8">
-                                        {store.results.length === 0 ? 'No unresolved locations found.' : 'No results match the current filter.'}
-                                    </p>
-                                ) : (
-                                    <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, width: '100%', position: 'relative' }}>
-                                        {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-                                            const r = filteredResults[virtualRow.index];
+                                {/* Sort + select-all bar */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                                    <div className="flex items-center gap-1">
+                                        <span className="mr-1">Sort:</span>
+                                        {(['alpha', 'events'] as const).map(s => {
+                                            const isActive = store.sortBy === s;
+                                            const SortIcon = isActive
+                                                ? (store.sortOrder === 'asc' ? ChevronUp : ChevronDown)
+                                                : ArrowUpDown;
                                             return (
-                                                <div
-                                                    key={r.locationString}
-                                                    data-index={virtualRow.index}
-                                                    ref={rowVirtualizer.measureElement}
-                                                    style={{
-                                                        position: 'absolute',
-                                                        top: 0,
-                                                        left: 0,
-                                                        width: '100%',
-                                                        transform: `translateY(${virtualRow.start}px)`,
-                                                        zIndex: editingRow === r.locationString ? 10 : undefined,
-                                                    }}
+                                                <button
+                                                    key={s}
+                                                    onClick={() => store.setSortBy(s)}
+                                                    className={`flex items-center gap-0.5 px-2 py-0.5 rounded-md transition-colors ${isActive ? 'bg-primary/10 text-primary font-medium' : 'hover:bg-muted'}`}
                                                 >
-                                                    <GeocodeResultRow
-                                                        result={r}
-                                                        checked={store.checked.has(r.locationString)}
-                                                        override={store.overrides.get(r.locationString) ?? null}
-                                                        onToggle={handleToggle}
-                                                        onSetOverride={handleSetOverride}
-                                                        onClearOverride={handleClearOverride}
-                                                        onEditStart={handleEditStart}
-                                                        onEditEnd={handleEditEnd}
-                                                    />
-                                                </div>
+                                                    {s === 'alpha' ? 'Name' : 'Events'}
+                                                    <SortIcon className={`h-3 w-3 ${isActive ? '' : 'opacity-40'}`} />
+                                                </button>
                                             );
                                         })}
                                     </div>
-                                )}
-                            </div>
+                                    {visibleMatchable.length > 0 && (
+                                        <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                                            <input
+                                                type="checkbox"
+                                                checked={allVisibleChecked}
+                                                ref={el => { if (el) el.indeterminate = visibleCheckedCount > 0 && !allVisibleChecked; }}
+                                                onChange={handleSelectAll}
+                                                className="h-3.5 w-3.5 rounded border-border accent-primary"
+                                            />
+                                            <span>
+                                                {visibleCheckedCount === 0
+                                                    ? `Select all ${visibleMatchable.length}`
+                                                    : allVisibleChecked
+                                                        ? `All ${visibleMatchable.length} selected`
+                                                        : `${visibleCheckedCount} of ${visibleMatchable.length} selected`
+                                                }
+                                            </span>
+                                        </label>
+                                    )}
+                                </div>
 
-                            <DialogFooter className="gap-2 md:gap-0">
-                                <Button variant="outline" size="sm" onClick={handleExportCsv}>
+                                <div ref={setScrollEl} className="min-h-60 flex-1 overflow-y-auto">
+                                    {filteredResults.length === 0 ? (
+                                        <p className="text-sm text-muted-foreground text-center py-8">
+                                            {store.results.length === 0 ? 'No unresolved locations found.' : 'No results match the current filter.'}
+                                        </p>
+                                    ) : (
+                                        <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, width: '100%', position: 'relative' }}>
+                                            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                                                const r = filteredResults[virtualRow.index];
+                                                return (
+                                                    <div
+                                                        key={r.locationString}
+                                                        data-index={virtualRow.index}
+                                                        ref={rowVirtualizer.measureElement}
+                                                        style={{
+                                                            position: 'absolute',
+                                                            top: 0,
+                                                            left: 0,
+                                                            width: '100%',
+                                                            transform: `translateY(${virtualRow.start}px)`,
+                                                            zIndex: editingRow === r.locationString ? 10 : undefined,
+                                                        }}
+                                                    >
+                                                        <GeocodeResultRow
+                                                            result={r}
+                                                            checked={store.checked.has(r.locationString)}
+                                                            override={store.overrides.get(r.locationString) ?? null}
+                                                            onToggle={handleToggle}
+                                                            onSetOverride={handleSetOverride}
+                                                            onClearOverride={handleClearOverride}
+                                                            onEditStart={handleEditStart}
+                                                            onEditEnd={handleEditEnd}
+                                                        />
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            </DialogBody>
+
+                            <DialogFooter>
+                                <Button variant="outline" size="sm" className="mr-auto" onClick={handleExportCsv}>
                                     <Download className="h-3.5 w-3.5 mr-1.5" /> Export CSV
                                 </Button>
-                                <div className="flex-1" />
                                 <Button variant="outline" onClick={() => store.setDialogOpen(false)}>Cancel</Button>
                                 <Button
                                     disabled={selectedCount === 0 || isApplying}
@@ -612,7 +615,7 @@ const GeocodeResultRow = memo(function GeocodeResultRow({
                                 size="sm"
                                 autoFocus
                                 placeholder="Search for a place..."
-                                inputClassName="h-7 text-xs"
+                                inputClassName="md:h-7 md:text-xs"
                             />
                         </div>
                     )}

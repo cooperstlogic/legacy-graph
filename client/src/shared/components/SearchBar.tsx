@@ -17,7 +17,7 @@ export function SearchBar({ value, onChange, placeholder = 'Search…', classNam
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
                     placeholder={placeholder}
-                    className="flex-1 min-w-[60px] bg-transparent outline-none placeholder:text-muted-foreground text-xs"
+                    className="flex-1 min-w-[60px] bg-transparent outline-none placeholder:text-muted-foreground text-base md:text-xs"
                 />
             </div>
         </div>

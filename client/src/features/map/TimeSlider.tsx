@@ -140,7 +140,7 @@ export const TimeSlider = memo(function TimeSlider({ histogram }: TimeSliderProp
                             <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
                                 <span className="hidden md:inline">Step</span>
                                 <select
-                                    className="text-xs bg-background border border-border rounded px-2 py-1"
+                                    className="text-base md:text-xs bg-background border border-border rounded px-2 py-1"
                                     value={granularity}
                                     onChange={(e) => setGranularity(e.target.value as Granularity)}
                                     aria-label="Step size"
@@ -160,7 +160,7 @@ export const TimeSlider = memo(function TimeSlider({ histogram }: TimeSliderProp
                             <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
                                 <span className="hidden md:inline">Speed</span>
                                 <select
-                                    className="text-xs bg-background border border-border rounded px-2 py-1"
+                                    className="text-base md:text-xs bg-background border border-border rounded px-2 py-1"
                                     value={speed}
                                     onChange={(e) => setSpeed(Number(e.target.value) as Speed)}
                                     aria-label="Playback speed"

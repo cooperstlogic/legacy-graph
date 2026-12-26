@@ -8,12 +8,14 @@ import { GIT_STATUS_QUERY_KEY, syncCachedVersions } from './shared/api/hooks'
 
 const queryClient: QueryClient = new QueryClient({
   // Any write may leave changes to commit, or change the people count: refresh the git status
-  // (the navigation's dot, Settings) and the stats (the navigation's status indicator)
+  // (the navigation's dot, Settings) and the stats (the navigation's status indicator).
+  // Not awaited: a write would report its result only after them, and the next save could then
+  // meet a conflict before knowing that the one before it had failed (§5.5)
   mutationCache: new MutationCache({
-    onSettled: () => Promise.all([
-      queryClient.invalidateQueries({ queryKey: GIT_STATUS_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: ['stats'] }),
-    ]),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: GIT_STATUS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: ['stats'] });
+    },
   }),
   defaultOptions: {
     queries: {

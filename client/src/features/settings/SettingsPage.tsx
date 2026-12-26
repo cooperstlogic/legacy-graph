@@ -15,6 +15,7 @@ import { Label } from '@/shared/ui/label';
 import {
     Dialog,
     DialogContent,
+    DialogFooter,
     DialogHeader,
     DialogTitle,
     DialogDescription,
@@ -330,7 +331,7 @@ export function SettingsPage() {
 
                 {/* Import confirmation dialog */}
                 <Dialog open={importConfirmOpen} onOpenChange={setImportConfirmOpen}>
-                    <DialogContent>
+                    <DialogContent size="fit">
                         <DialogHeader>
                             <DialogTitle className="flex items-center gap-2">
                                 {importMode === 'replace' && <AlertTriangle className="h-5 w-5 text-amber-500" />}
@@ -338,7 +339,7 @@ export function SettingsPage() {
                             </DialogTitle>
                             <DialogDescription>{IMPORT_MODE_DESCRIPTIONS[importMode]}</DialogDescription>
                         </DialogHeader>
-                        <div className="flex justify-end gap-3 pt-4">
+                        <DialogFooter>
                             <Button variant="outline" onClick={() => setImportConfirmOpen(false)}>Cancel</Button>
                             <Button
                                 variant={importMode === 'replace' ? 'destructive' : 'default'}
@@ -346,7 +347,7 @@ export function SettingsPage() {
                             >
                                 {importMode === 'replace' ? 'Yes, Replace All' : 'Yes, Import'}
                             </Button>
-                        </div>
+                        </DialogFooter>
                     </DialogContent>
                 </Dialog>
             </div>

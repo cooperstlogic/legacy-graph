@@ -6,6 +6,9 @@ import { cn } from "@/shared/lib/cn"
 import { ignoreToastInteraction } from "@/shared/lib/toastEvents"
 import { useReturnFocus } from "@/shared/lib/returnFocus"
 import { Button } from "@/shared/ui/button"
+import {
+  DIALOG_BODY_CLASS, DIALOG_FOOTER_CLASS, DIALOG_HEADER_CLASS, dialogContentClass, type DialogSize,
+} from "@/shared/ui/dialogLayout"
 
 function Dialog({
   ...props
@@ -50,11 +53,14 @@ function DialogOverlay({
 function DialogContent({
   className,
   children,
+  size = "full",
   showCloseButton = true,
   onCloseAutoFocus,
   onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  /** The sheet it is on phones (SPECIFICATION.md §6.2.2 Dialogs). Default "full". */
+  size?: DialogSize
   showCloseButton?: boolean
 }) {
   const { onCloseAutoFocus: returnFocus, probe } = useReturnFocus(onCloseAutoFocus)
@@ -63,8 +69,9 @@ function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        data-dialog-size={size}
         className={cn(
-          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border p-6 shadow-lg duration-200 outline-none md:max-w-lg",
+          dialogContentClass(size),
           className
         )}
         {...props}
@@ -76,7 +83,10 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            className="ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+            className={cn(
+              "ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+              size === "full" ? "top-[max(1rem,env(safe-area-inset-top))] md:top-4" : "top-4"
+            )}
           >
             <XIcon />
             <span className="sr-only">Close</span>
@@ -91,10 +101,15 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2 text-center md:text-left", className)}
+      className={cn(DIALOG_HEADER_CLASS, className)}
       {...props}
     />
   )
+}
+
+/** What is between the header and the footer: the only part that scrolls. */
+function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
+  return <div data-slot="dialog-body" className={cn(DIALOG_BODY_CLASS, className)} {...props} />
 }
 
 function DialogFooter({
@@ -109,7 +124,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "flex flex-col-reverse gap-2 md:flex-row md:justify-end",
+        DIALOG_FOOTER_CLASS,
         className
       )}
       {...props}
@@ -131,7 +146,7 @@ function DialogTitle({
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-lg leading-none font-semibold", className)}
+      className={cn("pr-8 text-lg leading-tight font-semibold wrap-anywhere", className)}
       {...props}
     />
   )
@@ -144,7 +159,7 @@ function DialogDescription({
   return (
     <DialogPrimitive.Description
       data-slot="dialog-description"
-      className={cn("text-muted-foreground text-sm", className)}
+      className={cn("text-muted-foreground text-sm wrap-anywhere", className)}
       {...props}
     />
   )
@@ -152,6 +167,7 @@ function DialogDescription({
 
 export {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,

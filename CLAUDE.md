@@ -93,7 +93,7 @@ src/
                  TimelineSlicer, TransactionManager, GeocodingService,
                  GeonamesDb, Thumbnailer, StoryLoader, gedcom/
   api/routes/    people, stories, assets, search, system, auth, gedcom
-  api/           peopleSort (GET /api/people sorts), session, versioning
+  api/           peopleSort (GET /api/people sorts), session, versioning, saveUpload
   schemas/       PersonSchema, EventSchema, StorySchema, AssetSchema,
                  PlaceSchema, AuthSchema
   server.ts      Fastify setup (~95 lines)
@@ -112,7 +112,8 @@ client/src/
   features/      Feature-scoped pages, components, and state. Every
                  page renders through shared PageShell (title, back,
                  primary/secondary actions, search, toolbar, maxWidth),
-                 which owns the top bar's content (SPEC §6.2.2).
+                 which owns the top bar's content and the phone's
+                 action footer (SPEC §6.2.2).
     auth/        LoginPage, AuthGate (session check, 401 → login)
     assets/      AssetsPage, assetGrid (columns by width) +
                  components/ (AssetLightbox,
@@ -129,23 +130,27 @@ client/src/
                  PersonTimeline, NotebookPane, PersonHistoryTab)
     search/      SearchPage, CommandPalette
     settings/    SettingsPage, BatchGeocodePanel, geocodeStore
-    stories/     StoriesListPage, StoryDetailPage
+    stories/     StoriesListPage, StoryDetailPage, storyText (is a copy
+                 of a story the user's own save?)
   shared/        Cross-feature primitives (no feature dependencies).
     api/         client, hooks, people/stories type modules
     components/  Reusable components: PersonChip, PersonHoverCard,
                  PersonPreviewCard, PersonSearchCombobox,
                  PlaceSearchCombobox, SearchBar, CustomAvatar,
                  HydrationProgress, ErrorFallback, GlobalNotFound,
-                 StatusDot, MilkdownEditor/, SmartDateInput, and
+                 StatusDot, MilkdownEditor/ (editor, @mention list), SmartDateInput, and
                  layout/ (Sidebar, MobileNav, NavItems, TopBar, PageShell,
                  TopBarSlot: private to TopBar and PageShell)
     lib/         assets, avatarCrop, breakpoint (useBreakpoint), cn,
+                 keyboardInset (on-screen keyboard's height),
+                 scrollReveal (fields and dropdowns kept in view),
                  names, navStatus, places, sexColors, useContentWidth,
                  virtualRows (virtualized lists whose layout changes
                  with the width)
     store/       uiStore (Zustand, app-wide UI state), notebookSaves
                  (notebook text being saved or left by a failed save)
-    ui/          shadcn/ui primitives (button, dialog, input, …)
+    ui/          shadcn/ui primitives (button, dialog, input, …);
+                 dialogLayout (sheets on phones, centered from md)
 ```
 
 ---

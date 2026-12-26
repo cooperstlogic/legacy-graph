@@ -55,8 +55,9 @@ export interface CreateStoryInput {
 export interface UpdateStoryInput {
     title?: string;
     content?: string;
-    date?: string;
-    place?: Place;
+    /** null removes the date or place; left out, the story keeps what it has. */
+    date?: string | null;
+    place?: Place | null;
     people?: string[];
     tags?: string[];
     assets?: string[];
@@ -125,12 +126,13 @@ export const storiesApi = {
         }
     },
 
-    uploadMedia: async (id: string, file: File): Promise<FullStory> => {
+    uploadMedia: async (id: string, file: File, signal?: AbortSignal): Promise<FullStory> => {
         const formData = new FormData();
         formData.append('file', file);
         const response = await versionedFetch('story', id, `/api/stories/${encodeURIComponent(id)}/media`, {
             method: 'PUT',
             body: formData,
+            signal,
         });
         return response.json();
     },

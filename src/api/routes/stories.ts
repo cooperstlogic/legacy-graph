@@ -1,10 +1,9 @@
 import { FastifyInstance } from 'fastify';
 import { nanoid } from 'nanoid';
 import * as fs from 'fs/promises';
-import * as nodeFs from 'fs';
 import * as path from 'path';
 import matter from 'gray-matter';
-import { pipeline } from 'stream/promises';
+import { saveUpload } from '../saveUpload';
 import { remark } from 'remark';
 import { visit } from 'unist-util-visit';
 import { StorySchema, StoryFeedItem, FullStory } from '../../schemas/StorySchema';
@@ -374,8 +373,9 @@ export async function storiesRoutes(server: FastifyInstance) {
         Body: {
             title?: string;
             content?: string;
-            date?: string;
-            place?: string;
+            /** null removes the date or place */
+            date?: string | null;
+            place?: string | null;
             people?: string[];
             tags?: string[];
             assets?: string[];
@@ -439,6 +439,8 @@ export async function storiesRoutes(server: FastifyInstance) {
                 ...(body.private !== undefined && { private: body.private }),
                 modified_at: new Date().toISOString(),
             };
+            if (body.date === null) delete metadata.date;
+            if (body.place === null) delete metadata.place;
             const content = body.content !== undefined ? body.content : existing.content;
 
             try {
@@ -602,7 +604,7 @@ export async function storiesRoutes(server: FastifyInstance) {
         const filename = `${nanoid(12)}${ext}`;
         const destPath = path.join(assetsDir, filename);
 
-        await pipeline(data.file, nodeFs.createWriteStream(destPath));
+        await saveUpload(data.file, destPath);
         await txManager.trackFile(path.join('assets', filename), `asset ${filename}`);
 
         // Update story frontmatter to include the new asset. Re-read the story under its lock:

@@ -496,6 +496,75 @@ test.describe('desktop: three collapsible columns', () => {
             await expect(page.getByText('Notebook saved.')).toBeVisible();
         });
 
+        test('a save whose answer is lost is not taken for someone else\'s change', async ({ page }) => {
+            const conflict = page.getByRole('dialog', { name: /^Someone else changed/ });
+            // Written, but the connection breaks before the answer
+            const loseAnswer = async () => {
+                await page.route(`**/api/people/${seed.parentId}`, async (route) => {
+                    if (route.request().method() !== 'PUT') return route.continue();
+                    await route.fetch();
+                    return route.abort('connectionreset');
+                });
+            };
+            const typeMore = async (text: string) => {
+                await editor(page).click();
+                await page.keyboard.type(text);
+                await expect(editor(page)).toContainText(text.trim());
+            };
+            await openNotebook(page);
+            await loseAnswer();
+            await typeAndSave(page, 'First ');
+            await expect(page.getByText('Failed to save notebook.')).toBeVisible();
+            expect(await notes(page, seed.parentId)).toContain('First');
+            await page.unrouteAll();
+            // The next save goes through, and so does one of what is typed during it
+            const release = await holdSave(page, seed.parentId);
+            await typeMore('Second ');
+            await button(page, 'Save').click();
+            await typeMore('Third ');
+            release();
+            await expect(page.getByText('Notebook saved.')).toBeVisible();
+            await expect(conflict).toHaveCount(0);
+            await button(page, 'Save').click();
+            await expect(button(page, 'Edit')).toBeVisible();
+            expect(await notes(page, seed.parentId)).toContain('Third');
+
+            // Someone else's change on top of it is still theirs
+            await loseAnswer();
+            await typeAndSave(page, 'Fourth ');
+            await expect(page.getByText('Failed to save notebook.').last()).toBeVisible();
+            await expect.poll(() => notes(page, seed.parentId)).toContain('Fourth');
+            await page.unrouteAll();
+            expect((await page.request.put(`/api/people/${seed.parentId}`, { data: { scrapbook_md: 'Theirs' } })).ok()).toBeTruthy();
+            await button(page, 'Save').click();
+            await expect(conflict).toBeVisible();
+            expect(await notes(page, seed.parentId)).toBe('Theirs');
+        });
+
+        test('a save queued behind one whose answer is lost goes through', async ({ page }) => {
+            await openNotebook(page);
+            // Every write has these asked for again; they never answer
+            await page.route(/\/api\/(system\/git-status|stats)$/, () => {});
+            let release = () => {};
+            const held = new Promise<void>(resolve => { release = resolve; });
+            let puts = 0;
+            await page.route(`**/api/people/${seed.parentId}`, async (route) => {
+                if (route.request().method() !== 'PUT' || puts++ > 0) return route.continue();
+                await held;
+                await route.fetch();
+                return route.abort('connectionreset');
+            });
+            await typeAndSave(page, 'First ');
+            await editor(page).click();
+            await page.keyboard.type('Second ');
+            await expect(editor(page)).toContainText('Second');
+            await button(page, 'Save').click();
+            release();
+            await expect(page.getByText('Notebook saved.')).toBeVisible();
+            await expect(page.getByRole('dialog')).toHaveCount(0);
+            expect(await notes(page, seed.parentId)).toContain('Second');
+        });
+
         test('text kept from a failed save is gone after signing out', async ({ page }) => {
             let username: string | null = 'anna';
             await page.route('**/api/auth/*', async (route) => {

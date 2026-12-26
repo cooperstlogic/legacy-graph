@@ -11,7 +11,7 @@ import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
 import { Skeleton } from '@/shared/ui/skeleton';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import { SettingsSection } from './SettingsSection';
 
 /** Settings → Snapshots (SPECIFICATION.md §6.12 Section 4). */
@@ -153,35 +153,37 @@ export function NewSnapshotDialog({ onClose }: { onClose: () => void }) {
                         Changes waiting to be committed are committed first.
                     </DialogDescription>
                 </DialogHeader>
-                <form onSubmit={handleCreate} className="space-y-3">
-                    <div className="space-y-1.5">
-                        <Label htmlFor="snapshot-name">Name</Label>
-                        <Input
-                            id="snapshot-name"
-                            placeholder="before-gedcom-import"
-                            value={name}
-                            autoFocus
-                            onChange={(e) => setName(e.target.value)}
-                        />
-                        <p className="text-xs text-muted-foreground">No spaces; letters, numbers, dashes, dots and slashes.</p>
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label htmlFor="snapshot-description">Description</Label>
-                        <Input
-                            id="snapshot-description"
-                            placeholder="Optional"
-                            value={description}
-                            onChange={(e) => setDescription(e.target.value)}
-                        />
-                    </div>
-                    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-                    <div className="flex justify-end gap-3 pt-2">
+                <form onSubmit={handleCreate} className="contents">
+                    <DialogBody className="space-y-3">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="snapshot-name">Name</Label>
+                            <Input
+                                id="snapshot-name"
+                                placeholder="before-gedcom-import"
+                                value={name}
+                                autoFocus
+                                onChange={(e) => setName(e.target.value)}
+                            />
+                            <p className="text-xs text-muted-foreground">No spaces; letters, numbers, dashes, dots and slashes.</p>
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="snapshot-description">Description</Label>
+                            <Input
+                                id="snapshot-description"
+                                placeholder="Optional"
+                                value={description}
+                                onChange={(e) => setDescription(e.target.value)}
+                            />
+                        </div>
+                        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                    </DialogBody>
+                    <DialogFooter>
                         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
                         <Button type="submit" disabled={!name.trim() || createSnapshot.isPending}>
                             {createSnapshot.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                             Create
                         </Button>
-                    </div>
+                    </DialogFooter>
                 </form>
             </DialogContent>
         </Dialog>

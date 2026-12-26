@@ -1,9 +1,8 @@
 import { FastifyInstance } from 'fastify';
 import { generatePersonId } from '../../utils/idGenerator';
-import * as nodeFs from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { pipeline } from 'stream/promises';
+import { saveUpload, UploadTooLargeError } from '../saveUpload';
 import { Person, PersonSchema, SlimPerson, toSlimPerson } from '../../schemas/PersonSchema';
 import { sliceTimeline, type TimelineItem, type PaginatedTimeline } from '../../core/TimelineSlicer';
 import { invalidateComputed } from '../../core/GraphLogic';
@@ -453,7 +452,7 @@ export async function peopleRoutes(server: FastifyInstance) {
             }
 
             const filepath = path.join(assetsDir, uniqueFilename);
-            await pipeline(data.file, nodeFs.createWriteStream(filepath));
+            await saveUpload(data.file, filepath);
 
             await txManager.trackFile(path.join('assets', uniqueFilename), `asset ${uniqueFilename}`);
 
@@ -502,6 +501,7 @@ export async function peopleRoutes(server: FastifyInstance) {
                 });
             }
 
+            if (error instanceof UploadTooLargeError) throw error;
             console.error('[API] Error uploading media:', error);
             return reply.status(500).send({
                 error: 'Failed to upload media',

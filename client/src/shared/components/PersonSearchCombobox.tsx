@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useSearch } from '@/shared/api/hooks';
+import { useDropdownInDialog } from '@/shared/lib/scrollReveal';
 import { Input } from '@/shared/ui/input';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { yearOf } from '@/shared/lib/dates';
@@ -35,7 +36,6 @@ export function PersonSearchCombobox({
     const [debouncedQuery, setDebouncedQuery] = useState('');
     const [open, setOpen] = useState(false);
     const [activeIndex, setActiveIndex] = useState(-1);
-    const listRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         const t = setTimeout(() => setDebouncedQuery(query), 300);
@@ -51,6 +51,7 @@ export function PersonSearchCombobox({
     const people = ((searchResults?.people ?? []) as PersonResult[]).filter(
         (p) => !excludeIds.includes(p.id)
     );
+    const listRef = useDropdownInDialog<HTMLDivElement>(open && !!debouncedQuery && people.length > 0, people.length, () => setOpen(false));
 
     const handleSelect = (p: PersonResult) => {
         onSelect(p.id, getDisplayName(p));
@@ -85,12 +86,13 @@ export function PersonSearchCombobox({
                 onFocus={() => setOpen(true)}
                 onBlur={() => setTimeout(() => setOpen(false), 150)}
                 onKeyDown={handleKeyDown}
-                className="h-8 text-sm"
+                className="md:h-8"
                 autoFocus={autoFocus}
             />
             {open && debouncedQuery && people.length > 0 && (
                 <div
                     ref={listRef}
+                    data-dropdown
                     className="absolute z-50 left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto"
                 >
                     {people.map((p, i) => {

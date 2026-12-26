@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useDropdownInDialog } from '@/shared/lib/scrollReveal';
 import { Input } from '@/shared/ui/input';
 import { usePlacesSearch } from '@/shared/api/hooks';
 import type { Place } from '@/shared/api/people';
@@ -34,7 +35,7 @@ export function PlaceSearchCombobox({
     initialPlace,
     debounceMs = 350,
     placeholder = 'City, Country',
-    inputClassName = 'h-8 text-sm',
+    inputClassName = 'md:h-8',
     dropdownClassName = 'w-full',
     size = 'default',
     autoFocus,
@@ -43,7 +44,6 @@ export function PlaceSearchCombobox({
     const [showDropdown, setShowDropdown] = useState(false);
     const [selectedPlace, setSelectedPlace] = useState<Place | null>(initialPlace ?? null);
     const [highlightIndex, setHighlightIndex] = useState(-1);
-    const listRef = useRef<HTMLDivElement>(null);
 
     // Sync when parent provides a new initial place (e.g. dialog reopened with different event)
     useEffect(() => {
@@ -60,6 +60,7 @@ export function PlaceSearchCombobox({
         () => showDropdown && debouncedQuery.length >= 2 ? (places ?? []) : [],
         [showDropdown, debouncedQuery, places],
     );
+    const listRef = useDropdownInDialog<HTMLDivElement>(visiblePlaces.length > 0, visiblePlaces.length, () => setShowDropdown(false));
 
     // Reset highlight when results change
     useEffect(() => {
@@ -111,7 +112,7 @@ export function PlaceSearchCombobox({
             const item = listRef.current.children[highlightIndex] as HTMLElement | undefined;
             item?.scrollIntoView({ block: 'nearest' });
         }
-    }, [highlightIndex]);
+    }, [highlightIndex, listRef]);
 
     const displayLat = formatCoordinates(selectedPlace);
 
@@ -136,6 +137,7 @@ export function PlaceSearchCombobox({
                 {visiblePlaces.length > 0 && (
                     <div
                         ref={listRef}
+                        data-dropdown
                         className={`absolute z-50 mt-1 bg-popover border border-border rounded-md shadow-lg max-h-48 overflow-auto ring-1 ring-border/50 ${dropdownClassName}`}
                     >
                         {visiblePlaces.map((place, i) => (

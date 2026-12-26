@@ -3,22 +3,22 @@ import { History, RotateCcw } from 'lucide-react';
 import { usePersonHistory } from '@/shared/api/hooks';
 import { usePermissions } from '@/shared/api/auth';
 import type { GitCommitSummary } from '@/shared/api/git';
-import type { PersonDetail } from '@/shared/api/people';
 import { relativeTime } from '@/shared/lib/gitFormat';
-import { summarizePerson } from '@/shared/lib/personSnapshot';
 import { cn } from '@/shared/lib/cn';
 import { Button } from '@/shared/ui/button';
 import { Skeleton } from '@/shared/ui/skeleton';
-import { RestoreDialog } from '@/shared/components/RestoreDialog';
 
 const PAGE_SIZE = 10;
 
-/** Person Detail → History tab (SPECIFICATION.md §6.12): commits that changed this person. */
-export function PersonHistoryTab({ person }: { person: PersonDetail }) {
+/**
+ * Person Detail → History tab (SPECIFICATION.md §6.12): commits that changed this person.
+ * The page owns the Restore dialog: this tab is mounted again when the layout changes with the
+ * width, which would close it.
+ */
+export function PersonHistoryTab({ personId, onRestore }: { personId: string; onRestore: (commit: GitCommitSummary) => void }) {
     const [offset, setOffset] = useState(0);
-    const { data, isLoading, isError, isPlaceholderData } = usePersonHistory(person.id, { limit: PAGE_SIZE, offset });
+    const { data, isLoading, isError, isPlaceholderData } = usePersonHistory(personId, { limit: PAGE_SIZE, offset });
     const { isAdmin } = usePermissions();
-    const [restoring, setRestoring] = useState<GitCommitSummary | null>(null);
 
     if (isLoading) {
         return <div className="space-y-2">{Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>;
@@ -60,7 +60,7 @@ export function PersonHistoryTab({ person }: { person: PersonDetail }) {
                                     aria-label={`Restore this version (${commit.hash})`}
                                     // The list is the previous page's until the new one loads
                                     disabled={isPlaceholderData}
-                                    onClick={() => setRestoring(commit)}
+                                    onClick={() => onRestore(commit)}
                                 >
                                     <RotateCcw className="h-3 w-3 mr-1" /> Restore this version
                                 </Button>
@@ -79,16 +79,6 @@ export function PersonHistoryTab({ person }: { person: PersonDetail }) {
                         Older
                     </Button>
                 </div>
-            )}
-
-            {restoring && (
-                <RestoreDialog
-                    scope="person"
-                    personId={person.id}
-                    current={summarizePerson(person)}
-                    target={{ ref: restoring.fullHash, label: restoring.hash, timestamp: restoring.timestamp }}
-                    onClose={() => setRestoring(null)}
-                />
             )}
         </div>
     );

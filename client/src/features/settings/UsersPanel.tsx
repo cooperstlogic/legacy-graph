@@ -5,7 +5,7 @@ import { UserPlus, Users, Trash2, KeyRound } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import {
     useAddUser, useRemoveUser, useSession, useUpdateUser, useUsers, usePermissions, useSetGuestAccess,
     type ManagedUser, type Role,
@@ -25,7 +25,7 @@ function RoleSelect({ id, value, onChange, disabled, label }: {
             value={value}
             disabled={disabled}
             onChange={(e) => onChange(e.target.value as Role)}
-            className="h-8 rounded-md border border-input bg-background px-2 text-sm disabled:opacity-50"
+            className="h-8 rounded-md border border-input bg-background px-2 text-base disabled:opacity-50 md:text-sm"
         >
             {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
@@ -121,7 +121,7 @@ export function UsersPanel() {
             <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />
 
             <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
-                <DialogContent className="max-w-sm">
+                <DialogContent size="fit">
                     <DialogHeader>
                         <DialogTitle>Remove {removing?.username}?</DialogTitle>
                         <DialogDescription>They will be signed out at once and can no longer sign in. Their past edits stay in the history.</DialogDescription>
@@ -165,29 +165,31 @@ function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
 
     return (
         <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
-            <DialogContent className="max-w-sm">
-                <form onSubmit={submit} className="grid gap-3">
+            <DialogContent>
+                <form onSubmit={submit} className="contents">
                     <DialogHeader>
                         <DialogTitle>Add user</DialogTitle>
                         <DialogDescription>They can sign in right away with this password.</DialogDescription>
                     </DialogHeader>
-                    <div className="grid gap-1.5">
-                        <Label htmlFor="new-user-name">Username</Label>
-                        <Input id="new-user-name" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
-                    </div>
-                    <div className="grid gap-1.5">
-                        <Label htmlFor="new-user-password">Password</Label>
-                        <Input id="new-user-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-                    </div>
-                    <div className="grid gap-1.5">
-                        <Label htmlFor="new-user-email">Email (optional, for git history)</Label>
-                        <Input id="new-user-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-                    </div>
-                    <div className="grid gap-1.5">
-                        <Label htmlFor="new-user-role">Role</Label>
-                        <RoleSelect id="new-user-role" label="Role" value={role} onChange={setRole} />
-                    </div>
-                    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                    <DialogBody className="space-y-3">
+                        <div className="grid gap-1.5">
+                            <Label htmlFor="new-user-name">Username</Label>
+                            <Input id="new-user-name" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
+                        </div>
+                        <div className="grid gap-1.5">
+                            <Label htmlFor="new-user-password">Password</Label>
+                            <Input id="new-user-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                        </div>
+                        <div className="grid gap-1.5">
+                            <Label htmlFor="new-user-email">Email (optional, for git history)</Label>
+                            <Input id="new-user-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+                        </div>
+                        <div className="grid gap-1.5">
+                            <Label htmlFor="new-user-role">Role</Label>
+                            <RoleSelect id="new-user-role" label="Role" value={role} onChange={setRole} />
+                        </div>
+                        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                    </DialogBody>
                     <DialogFooter>
                         <Button type="button" variant="outline" onClick={close}>Cancel</Button>
                         <Button type="submit" disabled={!username.trim() || !password || addUser.isPending}>Add user</Button>
@@ -214,17 +216,19 @@ function ResetPasswordDialog({ user, onClose }: { user: ManagedUser | null; onCl
     };
     return (
         <Dialog open={!!user} onOpenChange={(o) => !o && close()}>
-            <DialogContent className="max-w-sm">
-                <form onSubmit={submit} className="grid gap-3">
+            <DialogContent>
+                <form onSubmit={submit} className="contents">
                     <DialogHeader>
                         <DialogTitle>Reset password for {user?.username}</DialogTitle>
                         <DialogDescription>Their current sessions end; give them the new password.</DialogDescription>
                     </DialogHeader>
-                    <div className="grid gap-1.5">
-                        <Label htmlFor="reset-password">New password</Label>
-                        <Input id="reset-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-                    </div>
-                    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                    <DialogBody className="space-y-3">
+                        <div className="grid gap-1.5">
+                            <Label htmlFor="reset-password">New password</Label>
+                            <Input id="reset-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                        </div>
+                        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                    </DialogBody>
                     <DialogFooter>
                         <Button type="button" variant="outline" onClick={close}>Cancel</Button>
                         <Button type="submit" disabled={!password || updateUser.isPending}>Reset password</Button>

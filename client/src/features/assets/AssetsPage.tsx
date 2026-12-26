@@ -351,7 +351,7 @@ export function AssetsPage() {
 
             {/* Delete confirm dialog */}
             <Dialog open={!!deleteTarget} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}>
-                <DialogContent>
+                <DialogContent size="fit">
                     <DialogHeader>
                         <DialogTitle>Delete asset?</DialogTitle>
                         {isOrphanDelete ? (

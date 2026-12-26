@@ -5,6 +5,7 @@ import { createServer } from '../../src/server';
 import supertest from 'supertest';
 import git from 'isomorphic-git';
 import * as fs from 'fs';
+import * as http from 'http';
 import * as path from 'path';
 import { createFixtureDataDir } from '../fixtures/fixtureDataDir';
 
@@ -165,6 +166,20 @@ describe('Stories API', () => {
         expect(res.body.content).toBe('Updated body.');
     });
 
+    it('PUT /api/stories/:id removes the date and place with null, and keeps them when left out', async () => {
+        const created = await request.post('/api/stories').send({
+            title: 'Test Clear Fields', content: 'Body.', date: '1901-05-02', place: { name: 'Millbrook' },
+        });
+        const url = `/api/stories/${created.body.id}`;
+        const kept = await request.put(url).send({ content: 'New body.' });
+        expect(kept.body.metadata).toMatchObject({ date: '1901-05-02', place: { name: 'Millbrook' } });
+        const cleared = await request.put(url).send({ date: null, place: null });
+        expect(cleared.status).toBe(200);
+        expect(cleared.body.metadata).not.toHaveProperty('date');
+        expect(cleared.body.metadata).not.toHaveProperty('place');
+        expect(fs.readFileSync(path.join(STORIES_DIR, `${created.body.id}.md`), 'utf8')).not.toMatch(/^(date|place):/m);
+    });
+
     it('PUT /api/stories/:id returns 404 for unknown id', async () => {
         const res = await request.put('/api/stories/test-nonexistent-story').send({
             title: 'Doesn\'t matter',
@@ -257,6 +272,26 @@ describe('Stories API', () => {
     });
 
     // ── Media Attachment ────────────────────────────────────────────────────
+
+    it('PUT /api/stories/:id/media leaves no file behind when the upload is cut off', async () => {
+        const created = await request.post('/api/stories').send({ title: 'test-cut-off', content: 'Text' });
+        const id = created.body.id;
+        const assetsDir = path.join(TEST_DATA_DIR, 'assets');
+        const files = () => fs.existsSync(assetsDir) ? fs.readdirSync(assetsDir).sort() : [];
+        const before = files();
+        const { port } = server.server.address() as { port: number };
+        const upload = http.request({
+            port, method: 'PUT', path: `/api/stories/${id}/media`,
+            headers: { 'Content-Type': 'multipart/form-data; boundary=cut', 'Content-Length': 5_000_000 },
+        });
+        upload.on('error', () => {}); // We cut it off ourselves
+        upload.write('--cut\r\nContent-Disposition: form-data; name="file"; filename="big.png"\r\nContent-Type: image/png\r\n\r\n');
+        upload.write(Buffer.alloc(200_000, 1));
+        await expect.poll(() => files().length).toBe(before.length + 1);
+        upload.destroy();
+        await expect.poll(files).toEqual(before);
+        expect((await request.get(`/api/stories/${id}`)).body.metadata.assets).toEqual([]);
+    });
 
     it('PUT /api/stories/:id/media attaches an asset to a story', async () => {
         const created = await request.post('/api/stories').send({

@@ -92,7 +92,7 @@ export function SmartDateInput({ value, onChange, placeholder, className, autoFo
                 value={value}
                 onChange={(e) => onChange(e.target.value, parseToISO(e.target.value))}
                 placeholder={placeholder ?? 'e.g. 15 Jun 1950'}
-                className={`${className ?? 'h-8 text-sm'} ${showHint ? 'pr-24' : ''} ${unparseable ? 'border-yellow-500/70' : ''}`}
+                className={`${className ?? 'md:h-8'} ${showHint ? 'pr-24' : ''} ${unparseable ? 'border-yellow-500/70' : ''}`}
                 autoFocus={autoFocus}
                 onKeyDown={onKeyDown}
             />
