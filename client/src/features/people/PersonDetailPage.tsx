@@ -49,7 +49,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { isForbidden, toastFailure } from '@/shared/lib/errorToast';
 import { useIsGuest, usePermissions } from '@/shared/api/auth';
-import { ApiError } from '@/shared/api/errors';
+import { ApiError, failureReason } from '@/shared/api/errors';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { PersonTimeline } from './components/PersonTimeline';
 import { PersonPanels, INITIAL_PERSON_VIEW, type PersonView } from './components/PersonPanels';
@@ -353,7 +353,7 @@ export function PersonDetailPage({ id }: { id: string }) {
             } catch (error) {
                 // A 403 is already toasted (AuthGate)
                 if (isForbidden(error)) continue;
-                results.push({ ok: false, name: file.name, error: error instanceof Error ? error.message : 'Upload failed' });
+                results.push({ ok: false, name: file.name, error: failureReason(error, 'Upload failed') });
             }
         }
         const failed = results.filter(r => !r.ok);

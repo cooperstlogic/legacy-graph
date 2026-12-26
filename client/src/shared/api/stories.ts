@@ -52,6 +52,11 @@ export interface CreateStoryInput {
     private?: boolean;
 }
 
+/** Sent with every try at creating one new story, so that the server makes it once (§5.5). */
+export const newCreateKey = (): string =>
+    // Not crypto.randomUUID: there is none without HTTPS
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+
 export interface UpdateStoryInput {
     title?: string;
     content?: string;
@@ -85,16 +90,18 @@ export const storiesApi = {
 
     getStory: (id: string) => apiFetch<FullStory>(`/stories/${id}`),
 
-    createStory: async (data: CreateStoryInput): Promise<FullStory> => {
+    /** Returns the story made with `createKey` before, as it is now, if there is one: then
+     *  `madeBefore`, and it need not be what `data` says. */
+    createStory: async (data: CreateStoryInput, createKey: string): Promise<{ story: FullStory; madeBefore: boolean }> => {
         const response = await fetch('/api/stories', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data),
+            body: JSON.stringify({ ...data, create_key: createKey }),
         });
         if (!response.ok) await throwApiError(response);
         const story: FullStory = await response.json();
         noteWriteFromResponse('story', story.id, response);
-        return story;
+        return { story, madeBefore: response.status === 200 };
     },
 
     /** PUT with If-Match: `baseVersion` is the version the change was made from (§5.5). */
@@ -107,8 +114,15 @@ export const storiesApi = {
         return response.json();
     },
 
+    /** Done too when it is gone already, such as by an earlier try whose answer was lost. */
     deleteStory: (id: string) =>
-        apiFetch<void>(`/stories/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+        apiFetch<void>(`/stories/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch((error) => {
+            if (!(error instanceof ApiError && error.status === 404)) throw error;
+        }),
+
+    /** Deletes the story made with `createKey`, if there is one: for when its id may not be known. */
+    deleteCreated: (createKey: string) =>
+        apiFetch<void>(`/stories/created/${createKey}`, { method: 'DELETE' }),
 
     /** Removes the media from the story. `permanent` (admin only) also deletes the file
      *  unless a person, event or other story still uses it; `fileDeleted` says whether it did. */

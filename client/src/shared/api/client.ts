@@ -43,7 +43,8 @@ export interface AssetListResponse {
 export async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
     const response = await fetch(`/api${path}`, options);
     if (!response.ok) await throwApiError(response);
-    return response.json();
+    // 204: done, with nothing to read (a deletion)
+    return response.status === 204 ? undefined as T : response.json();
 }
 
 // Unlinks the asset from a person's profile (does NOT delete the file from disk).

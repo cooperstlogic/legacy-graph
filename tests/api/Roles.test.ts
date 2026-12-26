@@ -367,4 +367,19 @@ describe('Roles', () => {
         expect(res.status).toBe(401);
         expect(res.body.code).toBe('INVALID_TOKEN');
     });
+
+    it("a create_key never finds or deletes another user's story", async () => {
+        const create_key = 'roles-key-0123456789';
+        const mine = await as('ed').post('/api/stories').send({ title: 'Eds private', content: 'Secret', private: true, create_key }).expect(201);
+        const theirs = await as('legacy-admin').post('/api/stories').send({ title: 'Admins', content: 'Other', create_key }).expect(201);
+        expect(theirs.body.id).not.toBe(mine.body.id);
+        expect(theirs.body.content).toBe('Other');
+        await as('legacy-admin').delete(`/api/stories/created/${create_key}`).expect(204);
+        await as('ed').get(`/api/stories/${theirs.body.id}`).expect(404);
+        await as('ed').get(`/api/stories/${mine.body.id}`).expect(200);
+        await as('vic').delete(`/api/stories/created/${create_key}`).expect(403);
+        expect((await as('ed').post('/api/stories').send({ title: 'x', create_key }).expect(200)).body.id).toBe(mine.body.id);
+        await as('ed').delete(`/api/stories/created/${create_key}`).expect(204);
+        await as('ed').get(`/api/stories/${mine.body.id}`).expect(404);
+    });
 });

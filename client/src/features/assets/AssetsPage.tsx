@@ -29,6 +29,7 @@ import {
     ArrowUpDown, ArrowUp, ArrowDown,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { failureReason } from '@/shared/api/errors';
 import { isForbidden } from '@/shared/lib/errorToast';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { useContentWidth } from '@/shared/lib/useContentWidth';
@@ -234,7 +235,7 @@ export function AssetsPage() {
                 toast.success(`Deleted ${filename}`);
                 if (wasOpen) setDetailFile(next);
             },
-            onError: (err) => { if (!isForbidden(err)) toast.error(err instanceof Error ? err.message : 'Failed to delete'); },
+            onError: (err) => { if (!isForbidden(err)) toast.error(failureReason(err, 'Failed to delete')); },
         });
     };
 

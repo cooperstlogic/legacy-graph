@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { FullStory } from '@/shared/api/stories';
-import { isSaveOf, sameText } from './storyText';
+import { isCreatedFrom, isSaveOf, sameText } from './storyText';
 
 const story = (content: string, metadata: Partial<FullStory['metadata']> = {}) =>
     ({ id: 'S', content, metadata: { title: 'The mill', date: '1901', people: [], assets: [], ...metadata } }) as unknown as FullStory;
@@ -28,5 +28,25 @@ describe('isSaveOf', () => {
     it('sameText ignores photos only', () => {
         expect(sameText(story('Old', { assets: ['a.jpg'] }), story('Old'))).toBe(true);
         expect(sameText(story('Old', { title: 'X' }), story('Old'))).toBe(false);
+    });
+});
+
+describe('isCreatedFrom', () => {
+    const sent = { title: ' The mill ', content: 'Text\n', date: '1901', place: { name: 'Milltown', lat: 1, lng: 2 }, people: ['N_a'], private: true };
+    const made = { title: 'The mill', date: '1901', place: { lng: 2, lat: 1, name: 'Milltown' }, private: true };
+
+    it('recognises the story made from what was sent, also with a photo added', () => {
+        expect(isCreatedFrom(story('Text', made), sent)).toBe(true);
+        expect(isCreatedFrom(story('Text', { ...made, assets: ['a.jpg'] }), sent)).toBe(true);
+        expect(isCreatedFrom(story('', { title: 'T', date: undefined }), { title: 'T' })).toBe(true);
+    });
+
+    it('is false when anything the editor writes differs', () => {
+        expect(isCreatedFrom(story('Other', made), sent)).toBe(false);
+        for (const other of [{ title: 'X' }, { date: undefined }, { place: undefined }, { private: false }]) {
+            expect(isCreatedFrom(story('Text', { ...made, ...other }), sent), JSON.stringify(other)).toBe(false);
+        }
+        // Left out when it was made, so it should have none
+        expect(isCreatedFrom(story('', { title: 'T', date: '1901' }), { title: 'T' })).toBe(false);
     });
 });

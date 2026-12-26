@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { AlertTriangle, ChevronDown, ChevronRight, GitBranch, GitCommitHorizontal, Loader2 } from 'lucide-react';
 import { useCommitNow, useCreateBranch, useGitStatus } from '@/shared/api/hooks';
 import { usePermissions } from '@/shared/api/auth';
+import { failureReason } from '@/shared/api/errors';
 import { isForbidden, toastFailure } from '@/shared/lib/errorToast';
 import { branchLabel, relativeTime } from '@/shared/lib/gitFormat';
 import { Badge } from '@/shared/ui/badge';
@@ -138,7 +139,7 @@ function CreateBranchForm() {
             },
             onError: (err) => {
                 // A 403 already shows the permission toast (AuthGate)
-                if (!isForbidden(err)) setError(err instanceof Error && err.message ? err.message : 'Could not create the branch');
+                if (!isForbidden(err)) setError(failureReason(err, 'Could not create the branch'));
             },
         });
     };

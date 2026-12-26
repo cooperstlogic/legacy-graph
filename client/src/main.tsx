@@ -18,6 +18,10 @@ const queryClient: QueryClient = new QueryClient({
     },
   }),
   defaultOptions: {
+    // A write is tried, and so fails and says so, also while the browser reports being offline.
+    // By default it would wait for the connection without a word, and then run whatever the user
+    // has done since (§5.5)
+    mutations: { networkMode: 'always' },
     queries: {
       refetchOnWindowFocus: false,
       staleTime: 60 * 1000 // 1 minute stale time by default

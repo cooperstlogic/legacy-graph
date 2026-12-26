@@ -10,7 +10,7 @@ import { useEditBase } from '@/shared/api/useEditBase';
 import { ConflictDialog } from '@/shared/components/ConflictDialog';
 import { notifyConflict } from '@/shared/lib/conflictToast';
 import { useQueryClient } from '@tanstack/react-query';
-import { storiesApi } from '@/shared/api/stories';
+import { newCreateKey, storiesApi } from '@/shared/api/stories';
 import {
     Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle,
     DialogDescription, DialogFooter,
@@ -33,7 +33,7 @@ import type { Place } from '@/shared/api/people';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
 import { PlaceSearchCombobox as PlaceSearchComboboxBase } from '@/shared/components/PlaceSearchCombobox';
 import { PageShell, type PageAction } from '@/shared/components/layout/PageShell';
-import { frontmatterOf, isSaveOf, sameText, type FrontmatterState } from './storyText';
+import { frontmatterOf, isCreatedFrom, isSaveOf, sameText, type FrontmatterState } from './storyText';
 
 /** The date and place as a save sends them: null removes one from the story. A date that can't be
  *  read is left out, so the story keeps it. */
@@ -42,6 +42,9 @@ function dateAndPlaceOf(fm: FrontmatterState): Pick<UpdateStoryInput, 'date' | '
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+/** A base version no story has: a save from it conflicts. */
+const UNSEEN_VERSION = 'unseen';
 
 const STORIES_BACK = { label: 'Stories', to: '/stories' } as const;
 
@@ -124,6 +127,8 @@ export function StoryDetailPage({ id }: { id: string }) {
     const handleDeleteAsset = useCallback(async (permanent: boolean) => {
         if (!deleteAssetTarget) return;
         const filename = deleteAssetTarget;
+        const position = queryClient.getQueryData<FullStory>(['story', id])?.metadata.assets.indexOf(filename) ?? -1;
+        let removed = false;
         setDeleteAssetTarget(null);
         if (lightboxAsset === filename) setLightboxAsset(null);
 
@@ -136,17 +141,24 @@ export function StoryDetailPage({ id }: { id: string }) {
 
         try {
             const result = await deleteStoryMedia.mutateAsync({ id, filename, permanent });
+            removed = true;
 
             // Strip any inline image references to the deleted asset from the body.
             // Milkdown serializes images as ![caption](/assets/filename).
             const escapedFilename = filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const imagePattern = new RegExp(`!\\[[^\\]]*\\]\\(/assets/${escapedFilename}\\)\\n?`, 'g');
-            const cleaned = contentRef2.current.replace(imagePattern, '').replace(/\n{3,}/g, '\n\n').trim();
-            if (cleaned !== contentRef2.current) {
-                setContent(cleaned);
-                setIsDirty(true);
-                setEditorResetKey((k) => k + 1);
-                await saveText(id, { content: cleaned });
+            // A Discard or Delete that took the text with it leaves nothing to clean or save
+            if (!await stoppedRef.current) {
+                // `content` trails the editor by Milkdown's onChange debounce
+                const text = editorRef.current?.getMarkdown() ?? contentRef2.current;
+                const without = text.replace(imagePattern, '');
+                if (without !== text) {
+                    const cleaned = without.replace(/\n{3,}/g, '\n\n').trim();
+                    setContent(cleaned);
+                    setIsDirty(true);
+                    setEditorResetKey((k) => k + 1);
+                    await saveText(id, { content: cleaned }, stopWritesRef.current.signal);
+                }
             }
             toast.success(storyMediaToast(permanent, result));
         } catch (error) {
@@ -157,7 +169,15 @@ export function StoryDetailPage({ id }: { id: string }) {
                     updateStory.mutate({ id, data: { content: contentRef2.current }, baseVersion: version });
                 },
             })) return;
-            // Roll back the optimistic update on failure
+            // Roll back the optimistic update on failure: at once, as the refetch may have no server
+            if (!removed && position >= 0) {
+                queryClient.setQueryData(['story', id], (old: FullStory | undefined) => {
+                    if (!old || old.metadata.assets.includes(filename)) return old;
+                    const assets = [...old.metadata.assets];
+                    assets.splice(position, 0, filename);
+                    return { ...old, metadata: { ...old.metadata, assets } };
+                });
+            }
             queryClient.invalidateQueries({ queryKey: ['story', id] });
             toastFailure('Failed to remove photo', error);
         }
@@ -173,19 +193,6 @@ export function StoryDetailPage({ id }: { id: string }) {
         leavingRef.current = false;
         event.preventDefault();
     }, []);
-
-    const handleDelete = useCallback(async () => {
-        leavingRef.current = true;
-        setShowDeleteConfirm(false);
-        try {
-            await deleteStory.mutateAsync(id);
-            toast.success('Story deleted');
-            allowNavigationRef.current = true;
-            navigate({ to: '/stories' });
-        } catch (error) {
-            toastFailure('Failed to delete story', error);
-        }
-    }, [deleteStory, id, navigate]);
 
     // Frontmatter state
     const [fm, setFm] = useState<FrontmatterState>({
@@ -271,22 +278,81 @@ export function StoryDetailPage({ id }: { id: string }) {
     /** Photos on their way into the text: unsaved work, though nothing is typed. Each settles once
      *  the photo is in the text (true), or has failed. */
     const uploadsRef = useRef(new Set<Promise<boolean>>());
-    /** Discard stops the uploads: other writes to the story wait for them. */
-    const stopUploadsRef = useRef(new AbortController());
+    /** Counts up to have auto-save try again without anything new typed. */
+    const [autoSaveRetry, setAutoSaveRetry] = useState(0);
+    /** Aborted for as long as a Discard or Delete runs: it stops the uploads, which other writes to
+     *  the story wait for, and nothing typed or added meanwhile is saved, which could bring back
+     *  what it takes away. */
+    const stopWritesRef = useRef(new AbortController());
+    /** While one runs: whether it was done in the end. */
+    const stoppedRef = useRef<Promise<boolean> | null>(null);
+    /** Photos it stopped or refused: false for each that is not in the text. */
+    const stoppedPhotosRef = useRef<Array<Promise<boolean>>>([]);
+    /** Runs a Discard or Delete, which says whether it was done, with other writes stopped. When it
+     *  wasn't, auto-save saves what was typed meanwhile, and a photo it cost is said to be missing. */
+    const withWritesStopped = async (run: () => Promise<boolean>) => {
+        if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+        stoppedPhotosRef.current = [...uploadsRef.current];
+        stopWritesRef.current.abort();
+        const running = run().catch((error) => { console.error(error); return false; });
+        stoppedRef.current = running;
+        const done = await running;
+        stoppedRef.current = null;
+        stopWritesRef.current = new AbortController();
+        setAutoSaveRetry((n) => n + 1);
+        if (!done && (await Promise.all(stoppedPhotosRef.current)).includes(false)) {
+            toast.error('Photo not added. Please add it again.');
+        }
+    };
+
+    const handleDelete = async () => {
+        leavingRef.current = true;
+        setShowDeleteConfirm(false);
+        await withWritesStopped(async () => {
+            try {
+                await deleteStory.mutateAsync(id);
+            } catch (error) {
+                leavingRef.current = false;
+                toastFailure('Failed to delete story', error);
+                return false;
+            }
+            toast.success('Story deleted');
+            allowNavigationRef.current = true;
+            await navigate({ to: '/stories' });
+            // Not before the page is gone, which would ask for it again. Going back must not show it
+            queryClient.removeQueries({ queryKey: ['story', id] });
+            return true;
+        });
+    };
+
     const [uploading, setUploading] = useState(0);
     /** The draft of a new story being created: a photo and a save share one. */
     const creatingRef = useRef<Promise<FullStory> | null>(null);
+    const [createKey] = useState(newCreateKey);
+    /** Creations that failed without the server refusing them. One can have been done all the same:
+     *  creating again then returns that story, whatever it was sent (§5.5). */
+    const unansweredCreatesRef = useRef<CreateStoryInput[]>([]);
+    /** Whether the server has, or may have, a draft of this new story. */
+    const mayHaveDraft = () => !!silentlyCreatedIdRef.current || !!creatingRef.current || unansweredCreatesRef.current.length > 0;
     const createDraft = (input: CreateStoryInput) => {
-        creatingRef.current ??= createStory.mutateAsync(input).then((created) => {
+        creatingRef.current ??= createStory.mutateAsync({ data: input, createKey }).then(({ story: created, madeBefore }) => {
             silentlyCreatedIdRef.current = created.id;
-            editBase.reset(created._version);
-            savedText(created);
+            const unanswered = unansweredCreatesRef.current;
+            unansweredCreatesRef.current = [];
+            if (!madeBefore || [...unanswered, input].some((sent) => isCreatedFrom(created, sent))) {
+                editBase.reset(created._version);
+                savedText(created);
+            } else {
+                // Someone else has changed it since: the next save must conflict
+                editBase.reset(UNSEEN_VERSION);
+            }
             return created;
+        }, (error) => {
+            if (mayHaveArrived(error)) unansweredCreatesRef.current.push(input);
+            throw error;
         }).finally(() => { creatingRef.current = null; });
         return creatingRef.current;
     };
-    /** Counts up to have auto-save try again without anything new typed. */
-    const [autoSaveRetry, setAutoSaveRetry] = useState(0);
 
     // Confirmation dialog for Discard / back-button navigation in edit mode
     const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
@@ -334,13 +400,15 @@ export function StoryDetailPage({ id }: { id: string }) {
     // Block all router navigation (sidebar, back, programmatic) when there are
     // unsaved edits. allowNavigationRef bypasses the guard for intentional saves/discards.
 
+    const leavingLosesWork = useCallback(() => {
+        if (allowNavigationRef.current) return false;
+        return isEditMode && (isDirty || mayHaveDraft() || uploadsRef.current.size > 0 || reportsTyping());
+    }, [isEditMode, isDirty]);
     const blocker = useBlocker({
-        shouldBlockFn: useCallback(() => {
-            if (allowNavigationRef.current) return false;
-            return isEditMode && (isDirty || !!silentlyCreatedIdRef.current || !!creatingRef.current || uploadsRef.current.size > 0 || reportsTyping());
-        }, [isEditMode, isDirty]),
+        shouldBlockFn: leavingLosesWork,
         withResolver: true,
-        enableBeforeUnload: true,
+        // Reloading and closing the tab: the browser asks, in the same cases
+        enableBeforeUnload: leavingLosesWork,
     });
 
     // Surface the existing discard dialog whenever the blocker intercepts navigation
@@ -351,13 +419,13 @@ export function StoryDetailPage({ id }: { id: string }) {
     // On unmount: if a draft was auto-created but never explicitly saved, delete it + its assets.
     useEffect(() => {
         return () => {
-            const draftId = silentlyCreatedIdRef.current;
-            if (!draftId || userExplicitlySavedRef.current) return;
+            if (userExplicitlySavedRef.current || !mayHaveDraft()) return;
             // Fire-and-forget. The server also deletes the draft's uploads that nothing else
             // uses when the user may delete files (admins); for editors they stay as orphans.
-            storiesApi.deleteStory(draftId).catch(() => {});
+            storiesApi.deleteCreated(createKey).catch(() => {});
         };
-    }, []); // Intentionally empty: runs only on unmount. storiesApi is a stable module singleton; refs are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs only on unmount; the key never changes, and the rest reads refs
+    }, []);
     // Latest fm/content for async callbacks that read them after an await.
     const fmRef = useRef(fm);
     const contentRef2 = useRef(content);
@@ -408,16 +476,24 @@ export function StoryDetailPage({ id }: { id: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [content, fm, isDirty, autoSavePaused, conflict, autoSaveRetry]);
 
+    // What could not be saved while offline is saved once the connection is back
+    useEffect(() => {
+        const retry = () => setAutoSaveRetry((n) => n + 1);
+        window.addEventListener('online', retry);
+        return () => window.removeEventListener('online', retry);
+    }, []);
+
     const doSave = async (navigateAfter = true): Promise<void> => {
         // Not the state: a save that follows another runs before the next render's
         const fm = fmRef.current;
+        const { signal } = stopWritesRef.current;
+        if (signal.aborted) return;
         if (!fm.title.trim()) { toast.error('Title is required'); return; }
         if (fm.date && !parseToISO(fm.date)) {
             toast.error('Invalid date — try "15 Jun 1944" or "1944-06-15"');
             return;
         }
         setIsSaving(true);
-        const { signal } = stopUploadsRef.current;
         try {
             // Save and Create leave the editor, so photos must be in the text first
             while (navigateAfter && uploadsRef.current.size > 0) {
@@ -448,9 +524,29 @@ export function StoryDetailPage({ id }: { id: string }) {
                 people: mentionedPeople,
                 private: fm.isPrivate,
             };
-            if (isNew && silentlyCreatedIdRef.current) {
-                const createdId = silentlyCreatedIdRef.current;
-                await saveText(createdId, payload, signal);
+            if (isNew) {
+                let createdId = silentlyCreatedIdRef.current;
+                let saved = false;
+                if (!createdId) {
+                    const input: CreateStoryInput = {
+                        ...payload, title: fm.title, date: payload.date ?? undefined, place: payload.place ?? undefined,
+                    };
+                    const created = await createDraft(input);
+                    if (signal.aborted) return;
+                    createdId = created.id;
+                    // An earlier try, or a photo's, can have made it, with what was sent then
+                    saved = isCreatedFrom(created, input);
+                }
+                if (!saved) {
+                    try {
+                        await saveText(createdId, payload, signal);
+                    } catch (error) {
+                        if (signal.aborted || !(error instanceof ApiError && error.status === 404)) throw error;
+                        // The draft is gone, such as by a Discard whose answer was lost: make it again
+                        silentlyCreatedIdRef.current = null;
+                        return await doSave(navigateAfter);
+                    }
+                }
                 if (signal.aborted) return;
                 if (!markSaved() && navigateAfter) return await doSave();
                 if (leaves()) {
@@ -458,18 +554,6 @@ export function StoryDetailPage({ id }: { id: string }) {
                     userExplicitlySavedRef.current = true;
                     allowNavigationRef.current = true;
                     navigate({ to: '/stories/$id', params: { id: createdId } });
-                }
-            } else if (isNew) {
-                const created = await createDraft({
-                    ...payload, title: fm.title, date: payload.date ?? undefined, place: payload.place ?? undefined,
-                });
-                if (signal.aborted) return;
-                if (!markSaved() && navigateAfter) return await doSave();
-                if (leaves()) {
-                    toast.success('Story created');
-                    userExplicitlySavedRef.current = true;
-                    allowNavigationRef.current = true;
-                    navigate({ to: '/stories/$id', params: { id: created.id } });
                 }
             } else {
                 await saveText(id, payload, signal);
@@ -537,25 +621,36 @@ export function StoryDetailPage({ id }: { id: string }) {
     const handleDiscard = async () => {
         leavingRef.current = true;
         setShowDiscardConfirm(false);
-        if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+        await withWritesStopped(discardChanges);
+    };
 
+    /** False when it could not be done, and the editor stays as it is. */
+    const discardChanges = async (): Promise<boolean> => {
         // Was navigation blocked by the router, or was this triggered by the toolbar?
         // In the blocker case we call proceed() and the router takes the user to their
         // intended destination. In the toolbar case we navigate explicitly.
         const viaBlocker = blocker.status === 'blocked';
-        stopUploadsRef.current.abort();
-        stopUploadsRef.current = new AbortController();
 
         if (isNew) {
             // Delete the draft, also one still being created, then allow navigation
             await creatingRef.current?.catch(() => {});
-            const draftId = silentlyCreatedIdRef.current;
-            if (draftId) {
+            if (mayHaveDraft()) {
+                setIsSaving(true);
                 try {
                     // Deleting the story also deletes its unused uploads for admins (see unmount)
-                    await storiesApi.deleteStory(draftId);
-                    silentlyCreatedIdRef.current = null;
-                } catch { /* best-effort */ }
+                    await storiesApi.deleteCreated(createKey);
+                } catch (error) {
+                    // The draft is, or may be, still there: stay, so it can be tried again
+                    leavingRef.current = false;
+                    if (viaBlocker) blocker.reset?.();
+                    toastFailure('Failed to discard changes', error);
+                    if (mayHaveArrived(error)) setIsDirty(true);
+                    return false;
+                } finally {
+                    setIsSaving(false);
+                }
+                silentlyCreatedIdRef.current = null;
+                unansweredCreatesRef.current = [];
             }
             if (viaBlocker) {
                 blocker.proceed?.();
@@ -609,14 +704,15 @@ export function StoryDetailPage({ id }: { id: string }) {
                             allowNavigationRef.current = true;
                             navigate({ to: '/stories' });
                         }
-                        return;
+                        return true;
                     } else if (editBase.get() !== snap.version || unansweredRef.current.some((sent) => sent !== revert)) {
                         // The server has auto-saved edits, or may have, and still does: keep showing them
                         leavingRef.current = false;
                         if (viaBlocker) blocker.reset?.();
                         toastFailure('Failed to discard changes', error);
-                        setAutoSaveRetry((n) => n + 1);
-                        return;
+                        // Done all the same, it took away what the editor shows: save that again
+                        if (mayHaveArrived(error)) setIsDirty(true);
+                        return false;
                     }
                     // Otherwise nothing was saved since editing started: there is nothing to revert
                 } finally {
@@ -635,6 +731,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 navigate({ to: '/stories/$id', params: { id }, search: {} });
             }
         }
+        return true;
     };
 
     // ── Image upload handler ──────────────────────────────────────────────────
@@ -676,7 +773,11 @@ export function StoryDetailPage({ id }: { id: string }) {
             toast.error('Add a title before uploading images');
             return Promise.reject(new Error('No title'));
         }
-        const { signal } = stopUploadsRef.current;
+        const { signal } = stopWritesRef.current;
+        if (signal.aborted) {
+            stoppedPhotosRef.current.push(Promise.resolve(false));
+            return Promise.reject(new DOMException('Being discarded or deleted', 'AbortError'));
+        }
         const upload = uploadImage(file, signal);
         // Over once the editor, which waits for the name, has put the photo in: a moment later
         const over = upload.then(() => true, (error) => {

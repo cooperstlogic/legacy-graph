@@ -18,6 +18,7 @@ import {
 } from '@/shared/ui/dialog';
 import { FileText, Upload, X, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { failureReason } from '@/shared/api/errors';
 import { isForbidden } from '@/shared/lib/errorToast';
 
 interface BulkUploadDialogProps {
@@ -122,7 +123,7 @@ export function BulkUploadDialog({ open, onOpenChange, onSuccess }: BulkUploadDi
                 resetState();
             }
         } catch (err) {
-            if (!isForbidden(err)) toast.error(err instanceof Error ? err.message : 'Upload failed');
+            if (!isForbidden(err)) toast.error(failureReason(err, 'Upload failed'));
         } finally {
             setUploading(false);
         }

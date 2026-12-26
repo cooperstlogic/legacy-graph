@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { throwApiError } from './errors';
+import { toastFailure } from '@/shared/lib/errorToast';
 import { resetNotebookSaves } from '@/shared/store/notebookSaves';
 
 export type Role = 'viewer' | 'editor' | 'admin';
@@ -100,13 +101,17 @@ export function useLogin() {
     });
 }
 
-export function useLogout() {
+/** `failure`: what to say when the server can't be told. The cookie is still there then, so the
+ *  user is still signed in, and the page must not look otherwise. */
+export function useLogout(failure = 'Failed to sign out. You are still signed in.') {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: async () => {
-            await fetch('/api/auth/logout', { method: 'POST' });
+            const res = await fetch('/api/auth/logout', { method: 'POST' });
+            if (!res.ok) await throwApiError(res);
         },
-        onSettled: () => {
+        onError: (error) => toastFailure(failure, error),
+        onSuccess: () => {
             // Show the login page first (which unmounts the app), then drop the family
             // data so it doesn't linger in the cache for the next person at this browser.
             // Not queryClient.clear(): that would detach the gate from the session query.

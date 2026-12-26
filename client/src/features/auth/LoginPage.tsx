@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
+import { failureReason } from '@/shared/api/errors';
 import { useLogin } from '@/shared/api/auth';
 
 /** Full-screen sign-in, shown by AuthGate in place of the app when login is required.
@@ -53,7 +54,7 @@ export function LoginPage({ onContinueAsGuest }: { onContinueAsGuest?: () => voi
 
                 {login.isError && (
                     <p role="alert" className="text-sm text-destructive">
-                        {login.error.message}
+                        {failureReason(login.error, 'Sign-in failed')}
                     </p>
                 )}
 

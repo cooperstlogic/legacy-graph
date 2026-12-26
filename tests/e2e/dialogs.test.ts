@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
+import { test, expect, type Dialog, type Locator, type Page, type Route } from '@playwright/test';
 
 // Dialogs, the asset lightbox, the story editor's footer, the Command Palette and input sizes
 // by width (SPECIFICATION.md §6.2.2, §6.4, §6.9.3 and §6.10, docs/responsive-plan.md step 5).
@@ -1097,6 +1097,192 @@ test.describe('story editor', () => {
         await expect(page.getByText('Never saved')).toHaveCount(0);
     });
 
+    test('what is typed during a slow Discard is discarded too', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const editor = page.locator('[contenteditable="true"]');
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await editor.click();
+        await page.keyboard.type('Mine ');
+        await expect.poll(() => server.puts.length, { timeout: 8000 }).toBe(1);
+        await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+        let answer = () => {};
+        server.holdPut = new Promise<void>((resolve) => { answer = resolve; });
+        await discard(page);
+        await editor.click();
+        await page.keyboard.type('More ');
+        // Longer than auto-save waits
+        await page.waitForTimeout(4000);
+        // Typed so late that the editor has not reported it when the answer comes
+        await page.keyboard.type('Late ');
+        answer();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        await page.waitForTimeout(500);
+        await expect(page.getByText('Old text', { exact: true })).toBeVisible();
+        await button(page, 'Edit Story').click();
+        await expect(editor).toHaveText('Old text');
+        expect(server.puts.map(put => put.trim())).toEqual([expect.stringContaining('Mine'), 'Old text']);
+    });
+
+    /** Holds the answers to what `takes` picks (the request is not done meanwhile) until told how to answer. */
+    async function hold(page: Page, takes: (route: Route) => boolean) {
+        const held = { count: 0, answer: (() => {}) as (reply: (route: Route) => Promise<void>) => void };
+        const reply = new Promise<(route: Route) => Promise<void>>((resolve) => { held.answer = resolve; });
+        await page.route(url => url.pathname.startsWith(`/api/stories/${STORY.id}`), async (route) => {
+            if (!takes(route)) return route.fallback();
+            held.count++;
+            return (await reply)(route);
+        });
+        return held;
+    }
+    const refused = (route: Route) => route.fulfill({ status: 500, json: { error: 'Try later' } });
+    const toast = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text }).first();
+    const isRemoval = (route: Route) => route.request().method() === 'DELETE' && route.request().url().includes('/media/');
+
+    for (const outcome of ['is done', 'fails'] as const) {
+        test(`a photo's slow removal, then a Discard that ${outcome}: only what was discarded is gone`, async ({ page }) => {
+            await fakeApi(page);
+            const server = await storyServer(page, `Old text\n\n![](/assets/${PHOTO})`);
+            server.assets = [PHOTO];
+            const editor = page.locator('[contenteditable="true"]');
+            await page.goto(`/stories/${STORY.id}?mode=edit`);
+            await expect(editor.locator('img')).toBeAttached();
+            const removal = await hold(page, isRemoval);
+            await cursorAtEnd(editor.getByText('Old text'));
+            await page.keyboard.type(' Mine');
+            await expect.poll(() => server.puts.length, { timeout: 8000 }).toBe(1);
+            await status(page, 'Saved');
+            await page.locator('[data-scroll-x] > div').hover();
+            await button(page, 'Remove photo').click();
+            await button(page.getByRole('dialog'), 'Remove from story').click();
+            await expect.poll(() => removal.count).toBe(1);
+            await discard(page);
+            server.fail = outcome === 'fails';
+            removal.answer((route) => {
+                const previous = `v${server.version++}`;
+                server.assets = [];
+                return route.fulfill({ json: { fileDeleted: false }, headers: { ETag: `"v${server.version}"`, 'X-Previous-Version': `"${previous}"` } });
+            });
+            if (outcome === 'is done') {
+                await expect(button(page, 'Edit Story')).toBeVisible();
+                await expect(toast(page, 'Photo removed')).toBeVisible();
+                await page.waitForTimeout(500);
+                expect(server.content).toContain('Old text');
+                expect(server.content).not.toContain('Mine');
+            } else {
+                await expect(toast(page, 'Failed to discard')).toBeVisible();
+                server.fail = false;
+                await expect.poll(() => server.content, { timeout: 8000 }).not.toContain(PHOTO);
+                expect(server.content).toContain('Mine');
+                await expect(editor).toContainText('Mine');
+            }
+        });
+    }
+
+    test('text kept after a Discard whose answer was lost is saved again', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const editor = page.locator('[contenteditable="true"]');
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await editor.click();
+        await page.keyboard.type('Mine ');
+        await expect.poll(() => server.puts.length, { timeout: 8000 }).toBe(1);
+        await status(page, 'Saved');
+        server.loseAnswer = true;
+        await discard(page);
+        await expect(toast(page, 'Failed to discard')).toBeVisible();
+        expect(server.content.trim()).toBe('Old text');
+        server.loseAnswer = false;
+        await expect(editor).toContainText('Mine');
+        await status(page, 'Unsaved');
+        await expect.poll(() => server.content, { timeout: 8000 }).toContain('Mine');
+        await status(page, 'Saved');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+    });
+
+    for (const what of ['Delete', 'Discard'] as const) {
+        for (const when of ['before', 'during'] as const) {
+            test(`a photo added ${when} a ${what} that fails is said to be missing`, async ({ page }) => {
+                await fakeApi(page);
+                const server = await storyServer(page, 'Old text');
+                const editor = page.locator('[contenteditable="true"]');
+                await page.goto(`/stories/${STORY.id}?mode=edit`);
+                await editor.click();
+                await page.keyboard.type('Mine ');
+                await expect.poll(() => server.puts.length, { timeout: 8000 }).toBe(1);
+                await status(page, 'Saved');
+                let uploads = 0;
+                await page.route(url => url.pathname.endsWith('/media'), () => { uploads++; });
+                const request = await hold(page, r => (what === 'Delete' ? r.request().method() === 'DELETE' : r.request().method() === 'PUT' && !r.request().url().endsWith('/media')));
+                if (when === 'before') {
+                    await paste(editor);
+                    await expect.poll(() => uploads).toBe(1);
+                }
+                if (what === 'Discard') await discard(page);
+                else {
+                    await button(topBar(page), 'Delete').click();
+                    await button(page.getByRole('dialog'), /^Delete/).click();
+                }
+                await expect.poll(() => request.count).toBe(1);
+                if (when === 'during') await paste(editor);
+                request.answer(refused);
+                await expect(toast(page, `Failed to ${what.toLowerCase()}`)).toBeVisible();
+                await expect(toast(page, 'Photo not added')).toBeVisible();
+            });
+        }
+    }
+
+    test('a deletion whose answer was lost is done by the next try', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}`, (route) => {
+            if (route.request().method() !== 'DELETE' || server.deleted) return route.fallback();
+            server.deleted = true;
+            return route.abort('connectionreset');
+        });
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        for (const said of ['Failed to delete story', 'Story deleted']) {
+            await button(topBar(page), 'Delete').click();
+            await button(page.getByRole('dialog'), /^Delete/).click();
+            await expect(toast(page, said)).toBeVisible();
+        }
+        await page.waitForURL(/\/stories$/);
+    });
+
+    test('deleting a story while something typed is unsaved says only that, and going back does not show it', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        let answer = () => {};
+        const held = new Promise<void>((resolve) => { answer = resolve; });
+        let puts = 0;
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}`, async (route) => {
+            if (route.request().method() === 'PUT') puts++;
+            if (route.request().method() !== 'DELETE') return route.fallback();
+            server.deleted = true;
+            await held;
+            return route.fulfill({ status: 204 });
+        });
+        await page.goto('/stories');
+        await page.getByText('In the list', { exact: true }).click();
+        await button(page, 'Edit Story').click();
+        await page.locator('[contenteditable="true"]').click();
+        await page.keyboard.type('Mine ');
+        await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
+        await button(topBar(page), 'Delete').click();
+        await button(page.getByRole('dialog'), /^Delete/).click();
+        await expect.poll(() => server.deleted).toBe(true);
+        // Longer than auto-save waits
+        await page.waitForTimeout(4000);
+        expect(puts).toBe(0);
+        answer();
+        await page.waitForURL(/\/stories$/);
+        await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Story deleted' })).toBeVisible();
+        await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Failed' })).toHaveCount(0);
+        await page.goBack();
+        await expect(page.getByRole('heading', { name: 'Story not found' })).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByText('Old text')).toHaveCount(0);
+    });
+
     test('typing after a mention in a saved story keeps it whole, wherever it is', async ({ page }) => {
         await fakeApi(page);
         const [first, second] = RELATIVES;
@@ -1108,7 +1294,13 @@ test.describe('story editor', () => {
             const line = editor.locator('p').nth(n);
             // The end of the mention itself, not of the paragraph's empty space
             await line.locator('[data-mention-id]').click();
-            await line.evaluate((e) => { window.getSelection()!.selectAllChildren(e); window.getSelection()!.collapseToEnd(); });
+            await line.evaluate(async (e) => {
+                // 20 ms after it gets the focus, the editor puts its own cursor back over one it
+                // hasn't been told of yet: only a script is that quick, so let that pass first
+                await new Promise((resolve) => { setTimeout(resolve, 50); });
+                window.getSelection()!.selectAllChildren(e);
+                window.getSelection()!.collapseToEnd();
+            });
             await page.keyboard.type('went');
         }
         await button(page, 'Save').click();
@@ -1198,7 +1390,7 @@ test.describe('story editor', () => {
         data.items.add(new File([new Uint8Array(bytes)], 'new.png', { type: 'image/png' }));
         e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     }, [...PNG_BYTES]);
-    const status = (page: Page, text: 'Saved' | 'Unsaved') => expect(page.getByText(text, { exact: true })).toBeVisible();
+    const status = (page: Page, text: 'Saved' | 'Unsaved', timeout = 5000) => expect(page.getByText(text, { exact: true })).toBeVisible({ timeout });
 
     test('after a new copy: undo cannot bring the old text back, an edit back to the old text counts, the cursor stays', async ({ page }) => {
         await fakeApi(page);
@@ -1762,6 +1954,38 @@ test.describe('story editor', () => {
         await button(page.getByRole('dialog', { name: 'Discard changes?' }), 'Discard').click();
         await expect(button(page, 'Edit Story')).toBeVisible();
         await expect.poll(() => server.content.trim()).toBe('Old text');
+    });
+
+    test('reloading asks only when something would be lost', async ({ page }) => {
+        // Chromium asks only on a page the user has touched, and only then is there a dialog
+        const reload = async (path: string, change: (editor: Locator) => Promise<void>, role: Role = 'admin') => {
+            await page.unrouteAll({ behavior: 'ignoreErrors' });
+            await fakeApi(page, role);
+            const server = await storyServer(page, 'Old text');
+            const asked: string[] = [];
+            const onDialog = (d: Dialog) => { asked.push(d.type()); void d.accept(); };
+            page.on('dialog', onDialog);
+            await page.goto(path);
+            await page.getByText(path.includes('new') ? 'New Story' : 'Old text').first().click();
+            await change(page.locator('[contenteditable="true"]'));
+            await page.reload();
+            page.off('dialog', onDialog);
+            return { asked, server };
+        };
+        const story = `/stories/${STORY.id}`;
+        const nothing = async () => {};
+        const type = async (editor: Locator) => { await editor.click(); await page.keyboard.type('X'); };
+        for (const role of ['admin', 'viewer', 'guest'] as const) {
+            expect((await reload(story, nothing, role)).asked, `${role} reading`).toEqual([]);
+        }
+        expect((await reload(`${story}?mode=edit`, nothing)).asked, 'editing, nothing typed').toEqual([]);
+        expect((await reload('/stories/new', nothing)).asked, 'a new story, nothing typed').toEqual([]);
+        expect((await reload(`${story}?mode=edit`, type)).asked, 'just typed').toEqual(['beforeunload']);
+        expect((await reload('/stories/new', type)).asked, 'typed in a new story').toEqual(['beforeunload']);
+        // Once it is saved, or discarded and only read again, no more
+        expect((await reload(`${story}?mode=edit`, async (editor) => { await type(editor); await status(page, 'Unsaved'); await status(page, 'Saved', 10_000); })).asked, 'auto-saved').toEqual([]);
+        expect((await reload(`${story}?mode=edit`, async (editor) => { await type(editor); await button(page, 'Save').click(); await expect(button(page, 'Edit Story')).toBeVisible(); })).asked, 'saved').toEqual([]);
+        expect((await reload(`${story}?mode=edit`, async (editor) => { await type(editor); await discard(page); await expect(button(page, 'Edit Story')).toBeVisible(); })).asked, 'discarded').toEqual([]);
     });
 
     test('a photo whose new story cannot be created says so', async ({ page }) => {

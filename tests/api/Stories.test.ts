@@ -1,5 +1,5 @@
 // tests/api/Stories.test.ts
-import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { createServer } from '../../src/server';
 import supertest from 'supertest';
@@ -7,6 +7,7 @@ import git from 'isomorphic-git';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
+import { TransactionManager } from '../../src/core/TransactionManager';
 import { createFixtureDataDir } from '../fixtures/fixtureDataDir';
 
 // Own copy of the fixture data: test files run in parallel (see fixtureDataDir.ts)
@@ -118,6 +119,156 @@ describe('Stories API', () => {
         expect(res.status).toBe(201);
         expect(res.body.metadata.place).toEqual({ name: 'London, England' });
         expect(res.body.metadata.date).toBe('1939-1945');
+    });
+
+    // ── Creating is safe to repeat (§5.5) ────────────────────────────────────
+
+    it('refuses a text that is not a string', async () => {
+        const { body: { id } } = await request.post('/api/stories').send({ title: 'Test Text', content: 'One' }).expect(201);
+        for (const content of [5, {}, null]) {
+            const sent = JSON.stringify(content);
+            for (const res of [
+                await request.post('/api/stories').send({ title: 'Test Text', content }),
+                await request.put(`/api/stories/${id}`).send({ content }),
+            ]) {
+                expect(res.status, sent).toBe(400);
+                expect(res.body.code, sent).toBe('VALIDATION_ERROR');
+            }
+        }
+    });
+
+    describe('POST /api/stories with a create_key', () => {
+        const KEY = 'test-key-0123456789abcdef';
+        const testFiles = () => fs.readdirSync(STORIES_DIR).filter(f => f.startsWith('test-'));
+
+        it('returns the story it already made, unchanged, also when the text and title have changed', async () => {
+            const first = await request.post('/api/stories').send({ title: 'Test Repeat', content: 'One', create_key: KEY }).expect(201);
+            const again = await request.post('/api/stories').send({ title: 'Test Another title', content: 'Two', create_key: KEY }).expect(200);
+            expect(again.body).toEqual(first.body);
+            expect(again.headers.etag).toBe(first.headers.etag);
+            expect(testFiles()).toHaveLength(1);
+        });
+
+        it('returns the story as it is now when it was changed since', async () => {
+            const { body: { id } } = await request.post('/api/stories').send({ title: 'Test Repeat', content: 'One', create_key: KEY }).expect(201);
+            const { body: changed } = await request.put(`/api/stories/${id}`).send({ content: 'Changed' }).expect(200);
+            const again = await request.post('/api/stories').send({ title: 'Test Repeat', content: 'One', create_key: KEY }).expect(200);
+            expect(again.body).toEqual(changed);
+        });
+
+        describe('when writing the file fails', () => {
+            const { writeFile } = TransactionManager.prototype;
+            afterEach(() => { vi.restoreAllMocks(); });
+
+            /** The disk fills up: `kept` of the file reaches it. */
+            const fillDisk = (kept: (text: string) => string) =>
+                vi.spyOn(TransactionManager.prototype, 'writeFile').mockImplementationOnce(async (file, text) => {
+                    fs.writeFileSync(path.join(TEST_DATA_DIR, file), kept(text));
+                    throw Object.assign(new Error(`ENOSPC: no space left on device, write '${TEST_DATA_DIR}'`), { code: 'ENOSPC' });
+                });
+
+            it.each([
+                ['cut short', (text: string) => text.slice(0, -4)],
+                ['left empty', () => ''],
+            ])('leaves no file that is %s, and the next try makes the story', async (_how, kept) => {
+                fillDisk(kept);
+                const failed = await request.post('/api/stories').send({ title: 'Test Full', content: 'One two', create_key: KEY });
+                expect(failed.status).toBe(500);
+                expect(JSON.stringify(failed.body)).not.toContain(TEST_DATA_DIR);
+                expect(testFiles()).toEqual([]);
+                const { body } = await request.post('/api/stories').send({ title: 'Test Full', content: 'One two three', create_key: KEY }).expect(201);
+                expect(body.content).toBe('One two three');
+                expect(testFiles()).toHaveLength(1);
+            });
+
+            it('says that an edit may have been written, not that it was refused', async () => {
+                const { body: { id } } = await request.post('/api/stories').send({ title: 'Test Full', content: 'One' }).expect(201);
+                fillDisk((text) => text);
+                const failed = await request.put(`/api/stories/${id}`).send({ content: 'One two' }).expect(500);
+                expect(failed.body.code).toBe('WRITE_FAILED');
+                expect(JSON.stringify(failed.body)).not.toContain(TEST_DATA_DIR);
+            });
+
+            it('leaves nothing without a key either', async () => {
+                fillDisk((text) => text.slice(0, -4));
+                await request.post('/api/stories').send({ title: 'Test Full', content: 'One two' }).expect(500);
+                expect(testFiles()).toEqual([]);
+            });
+
+            it('leaves nothing when the file was written but the rest failed', async () => {
+                vi.spyOn(TransactionManager.prototype, 'writeFile').mockImplementationOnce(async function (this: TransactionManager, ...args) {
+                    await writeFile.apply(this, args);
+                    throw new Error('failed after the write');
+                });
+                await request.post('/api/stories').send({ title: 'Test Full', content: 'One', create_key: KEY }).expect(500);
+                expect(testFiles()).toEqual([]);
+                await request.post('/api/stories').send({ title: 'Test Full', content: 'One', create_key: KEY }).expect(201);
+                await request.post('/api/system/commit').send({}).expect(200);
+            });
+        });
+
+        it('makes one story for requests that arrive together', async () => {
+            const answers = await Promise.all(Array.from({ length: 5 }, (_, i) =>
+                request.post('/api/stories').send({ title: `Test Together ${i}`, content: `${i}`, create_key: KEY })));
+            expect(new Set(answers.map(a => a.body.id)).size).toBe(1);
+            expect(answers.map(a => a.status).sort()).toEqual([200, 200, 200, 200, 201]);
+            expect(testFiles()).toHaveLength(1);
+        });
+
+        it('still knows the story after a restart', async () => {
+            const { body: { id } } = await request.post('/api/stories').send({ title: 'Test Repeat', create_key: KEY }).expect(201);
+            const other = await createServer({ logger: false, dataDir: TEST_DATA_DIR });
+            try {
+                await other.listen({ port: 0 });
+                const address = other.server.address() as { port: number };
+                const again = await supertest(`http://localhost:${address.port}`).post('/api/stories').send({ title: 'Test Repeat', create_key: KEY }).expect(200);
+                expect(again.body.id).toBe(id);
+            } finally {
+                await other.close();
+            }
+        });
+
+        it('makes a story of its own for another key, and for no key', async () => {
+            const ids = [];
+            for (const create_key of [KEY, `${KEY}-2`, undefined, undefined]) {
+                ids.push((await request.post('/api/stories').send({ title: 'Test Repeat', create_key }).expect(201)).body.id);
+            }
+            expect(new Set(ids).size).toBe(4);
+        });
+
+        it('neither stores nor returns the key', async () => {
+            const { body } = await request.post('/api/stories').send({ title: 'Test Repeat', create_key: KEY }).expect(201);
+            expect(JSON.stringify(body)).not.toContain(KEY);
+            expect(fs.readFileSync(path.join(STORIES_DIR, `${body.id}.md`), 'utf8')).not.toContain(KEY);
+        });
+
+        it('refuses a key that is not 16 to 100 letters, digits, - or _', async () => {
+            for (const create_key of ['short', '', 'x'.repeat(101), '../../etc/passwd/xxxxxx', 1234567890, null, {}]) {
+                const res = await request.post('/api/stories').send({ title: 'Test Bad key', create_key });
+                expect(res.status, JSON.stringify(create_key)).toBe(400);
+                expect(res.body.code).toBe('VALIDATION_ERROR');
+            }
+            expect(testFiles()).toHaveLength(0);
+        });
+
+        it('DELETE /api/stories/created/:key deletes the story made with the key, also when it was renamed', async () => {
+            const { body: { id } } = await request.post('/api/stories').send({ title: 'Test Repeat', create_key: KEY }).expect(201);
+            const { body: other } = await request.post('/api/stories').send({ title: 'Test Other', create_key: `${KEY}-2` }).expect(201);
+            await request.put(`/api/stories/${id}`).send({ title: 'Test Renamed' }).expect(200);
+            await request.delete(`/api/stories/created/${KEY}`).expect(204);
+            await request.get(`/api/stories/${id}`).expect(404);
+            await request.get(`/api/stories/${other.id}`).expect(200);
+        });
+
+        it('DELETE /api/stories/created/:key is safe to repeat, and has nothing to do for an unused key', async () => {
+            await request.delete(`/api/stories/created/${KEY}`).expect(204);
+            await request.delete('/api/stories/created/bad').expect(400);
+            // Made anew once it is deleted
+            await request.post('/api/stories').send({ title: 'Test Repeat', create_key: KEY }).expect(201);
+            await request.delete(`/api/stories/created/${KEY}`).expect(204);
+            await request.delete(`/api/stories/created/${KEY}`).expect(204);
+            await request.post('/api/stories').send({ title: 'Test Repeat', create_key: KEY }).expect(201);
+        });
     });
 
     it('POST /api/stories returns 400 when title is missing', async () => {

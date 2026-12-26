@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { failureReason } from '@/shared/api/errors';
 import { isForbidden } from '@/shared/lib/errorToast';
 import { UserPlus, Users, Trash2, KeyRound } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
@@ -13,7 +14,7 @@ import {
 
 const ROLES: Role[] = ['viewer', 'editor', 'admin'];
 const MIN_PASSWORD_LENGTH = 12;
-const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
+const errorText = (err: unknown) => (failureReason(err, 'Something went wrong.'));
 
 function RoleSelect({ id, value, onChange, disabled, label }: {
     id?: string; value: Role; onChange: (role: Role) => void; disabled?: boolean; label: string;

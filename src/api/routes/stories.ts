@@ -1,8 +1,10 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { nanoid } from 'nanoid';
+import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import matter from 'gray-matter';
+import { ZodError } from 'zod';
 import { saveUpload } from '../saveUpload';
 import { remark } from 'remark';
 import { visit } from 'unist-util-visit';
@@ -119,7 +121,20 @@ function parseStory(id: string, raw: string, version: string): FullStory & { _ve
     return { ...toFullStory(id, metadata, content, extractMentions(content)), _version: version };
 }
 
+const INVALID_CREATE_KEY = { error: 'create_key must be 16 to 100 letters, digits, - or _', code: 'VALIDATION_ERROR' } as const;
+const INVALID_CONTENT = { error: 'content must be a string', code: 'VALIDATION_ERROR' } as const;
 const STORY_NOT_FOUND = { error: 'Story not found', code: 'STORY_NOT_FOUND' } as const;
+
+/** A `create_key`: made by the client, once per new story. */
+const CREATE_KEY = /^[A-Za-z0-9_-]{16,100}$/;
+
+/**
+ * How the id ends of the story `username` makes with `key`. Creating again finds the story by it,
+ * also after a restart, whatever its title; another user's key is never the same (§5.5).
+ */
+function createdIdSuffix(username: string | null, key: string): string {
+    return createHash('sha256').update(JSON.stringify([username, key])).digest('base64url').slice(0, 16);
+}
 
 /** A story's title for commit messages, else its id. */
 function storyTitle(frontmatter: Record<string, unknown>, id: string): string {
@@ -148,6 +163,16 @@ function makePersonNameResolver(
     };
 }
 
+/** Answers for a story that wasn't written: refused (`400`), or failed while writing it, so some of
+ *  it can be on the disk (`500`): the client must be able to tell the two apart (§5.5). */
+function writeFailed(request: FastifyRequest, reply: FastifyReply, error: unknown) {
+    if (error instanceof ZodError) {
+        return reply.status(400).send({ error: 'Invalid story data', code: 'VALIDATION_ERROR', details: error.message });
+    }
+    request.log.error({ err: error }, 'Writing a story failed');
+    return reply.status(500).send({ error: 'The story could not be written', code: 'WRITE_FAILED' });
+}
+
 export async function storiesRoutes(server: FastifyInstance) {
     const { graphEngine, txManager, dataDir, editCoordinator } = (server as AppInstance).appServices;
 
@@ -169,6 +194,14 @@ export async function storiesRoutes(server: FastifyInstance) {
 
     // Ensure stories directory exists
     await fs.mkdir(storiesDir, { recursive: true });
+
+    /** The id of the story whose id ends with a key's suffix (its title may have changed), if any. */
+    const findCreated = async (suffix: string): Promise<string | null> => {
+        const file = (await fs.readdir(storiesDir)).find(name => name.endsWith(`-${suffix}.md`));
+        return file ? filenameToId(file) : null;
+    };
+    /** Lock key: held while a story is made or deleted by its create_key. */
+    const createdLock = (suffix: string) => `stories/created/${suffix}`;
 
     // ── GET /api/stories ──────────────────────────────────────────────────
 
@@ -320,6 +353,8 @@ export async function storiesRoutes(server: FastifyInstance) {
             tags?: string[];
             assets?: string[];
             private?: boolean;
+            /** Makes creating safe to repeat: the story made with this key before is returned (§5.5) */
+            create_key?: string;
         }
     }>('/api/stories', async (request, reply) => {
         const body = request.body;
@@ -327,14 +362,21 @@ export async function storiesRoutes(server: FastifyInstance) {
         if (!body.title || typeof body.title !== 'string' || body.title.trim() === '') {
             return reply.status(400).send({ error: 'title is required', code: 'VALIDATION_ERROR' });
         }
+        if (body.content !== undefined && typeof body.content !== 'string') return reply.status(400).send(INVALID_CONTENT);
 
-        // Generate a slug-like ID from title + nanoid
+        const createKey = body.create_key;
+        if (createKey !== undefined && (typeof createKey !== 'string' || !CREATE_KEY.test(createKey))) {
+            return reply.status(400).send(INVALID_CREATE_KEY);
+        }
+
+        // Generate a slug-like ID from title + a random part, or one that stands for the key
         const slug = body.title
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, '-')
             .replace(/^-+|-+$/g, '')
             .slice(0, 40);
-        const id = `${slug}-${nanoid(8)}`;
+        const suffix = createKey === undefined ? nanoid(8) : createdIdSuffix(requestUsername(request), createKey);
+        const id = `${slug}-${suffix}`;
         const filePath = safeChildPath(storiesDir, `${id}.md`);
         if (!filePath) {
             return reply.status(400).send({ error: 'Invalid story title', code: 'VALIDATION_ERROR' });
@@ -355,14 +397,33 @@ export async function storiesRoutes(server: FastifyInstance) {
 
         const content = body.content ?? '';
 
-        try {
+        const create = async () => {
             setOperationHint({ kind: 'create_story', subject: String(metadata.title), target: id });
-            const story = await editCoordinator.runExclusive(storyKey(id), () =>
-                writeStory(id, filePath, metadata, content, requestUsername(request)));
+            const story = await editCoordinator.runExclusive(storyKey(id), async () => {
+                try {
+                    return await writeStory(id, filePath, metadata, content, requestUsername(request));
+                } catch (error) {
+                    // A full disk can leave part of the file. The id is new, so it is nobody else's
+                    if (!(error instanceof ZodError)) await txManager.deleteFile(storyKey(id), `story ${id}`).catch(() => {});
+                    throw error;
+                }
+            });
             setVersionHeaders(reply, story._version);
             return reply.status(201).send(story);
+        };
+
+        try {
+            if (createKey === undefined) return await create();
+            // One at a time per key, so requests that arrive together make one story
+            return await editCoordinator.runExclusive(createdLock(suffix), async () => {
+                const existingId = await findCreated(suffix);
+                const file = existingId && await readVersioned(dataDir, path.join(storiesDir, `${existingId}.md`));
+                if (!existingId || !file) return await create();
+                setVersionHeaders(reply, file.version);
+                return reply.status(200).send(parseStory(existingId, file.content, file.version));
+            });
         } catch (error: unknown) {
-            return reply.status(400).send({ error: 'Invalid story data', code: 'VALIDATION_ERROR', details: error instanceof Error ? error.message : String(error) });
+            return writeFailed(request, reply, error);
         }
     });
 
@@ -388,6 +449,7 @@ export async function storiesRoutes(server: FastifyInstance) {
         const filePath = safeChildPath(storiesDir, `${id}.md`);
         if (!filePath) return reply.status(404).send(STORY_NOT_FOUND);
 
+        if (body.content !== undefined && typeof body.content !== 'string') return reply.status(400).send(INVALID_CONTENT);
         // Validate and normalize title if provided
         if (body.title !== undefined) {
             const trimmed = body.title.trim();
@@ -448,60 +510,79 @@ export async function storiesRoutes(server: FastifyInstance) {
                 setVersionHeaders(reply, story._version, file.version);
                 return reply.status(200).send(story);
             } catch (error: unknown) {
-                return reply.status(400).send({ error: 'Invalid story data', code: 'VALIDATION_ERROR', details: error instanceof Error ? error.message : String(error) });
+                return writeFailed(request, reply, error);
             }
         });
     });
 
     // ── DELETE /api/stories/:id ───────────────────────────────────────────
 
+    /** Deletes a story, and for an admin its unused asset files. False when there is none. */
+    const deleteStory = (request: FastifyRequest, id: string, filePath: string): Promise<boolean> =>
+        editCoordinator.runExclusive(storyKey(id), async () => {
+            // Read story before deleting so we know which assets to consider for cleanup.
+            let storyAssets: string[] = [];
+            try {
+                const raw = await fs.readFile(filePath, 'utf8');
+                const { data } = matter(raw);
+                storyAssets = Array.isArray(data.assets) ? data.assets : [];
+                setOperationHint({ kind: 'delete_story', subject: typeof data.title === 'string' && data.title ? data.title : id, target: id });
+            } catch {
+                return false;
+            }
+
+            await fs.unlink(filePath);
+            await txManager.removeFile(path.join('stories', `${id}.md`), `story ${id}`);
+
+            // Delete asset files nothing else uses any more. Deleting files is admin-only
+            // (§7.3): an editor's story deletion leaves them in the asset library as orphans.
+            const deleted: string[] = [];
+            if (storyAssets.length > 0 && hasRole(request, 'admin')) {
+                const stillUsed = await referencedAssets(graphEngine.getGraph(), storiesDir);
+                for (const asset of new Set(storyAssets)) {
+                    if (typeof asset !== 'string' || stillUsed.has(asset)) continue;
+                    // Asset names come from client-supplied frontmatter; never unlink outside assets/
+                    const assetFile = safeChildPath(assetsDir, asset);
+                    if (!assetFile) continue;
+                    try {
+                        await fs.unlink(assetFile);
+                    } catch { continue; /* already gone or inaccessible — ignore */ }
+                    deleted.push(asset);
+                    await txManager.removeFile(path.join('assets', asset), `asset ${asset}`);
+                }
+            }
+
+            graphEngine.applyStoryDeleteSideEffects(filePath);
+            // The story and its files are gone: a failed index cleanup only leaves stale entries
+            if (deleted.length > 0) {
+                try {
+                    await removeAssetEntries(dataDir, deleted, txManager);
+                } catch (err) {
+                    request.log.error({ err }, 'Could not remove deleted assets from assets.yaml');
+                }
+            }
+            return true;
+        });
+
     server.delete<{ Params: { id: string } }>('/api/stories/:id', async (request, reply) => {
         const { id } = request.params;
         // null unless `${id}.md` is a single segment inside stories/ (params are URL-decoded)
         const filePath = safeChildPath(storiesDir, `${id}.md`);
-        if (!filePath) return reply.status(404).send(STORY_NOT_FOUND);
+        if (!filePath || !await deleteStory(request, id, filePath)) return reply.status(404).send(STORY_NOT_FOUND);
+        return reply.status(204).send();
+    });
 
-        // Read story before deleting so we know which assets to consider for cleanup.
-        let storyAssets: string[] = [];
-        try {
-            const raw = await fs.readFile(filePath, 'utf8');
-            const { data } = matter(raw);
-            storyAssets = Array.isArray(data.assets) ? data.assets : [];
-            setOperationHint({ kind: 'delete_story', subject: typeof data.title === 'string' && data.title ? data.title : id, target: id });
-        } catch {
-            return reply.status(404).send(STORY_NOT_FOUND);
-        }
+    // ── DELETE /api/stories/created/:key ──────────────────────────────────
+    // For a client that may have made a story but never got the answer, so has no id (§5.5).
 
-        await fs.unlink(filePath);
-        await txManager.removeFile(path.join('stories', `${id}.md`), `story ${id}`);
-
-        // Delete asset files nothing else uses any more. Deleting files is admin-only
-        // (§7.3): an editor's story deletion leaves them in the asset library as orphans.
-        const deleted: string[] = [];
-        if (storyAssets.length > 0 && hasRole(request, 'admin')) {
-            const stillUsed = await referencedAssets(graphEngine.getGraph(), storiesDir);
-            for (const asset of new Set(storyAssets)) {
-                if (typeof asset !== 'string' || stillUsed.has(asset)) continue;
-                // Asset names come from client-supplied frontmatter; never unlink outside assets/
-                const assetFile = safeChildPath(assetsDir, asset);
-                if (!assetFile) continue;
-                try {
-                    await fs.unlink(assetFile);
-                } catch { continue; /* already gone or inaccessible — ignore */ }
-                deleted.push(asset);
-                await txManager.removeFile(path.join('assets', asset), `asset ${asset}`);
-            }
-        }
-
-        graphEngine.applyStoryDeleteSideEffects(filePath);
-        // The story and its files are gone: a failed index cleanup only leaves stale entries
-        if (deleted.length > 0) {
-            try {
-                await removeAssetEntries(dataDir, deleted, txManager);
-            } catch (err) {
-                request.log.error({ err }, 'Could not remove deleted assets from assets.yaml');
-            }
-        }
+    server.delete<{ Params: { key: string } }>('/api/stories/created/:key', async (request, reply) => {
+        const { key } = request.params;
+        if (!CREATE_KEY.test(key)) return reply.status(400).send(INVALID_CREATE_KEY);
+        const suffix = createdIdSuffix(requestUsername(request), key);
+        await editCoordinator.runExclusive(createdLock(suffix), async () => {
+            const id = await findCreated(suffix);
+            if (id) await deleteStory(request, id, path.join(storiesDir, `${id}.md`));
+        });
         return reply.status(204).send();
     });
 

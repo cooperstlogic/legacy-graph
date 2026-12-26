@@ -33,6 +33,17 @@ test.describe('Stories', () => {
         expect(story.content).toContain('Written in the new-story editor');
     });
 
+    test('deleting a story says so and goes back to the list', async ({ page, request }) => {
+        const { id } = await (await request.post(API, { data: { title: 'E2E Deleted Story', content: 'Body' } })).json();
+        createdIds.push(id);
+        await page.goto(`/stories/${id}`);
+        await page.getByRole('button', { name: 'Delete', exact: true }).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+        await expect(page.locator('[data-sonner-toast]')).toHaveText('Story deleted');
+        await expect(page).toHaveURL(/\/stories$/);
+        expect((await request.get(`${API}/${id}`)).status()).toBe(404);
+    });
+
     test.describe('editing an existing story', () => {
         let id: string;
 
