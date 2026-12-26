@@ -521,13 +521,12 @@ On a shared instance two people can open the same person or story. Saves must ne
 
 #### **6.2.2 App Shell**
 
-The shell is the same on every page: a left navigation, a top bar, and the page below it. How the navigation shows depends on the width (breakpoints below). Implementation status: being rebuilt in the steps of `docs/responsive-plan.md`. `tests/e2e/responsive.test.ts` checks every page at each width, and pages not yet built to this section are marked `test.fixme` with the step that builds them (see `PROGRESS.md`).
+The shell is the same on every page: a left navigation, a top bar, and the page below it. How the navigation shows depends on the width (breakpoints below). Implementation status: being rebuilt in the steps of `docs/responsive-plan.md`. `tests/e2e/responsive.test.ts` checks every page at each width.
 
-Until those steps land, the responsive parts of this section and of the sections below describe the target, not today's code. Steps 2a (breakpoints, app frame, navigation, top bar, toasts), 2b (page anatomy: `PageShell` on every page, the toolbar row, the story header), 3 (the person page by width, Section 6.5.1), 4 (the People and Assets lists, Sections 6.6 and 6.10) and 5 (dialogs, the asset lightbox, the story editor's footer, the palette, 16 px inputs) are built. Sections 6.2.1 and 6.2.2 are covered by this table alone; each such passage in a later section also says "*Target, plan step N*". The full list:
+Until those steps land, the responsive parts of this section and of the sections below describe the target, not today's code. Steps 2a (breakpoints, app frame, navigation, top bar, toasts), 2b (page anatomy: `PageShell` on every page, the toolbar row, the story header), 3 (the person page by width, Section 6.5.1), 4 (the People and Assets lists, Sections 6.6 and 6.10), 5 (dialogs, the asset lightbox, the story editor's footer, the palette, 16 px inputs) and 6 (Graph and Map, Sections 6.7 and 6.11) are built. Sections 6.2.1 and 6.2.2 are covered by this table alone; each such passage in a later section also says "*Target, plan step N*". The full list:
 
 | Spec passage | Not built yet | Plan step |
 |---|---|---|
-| 6.7 Dashboard toolbar, 6.11 Mobile | mode switch and pickers in the toolbar row (icon-only chips on mobile); the map drawer at `40dvh` with safe-area insets (today `h-[40vh]`) and the slider's safe-area offset | 6 |
 | 6.2.2 Touch rules (hover, targets), Content width | no hover-only reveals, hover cards on tap, 44 px targets, per-page `maxWidth` | 7 |
 
 ```
@@ -587,7 +586,7 @@ Desktop (≥1280)                          Tablet (768–1279)          Mobile (
   Actions are data (`PageAction`: label, icon, `onClick`, optional `disabled` and `destructive`), not markup, so `PageShell` can render each as a button or a menu item. A menu item's action runs once the "⋯" menu has closed, so a dialog it opens returns focus to the "More actions" button.
 
   - **≥`md`**: the search field and the toolbar render inline in the top bar between the title and the actions, and **wrap** onto more rows when they don't fit (`flex-wrap`; the bar grows via `min-h-14`). The title is truncated further before any control covers another.
-  - **<`md`**: the toolbar renders as a **second row below the top bar**: the search field full width, then a horizontally scrollable **chip row** (`data-scroll-x`) holding the `toolbar` (filters, sorts, mode switches). Rarely used controls go into the "⋯" menu. The primary action stays in the top bar, unless the page's own section puts it in a footer that stays visible (the story editor's Save, Section 6.9.3).
+  - **<`md`**: the toolbar renders as a **second row below the top bar**: the search field full width (on the Graph and Map the person pickers, whose lists the chip row would clip), then a horizontally scrollable **chip row** (`data-scroll-x`) holding the `toolbar` (filters, sorts, mode switches). Rarely used controls go into the "⋯" menu. The primary action stays in the top bar, unless the page's own section puts it in a footer that stays visible (the story editor's Save, Section 6.9.3).
   - **Content width**: the page body is centred at its `maxWidth` on wide screens; `full` pages use the whole width.
 - **Touch rules** (coarse pointers, any width):
   - Tap targets are at least **44 × 44 px** on coarse pointers (`pointer-coarse:` variant); denser sizes are for fine pointers only.
@@ -812,14 +811,15 @@ Searchable, sortable table/list of all people in the graph. Entry point from the
 
 The landing page. Overview of the family graph.
 
-The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picker, the force graph's **Find person** field, the view buttons (reset view, fullscreen; reload graph in force mode) and a summary (`162 people · 302 connections`). From `md` up, Find person is a toolbar item after the mode switch and the picker, not the page's search field (which comes first), so switching modes doesn't move the mode buttons; on phones it is the page's search field, full width above the chip row (whose sideways scrolling would clip its results). *Target, plan step 6*: their arrangement on mobile (today the whole toolbar is one chip row). There is no stats panel; system status is in the navigation and in Settings.
+The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picker, the force graph's **Find person** field, the view buttons (reset view, fullscreen; reload graph in force mode) and a summary (`162 people · 302 connections`). From `md` up, the picker and Find person are toolbar items after the mode switch, not the page's search field (which comes first), so switching modes doesn't move the mode buttons. On phones the picker, and in force mode Find person beside it, are the full-width row above the chip row (whose sideways scrolling would clip their lists), and the chip row holds the mode icons, the view buttons and then the summary. The fullscreen button shows only where the browser can do it (not on iPhones). There is no stats panel; system status is in the navigation and in Settings.
 
 - **Visualization Mode Toggle**: Three switchable views, toggled by a segmented control: icons + labels from `md` up, icon-only (each with an accessible name) in the mobile chip row:
 
   #### Mode 1: Force Graph
   - **Library**: `react-force-graph-2d`.
   - Nodes = people, edges = parent-child + spouse relationships.
-  - **Interaction**: Click node → person preview (a popover at the node, or a bottom sheet in compact mode) with **Make focal person** and **View profile** (`PersonPreviewCard`). Drag to rearrange (springs back on release).
+  - **Interaction**: Click node → person preview (a popover at the node, or a bottom sheet in compact mode) with **Make focal person** and **View profile** (`PersonPreviewCard`). With a mouse, drag a person to rearrange (springs back on release); on touch screens (`pointer: coarse`) a finger on a person pans and pinches like anywhere else.
+  - The canvas is exactly as large as its panel, also on a phone turned sideways.
   - Spouse bonds visually distinguished: **solid edge** (active marriage) vs **dashed edge** (divorced/widowed).
   
   #### Mode 2: Fan Chart
@@ -827,7 +827,7 @@ The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picke
   - Each generation occupies a ring; root person circle at the center of the viewport.
   - **Color-coded by lineage**: hue-interpolated paternal (blue 220°) → maternal (rose 340°) branches.
   - **Generation depth selector**: buttons to show 3–6 generations.
-  - **Pan/zoom**: pointer drag to pan, scroll-wheel to zoom (cursor-relative), reset button.
+  - **Pan/zoom**: see **Moving and zooming** below. It starts, and Reset view leaves it, scaled down to show the whole fan.
   - **Click arc → person preview**: clicking a filled ancestor arc opens the same preview as the force graph (popover, or bottom sheet in compact mode); its **Make focal person** re-roots the chart to that person (stays on the page), **View profile** goes to `/people/:id`.
   - Root person selector: shared focal picker in dashboard header.
   - Arc labels (names) shown when the arc's angular width is at least 0.15 rad on the inner curved-text rings (generations 1–3) or 0.05 rad on the outer radial rings; the years line is added from 0.22 rad; labels are truncated to fit.
@@ -840,10 +840,13 @@ The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picke
   - **Person preview**: click a card to show a popover, or a bottom sheet in compact mode, with name, birth year, sex badge, primary asset thumbnail, and action buttons.
   - **Re-root from tree**: "Make focal person" button in preview re-roots the entire tree to the clicked person.
   - **"View profile"** button navigates to `/people/:id`.
-  - **Pan/zoom**: pointer drag to pan (5px threshold to distinguish from clicks), scroll-wheel to zoom (cursor-relative), +/−/reset buttons.
+  - **Pan/zoom**: see **Moving and zooming** below.
   - **Responsive**: cards scale down in compact mode, which also uses the bottom sheet for the preview and the reduced default depth.
 
-- **Compact mode** (all three charts) is a **container rule**, not a viewport breakpoint: a chart is compact when **its own panel** is narrower than **640 px** (measured on the chart's container, so side panels that narrow the canvas count too). Compact mode uses bottom sheets instead of popovers for person previews (all three charts), the 2+2 pedigree depth, and smaller pedigree cards.
+- **Compact mode** (all three charts) is a **container rule**, not a viewport breakpoint: a chart is compact when **its own panel** is narrower than **640 px** (measured on the chart's container, so side panels that narrow the canvas count too). Compact mode uses bottom sheets instead of popovers for person previews (all three charts), the 2+2 pedigree depth, smaller pedigree cards, and legends that start collapsed. (`COMPACT_WIDTH`, `client/src/features/dashboard/panZoom.ts`.)
+- **Legends** (force graph: "Legend"; fan chart: "Lineage") are a button in the bottom right corner that shows and hides the entries (`aria-expanded`). They are open by default except in compact mode; once the user has chosen, the choice holds for both, at every width, and is remembered (`legendOpen` in `dashboard-state-v1`).
+- **Moving and zooming** (all three charts): dragging with the mouse or one finger pans (after 5 px, so a click stays a click), two fingers **pinch** to zoom around the point between them and move with it, and the scroll wheel zooms around the pointer, wherever the chart has been moved to. **Reset view** is in the toolbar. A gesture never opens a preview, also when it starts or ends on a person, and never zooms or scrolls the page. The fan chart and pedigree share `usePanZoom`; the force graph uses its library's zoom.
+- **Resizing** (a turned phone, a resized window) keeps the mode, the focal person, the zoom, an open preview and what is in the middle of the chart. When the pedigree becomes compact or stops being so, its cards are laid out anew: the person nearest the middle stays there (or, if no longer shown, the nearest one who is), and turning back without having moved the chart restores the same view.
 
 ### **6.8 Import & Settings Pages**
 
@@ -1064,11 +1067,9 @@ Map state is split across three Zustand stores by lifetime, with the URL as a fo
 
 #### Mobile (< 768 px)
 
-*Target, plan step 6 (the toolbar row's arrangement, drawer height and safe areas): today the whole `MapToolbar` is the toolbar row's chip row, picker included, and the drawer is `h-[40vh]` with no safe-area padding.*
-
 - The map's toolbar (scope buttons, focal-person picker, event-type filter) is the toolbar row below the top bar (Section 6.2.2): the focal-person picker full width, then the scope buttons and the event-type filter as scrollable chips.
-- Time slider stays bottom-docked, offset from the bottom by the safe-area inset (`env(safe-area-inset-bottom)`).
-- **Event drawer is a 40 dvh bottom sheet (`h-[40dvh]`, padded by the bottom safe-area inset) with a swipe-down handle** — a small horizontal pill at the top of the drawer, draggable; pointer-down + drag-down ≥ 80 px dismisses the drawer (`DISMISS_THRESHOLD = 80` in `EventDrawer.tsx`). Implemented as a plain positioned `aside` (no Radix Dialog) using Pointer Events with `setPointerCapture` so the drag tracks past element boundaries.
+- Time slider stays bottom-docked. It and the drawer are inside the app frame, which pads for the safe areas (Section 6.2.2), so they are clear of the bottom inset without adding it again. Its controls wrap when they don't fit.
+- **Event drawer is a 40 dvh bottom sheet (`h-[40dvh]`) with a swipe-down handle** — a small horizontal pill at the top of the drawer, draggable; pointer-down + drag-down ≥ 80 px dismisses the drawer (`DISMISS_THRESHOLD = 80` in `EventDrawer.tsx`). The open drawer, the time window and the map's zoom and centre are kept when the phone is turned; from `md` up the drawer is a panel at the right. Implemented as a plain positioned `aside` (no Radix Dialog) using Pointer Events with `setPointerCapture` so the drag tracks past element boundaries.
 
 #### Nav + palette
 
@@ -1520,7 +1521,8 @@ This spec defines _what_ to build. `PROGRESS.md` tracks _how far_ and _what's ne
 *   **CUJ: Dialogs and Editors by width**: `tests/e2e/dialogs.test.ts` (Sections 6.2.2, 6.4, 6.9.3 and 6.10), with faked API responses: every dialog, with long content, at phone widths (tall, and as short as with a keyboard), on both sides of 768, on a phone turned sideways and on desktop: a bottom sheet (full height, or as tall as a confirmation's text) or centered, its title and every footer button in view and not covered, nothing too wide, and the same elements all along; typed text and scrolling kept when the phone is turned; validation errors and toasts leaving the footer in view; a confirmation over a sheet closing alone (Escape, a tap outside) and focus going back, also after a dialog the palette opened; sheets, palette and story footer above a (simulated) keyboard, and pinch zoom moving nothing; the palette at the top on phones; the lightbox stacked or side by side, for editors and viewers; the story editor's footer (saving, a failed save, a new story, readers), a story opened or reloaded in edit mode having its text, and the text, cursor and scrolling kept through a turn; the `@mention` list and formatting toolbar on screen and working by touch; and every field on every page at least 16 px on phones. ✅ Complete.
 *   **CUJ: Writes while offline**: `tests/e2e/offline.test.ts` (Section 5.5), against the real server with the browser offline: a story's Save, Discard, deletion and photos, a new story, the notebook, the event editor and its files, relationships, creating a person, a gallery upload, a snapshot, accounts, signing in and out: each says that it failed, keeps what was typed and works again once online. ✅ Complete.
 *   **CUJ: Creating a story once**: `tests/e2e/story-create.test.ts` (Section 5.5), against the real server with the answer to the creation lost: one story after auto-save, Create or a photo tries again, also with other text; none after Discard or leaving; someone else's change since is a conflict. ✅ Complete.
-*   **CUJ: Responsive Layout**: `tests/e2e/responsive.test.ts`, in the `desktop` (1920×1080), `tablet` (820×1180) and `mobile` (390×844, touch) Playwright projects: on every route (with content only the test seeds), no interactive element outside the viewport, focusing each control scrolls nothing sideways and overflows no clipping container, and the primary action is on screen and clickable; plus the login page and the hydration overlay. ⏳ In progress: pages not yet built to Section 6.2.2 are marked `test.fixme` with the `docs/responsive-plan.md` step that builds them (see `PROGRESS.md`).
+*   **CUJ: Graph and Map by width and touch**: `tests/e2e/graph-map.test.ts` (Sections 6.7 and 6.11), with faked API responses and real touch points (sent through the DevTools protocol): on phones, the pickers' own row with lists that aren't clipped, the mode icons and the map's chips; the legends' default and remembered state; compact mode on both sides of 640 px; panning, pinching and tapping in all three charts, also when they start on a person; the wheel zooming around the pointer; the view, focal person and open preview kept through a turn and across the breakpoints; an empty tree; and the map's drawer (height, safe area, swipe) and time slider. ✅ Complete.
+*   **CUJ: Responsive Layout**: `tests/e2e/responsive.test.ts`, in the `desktop` (1920×1080), `tablet` (820×1180) and `mobile` (390×844, touch) Playwright projects: on every route (with content only the test seeds), no interactive element outside the viewport, focusing each control scrolls nothing sideways and overflows no clipping container, and the primary action is on screen and clickable; plus the login page and the hydration overlay. ✅ Complete.
 
 ### **9.4 New Unit Tests Required (Phases 3.11–3.15)**
 

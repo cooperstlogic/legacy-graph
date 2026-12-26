@@ -4,10 +4,7 @@ const DS_KEY = 'dashboard-state-v1';
 // Legacy key — read once during migration from the force-only state shape.
 const LEGACY_FORCE_KEY = 'fg-state-v5';
 
-export interface ViewState {
-    scale: number;
-    pan: { x: number; y: number };
-}
+import type { ViewState } from './panZoom';
 
 export interface DashboardState {
     rootPersonId: string | null;
@@ -19,6 +16,8 @@ export interface DashboardState {
     fanView: ViewState | null;
     pedigreeView: ViewState | null;
     pedigreeExpanded: { up: string[]; down: string[]; siblings: string[] } | null;
+    /** Whether the charts' legends are open. null until the user chooses: closed in compact charts. */
+    legendOpen: boolean | null;
 }
 
 export const DS_DEFAULTS: DashboardState = {
@@ -31,6 +30,7 @@ export const DS_DEFAULTS: DashboardState = {
     fanView: null,
     pedigreeView: null,
     pedigreeExpanded: null,
+    legendOpen: null,
 };
 
 export function loadDashboardState(): DashboardState {

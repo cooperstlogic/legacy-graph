@@ -73,7 +73,8 @@ export function EventDrawer({ events, active, onSelect, onBack, onClose }: Props
         <>
             <div className="absolute inset-0 bg-black/20 md:bg-transparent" onClick={onClose} />
             <aside
-                className="absolute md:left-auto md:right-0 md:top-0 md:h-full md:w-96 md:border-l left-0 right-0 bottom-0 h-[40vh] border-t md:border-t-0 border-border bg-card shadow-xl overflow-y-auto md:transform-none transition-transform md:transition-none"
+                // The app frame pads for the safe areas, so its bottom edge is already clear of them
+                className="absolute md:left-auto md:right-0 md:top-0 md:h-full md:w-96 md:border-l left-0 right-0 bottom-0 h-[40dvh] border-t md:border-t-0 border-border bg-card shadow-xl overflow-y-auto md:transform-none transition-transform md:transition-none"
                 style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
             >
                 {/* Mobile-only drag handle. Pointer Events let us track a single

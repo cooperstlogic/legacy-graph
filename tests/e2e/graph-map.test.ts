@@ -1,0 +1,513 @@
+import { test, expect, type CDPSession, type Locator, type Page } from '@playwright/test';
+
+// The Graph and Map pages by width and by touch (SPECIFICATION.md §6.2.2, §6.7 and §6.11,
+// docs/responsive-plan.md step 6). API responses are faked, so the tree is the same on every
+// run. Playwright has no pinch, so real touch points are sent through the DevTools protocol.
+
+const PHONE = { width: 390, height: 844 };
+const PHONE_TURNED = { width: 844, height: 390 };
+type Size = { width: number; height: number };
+type Point = { x: number; y: number };
+type Mode = 'force' | 'fan' | 'pedigree';
+
+const LONG_NAME = 'Wilhelmina-Philippa Featherstonehaugh-Cholmondeley-Marjoribanks';
+
+/** An invented ancestor tree: person 1 is the focal person, and 2n and 2n+1 are the parents of n. */
+const PEOPLE = 31;
+const id = (n: number) => `N_tree-${n}`;
+const label = (n: number) => (n === 2 ? LONG_NAME : `Person Number${n}`);
+const NODES = Array.from({ length: PEOPLE }, (_, i) => i + 1).map(n => ({
+    id: id(n), label: label(n), sex: n % 2 ? 'F' : 'M', birthYear: 2000 - 30 * Math.floor(Math.log2(n)),
+    deathYear: null, birthPlace: null, deathPlace: null, primaryAsset: null,
+}));
+const EDGES = NODES.slice(1).map((node, i) => ({ source: id(Math.floor((i + 2) / 2)), target: node.id, type: 'parent_child' }));
+
+const PLACE = { lat: 64.15, lng: -21.94 };
+const EVENTS = Array.from({ length: 14 }, (_, i) => ({
+    id: `event-${i}`, person_id: id(i + 1), person_name: label(i + 1), type: 'birth', ...PLACE,
+    sort_date: `${1850 + i * 10}-01-01`, sort_end_date: null, has_assets: false, place_name: 'Springfield',
+}));
+
+async function fakeApi(page: Page, { nodes = NODES, edges = EDGES, events = EVENTS } = {}) {
+    await page.route(url => url.pathname === '/api/graph', route => route.fulfill({ json: { nodes, edges } }));
+    await page.route(url => url.pathname === '/api/map/events', route => route.fulfill({
+        json: { events, extent: events.length ? { minDate: '1850-01-01', maxDate: '1980-01-01', bbox: [-22, 64, -21, 65] } : { minDate: null, maxDate: null, bbox: null } },
+    }));
+}
+
+/** Opens the Graph with this mode and focal person, as if chosen on an earlier visit. */
+async function openGraph(page: Page, size: Size, mode: Mode, focal: string | null = id(1)) {
+    await page.addInitScript(({ mode, focal }) => {
+        if (localStorage.getItem('dashboard-state-v1')) return; // a reload keeps what the page saved
+        localStorage.setItem('dashboard-state-v1', JSON.stringify({ vizMode: mode }));
+        localStorage.setItem('legacy-graph-focal-v1', JSON.stringify({ state: { focalPersonId: focal }, version: 1 }));
+    }, { mode, focal });
+    await page.setViewportSize(size);
+    await page.goto('/');
+    await expect(modeButton(page, mode)).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+}
+
+const MODES: Record<Mode, string> = { force: 'Force Graph', fan: 'Fan Chart', pedigree: 'Pedigree' };
+const modeButton = (page: Page, mode: Mode) => page.getByRole('button', { name: MODES[mode], exact: true });
+const chart = (page: Page, mode: Mode) => (mode === 'force' ? page.locator('canvas').first() : page.getByTestId(mode === 'fan' ? 'fan-chart-svg' : 'pedigree-svg'));
+const toolbar = (page: Page) => page.getByTestId('page-toolbar');
+const chips = (page: Page) => toolbar(page).locator('[data-scroll-x]');
+const picker = (page: Page) => page.getByPlaceholder('Focal person…');
+const card = (page: Page, n: number) => chart(page, 'pedigree').locator(`[data-person-id="${id(n)}"]`);
+const preview = (page: Page) => page.getByTestId('person-preview-sheet').or(page.getByTestId('person-preview-popover'));
+
+/** What the element's centre shows is the element itself: not covered, clipped or off screen. */
+async function expectUncovered(locator: Locator) {
+    await expect.poll(() => locator.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    })).toBe(true);
+}
+
+const centreOf = async (locator: Locator): Promise<Point> => {
+    const b = (await locator.boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+};
+
+/** The fan chart's or pedigree's zoom and position, once they stand still. */
+async function view(page: Page, mode: 'fan' | 'pedigree') {
+    const read = () => chart(page, mode).locator('> g').evaluate((g) => {
+        const m = (g as SVGGElement).transform.baseVal.consolidate()!.matrix;
+        return { k: m.a, x: m.e, y: m.f };
+    });
+    let last = await read();
+    await expect.poll(async () => { const now = await read(); const same = now.k === last.k && now.x === last.x && now.y === last.y; last = now; return same; }, { intervals: [250] }).toBe(true);
+    return last;
+}
+
+/** The force graph's saved zoom and centre. */
+const forceZoom = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('dashboard-state-v1')!).zoom as { k: number; cx: number; cy: number } | null);
+
+/** Waits until the force graph's layout and camera have stopped; returns its zoom and centre. */
+async function forceStill(page: Page) {
+    let last = '';
+    await expect.poll(async () => { const was = last; last = JSON.stringify(await forceZoom(page)); return last !== 'null' && last === was; }, { timeout: 20_000, intervals: [600] }).toBe(true);
+    return (await forceZoom(page))!;
+}
+
+/** Fingers on the screen. */
+async function fingers(page: Page) {
+    const cdp: CDPSession = await page.context().newCDPSession(page);
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: Point[]) =>
+        cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((p, i) => ({ ...p, id: i })) });
+    return {
+        async tap(p: Point) { await send('touchStart', [p]); await send('touchEnd', []); },
+        async drag(from: Point, by: Point) {
+            await send('touchStart', [from]);
+            for (let i = 1; i <= 8; i++) await send('touchMove', [{ x: from.x + by.x * i / 8, y: from.y + by.y * i / 8 }]);
+            await send('touchEnd', []);
+        },
+        /** Two fingers, `from` apart, moved to `to` apart around `centre`, then lifted one by one. */
+        async pinch(centre: Point, from: number, to: number) {
+            const at = (d: number) => [{ x: centre.x - d / 2, y: centre.y }, { x: centre.x + d / 2, y: centre.y }];
+            await send('touchStart', at(from).slice(0, 1));
+            await send('touchStart', at(from));
+            for (let i = 1; i <= 8; i++) await send('touchMove', at(from + (to - from) * i / 8));
+            await send('touchEnd', at(to).slice(0, 1));
+            await send('touchEnd', []);
+        },
+    };
+}
+
+test.describe('Toolbar on phones', () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: PHONE });
+
+    for (const mode of ['force', 'fan', 'pedigree'] as const) {
+        for (const width of [320, 390, 767]) {
+            test(`${mode}: the pickers have their own row, and the mode icons are all in view (${width} px)`, async ({ page }) => {
+                await fakeApi(page);
+                await openGraph(page, { width, height: 844 }, mode);
+                await expect(picker(page)).toHaveValue(label(1));
+                // Not in the chip row, which would clip their lists
+                await expect(chips(page).getByRole('textbox')).toHaveCount(0);
+                const find = toolbar(page).getByPlaceholder('Find person…');
+                await expect(find).toHaveCount(mode === 'force' ? 1 : 0);
+                const row = (await toolbar(page).boundingBox())!;
+                const first = (await picker(page).boundingBox())!;
+                expect(first.width, 'the picker uses the width').toBeGreaterThan(row.width * (mode === 'force' ? 0.2 : 0.7));
+                for (const m of ['force', 'fan', 'pedigree'] as const) {
+                    await expect(modeButton(page, m)).toHaveText('');
+                    await expect(modeButton(page, m)).toHaveAttribute('aria-pressed', String(m === mode));
+                    await expect(modeButton(page, m)).toBeInViewport({ ratio: 1 });
+                }
+                await expect(page.getByTitle('Reset view')).toBeInViewport({ ratio: 1 });
+                // Its list isn't clipped, and long names fit in the page
+                await picker(page).click();
+                const long = toolbar(page).getByRole('button', { name: LONG_NAME });
+                await expectUncovered(long);
+                const box = (await long.boundingBox())!;
+                expect(box.x).toBeGreaterThanOrEqual(0);
+                expect(box.x + box.width).toBeLessThanOrEqual(width);
+                await long.click();
+                await expect(picker(page)).toHaveValue(LONG_NAME);
+            });
+        }
+    }
+
+    test('Map: the focal person is above the chips, and both work', async ({ page }) => {
+        await fakeApi(page);
+        await page.goto('/map');
+        await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+        await expect(chips(page).getByRole('textbox')).toHaveCount(0);
+        expect((await picker(page).boundingBox())!.width).toBeGreaterThan(PHONE.width * 0.7);
+        await picker(page).click();
+        const person = toolbar(page).getByRole('button', { name: 'Person Number3 ' });
+        await expectUncovered(person);
+        await person.click();
+        await chips(page).getByRole('button', { name: 'Focal person' }).click();
+        await expect(page).toHaveURL(/scope=focal/);
+        await chips(page).getByRole('button', { name: 'Event type filter' }).click();
+        await expect(page.getByRole('checkbox', { name: 'birth' })).toBeVisible();
+    });
+
+    test('an empty tree', async ({ page }) => {
+        const errors: string[] = [];
+        page.on('pageerror', e => errors.push(e.message));
+        await fakeApi(page, { nodes: [], edges: [], events: [] });
+        await openGraph(page, PHONE, 'force', null);
+        await expect(page.getByText('No people yet')).toBeVisible();
+        for (const mode of ['fan', 'pedigree', 'force'] as const) {
+            await modeButton(page, mode).click();
+            await expect(modeButton(page, mode)).toHaveAttribute('aria-pressed', 'true');
+            await page.setViewportSize(mode === 'fan' ? PHONE_TURNED : PHONE);
+        }
+        await expect(page.getByRole('button', { name: 'Legend' })).toHaveCount(0);
+        expect(errors).toEqual([]);
+    });
+});
+
+test('from md up the mode buttons have labels, and the pickers are in the top bar', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, PHONE, 'force');
+    for (const width of [768, 844, 1279, 1280]) {
+        await page.setViewportSize({ width, height: 700 });
+        for (const m of ['force', 'fan', 'pedigree'] as const) await expect(modeButton(page, m)).toHaveText(MODES[m]);
+        await expect(page.getByRole('banner').getByPlaceholder('Focal person…')).toBeVisible();
+    }
+});
+
+for (const [mode, name, entry] of [['force', 'Legend', 'Parent–child'], ['fan', 'Lineage', 'Paternal']] as const) {
+    test(`${mode}: the legend is collapsed in a narrow panel, and the choice is remembered`, async ({ page }) => {
+        await fakeApi(page);
+        await openGraph(page, PHONE, mode);
+        const legend = page.getByRole('button', { name, exact: true });
+        const row = page.getByText(entry, { exact: true });
+        await expect(legend).toHaveAttribute('aria-expanded', 'false');
+        await expect(row).toHaveCount(0);
+        // Open by itself where there is room
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await expect(legend).toHaveAttribute('aria-expanded', 'true');
+        await expect(row).toBeVisible();
+        await legend.click();
+        await expect(row).toHaveCount(0);
+        await page.reload();
+        await expect(legend).toHaveAttribute('aria-expanded', 'false');
+        await legend.click();
+        await page.setViewportSize(PHONE);
+        await expect(row).toBeVisible();
+        await expectUncovered(legend);
+    });
+}
+
+test.describe('Compact charts', () => {
+    // Both below md, where the panel has the window's whole width
+    for (const [width, compact] of [[639, true], [640, false]] as const) {
+        test(`a ${width} px panel is ${compact ? '' : 'not '}compact, whatever the window`, async ({ page }) => {
+            await fakeApi(page);
+            await openGraph(page, { width, height: 800 }, 'pedigree');
+            await expect(card(page, 1)).toBeVisible();
+            await expect(card(page, 4)).toHaveCount(1);
+            // 2 generations of ancestors in a compact chart, otherwise 3
+            await expect(card(page, 8)).toHaveCount(compact ? 0 : 1);
+            await card(page, 1).click();
+            await expect(page.getByTestId(compact ? 'person-preview-sheet' : 'person-preview-popover')).toBeVisible();
+            await page.mouse.click(5, 790 - 300);
+            await expect(preview(page)).toHaveCount(0);
+            await modeButton(page, 'fan').click();
+            await chart(page, 'fan').locator('[data-arc-id="1:0"]').click();
+            await expect(page.getByTestId(compact ? 'person-preview-sheet' : 'person-preview-popover')).toBeVisible();
+        });
+    }
+});
+
+test('a phone turned sideways: the whole force graph is on screen', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, PHONE_TURNED, 'force');
+    await expect.poll(async () => { const b = (await chart(page, 'force').boundingBox())!; return b.y + b.height; }).toBeLessThanOrEqual(PHONE_TURNED.height);
+});
+
+test.describe('Touch', () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: PHONE });
+
+    for (const mode of ['fan', 'pedigree'] as const) {
+        test(`${mode}: pinch zooms around the fingers, one finger pans, a tap opens the preview`, async ({ page }) => {
+            await fakeApi(page);
+            await openGraph(page, PHONE, mode);
+            const target = mode === 'fan' ? chart(page, 'fan').locator('[data-arc-id="1:1"]') : card(page, 1);
+            await expect(target).toBeVisible();
+            const touch = await fingers(page);
+            const start = await view(page, mode);
+
+            // One finger, starting on a person: pans, and opens nothing
+            const on = await centreOf(target);
+            await touch.drag(on, { x: 60, y: 40 });
+            const panned = await view(page, mode);
+            expect(panned.k).toBe(start.k);
+            expect(panned.x - start.x).toBeCloseTo(60, 0);
+            expect(panned.y - start.y).toBeCloseTo(40, 0);
+            await expect(preview(page)).toHaveCount(0);
+
+            // Two fingers: twice as far apart is twice as large, and what is between them stays there
+            const centre = { x: 200, y: 450 };
+            await touch.pinch(centre, 80, 160);
+            const zoomed = await view(page, mode);
+            expect(zoomed.k / panned.k).toBeCloseTo(2, 1);
+            const box = (await chart(page, mode).boundingBox())!;
+            const under = (v: typeof start) => ({ x: (centre.x - box.x - v.x) / v.k, y: (centre.y - box.y - v.y) / v.k });
+            expect(under(zoomed).x).toBeCloseTo(under(panned).x, -1);
+            expect(under(zoomed).y).toBeCloseTo(under(panned).y, -1);
+            await expect(preview(page)).toHaveCount(0);
+
+            await touch.pinch(centre, 160, 80);
+            expect((await view(page, mode)).k / panned.k).toBeCloseTo(1, 1);
+            // Still zoomed to the page itself 1:1
+            expect(await page.evaluate(() => visualViewport!.scale)).toBe(1);
+
+            await touch.tap(await centreOf(target));
+            await expect(page.getByTestId('person-preview-sheet')).toBeVisible();
+        });
+    }
+
+    test('force: fingers on a person pan and pinch, a tap opens the preview, which follows a turn', async ({ page }) => {
+        await fakeApi(page);
+        await openGraph(page, PHONE, 'force');
+        await expect(chart(page, 'force')).toBeVisible();
+        // Finding someone brings them to the middle
+        const find = toolbar(page).getByPlaceholder('Find person…');
+        const bringToMiddle = async () => {
+            await page.getByTitle('Reset view').click();
+            await expect.poll(async () => (await forceZoom(page))?.k ?? 9).toBeLessThan(2.7);
+            await find.fill('Number5');
+            await page.getByTestId('find-person-results').getByRole('button').first().click();
+            await find.blur();
+            await expect.poll(async () => (await forceZoom(page))!.k).toBeCloseTo(2.8, 3);
+            return forceStill(page);
+        };
+        const start = await bringToMiddle();
+        const middle = async () => { const b = (await chart(page, 'force').boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+        const at = await middle();
+        const touch = await fingers(page);
+
+        await touch.drag(at, { x: 0, y: 70 });
+        const panned = await forceStill(page);
+        expect((start.cy - panned.cy) * start.k).toBeCloseTo(70, -1);
+        await expect(preview(page)).toHaveCount(0);
+        // Again, now that a person was touched last: they must not be what moves
+        await touch.drag({ x: at.x, y: at.y + 70 }, { x: 0, y: -70 });
+        expect((await forceStill(page)).cy).toBeCloseTo(start.cy, 0);
+
+        // The first finger on the person
+        await touch.pinch({ x: at.x + 30, y: at.y }, 60, 120);
+        const zoomed = await forceStill(page);
+        expect(zoomed.k / start.k).toBeCloseTo(2, 1);
+        await touch.pinch({ x: at.x + 60, y: at.y }, 120, 60);
+        await forceStill(page);
+        await expect(preview(page)).toHaveCount(0);
+
+        await bringToMiddle();
+        await touch.tap(at);
+        await expect(page.getByTestId('person-preview-sheet')).toContainText('Number5');
+        await page.setViewportSize(PHONE_TURNED);
+        const popover = page.getByTestId('person-preview-popover');
+        await expect(popover).toBeInViewport({ ratio: 1 });
+        // Beside the person, who is still in the middle
+        const now = await middle();
+        await expect.poll(async () => Math.abs((await popover.boundingBox())!.x - now.x)).toBeLessThan(40);
+    });
+});
+
+for (const mode of ['fan', 'pedigree'] as const) {
+    test(`${mode}: the wheel zooms around the pointer, also after moving the chart`, async ({ page }) => {
+        await fakeApi(page);
+        await openGraph(page, { width: 1280, height: 800 }, mode);
+        await expect(chart(page, mode)).toBeVisible();
+        const box = (await chart(page, mode).boundingBox())!;
+        const at = { x: box.x + 200, y: box.y + 200 };
+        await page.mouse.move(at.x, at.y);
+        await page.mouse.down();
+        await page.mouse.move(at.x + 150, at.y + 100, { steps: 5 });
+        await page.mouse.up();
+        const before = await view(page, mode);
+        for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -100);
+        await expect.poll(async () => (await view(page, mode)).k).toBeGreaterThan(before.k * 1.3);
+        const after = await view(page, mode);
+        const under = (v: typeof before) => ({ x: (350 - v.x) / v.k, y: (300 - v.y) / v.k });
+        expect(under(after).x).toBeCloseTo(under(before).x, 0);
+        expect(under(after).y).toBeCloseTo(under(before).y, 0);
+    });
+}
+
+test('dragging by a person moves the chart and opens nothing', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, { width: 1280, height: 800 }, 'pedigree');
+    const from = await centreOf(card(page, 1));
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 90, from.y + 60, { steps: 5 });
+    await page.mouse.up();
+    const to = await centreOf(card(page, 1));
+    expect(to.x - from.x).toBeCloseTo(90, 0);
+    await expect(preview(page)).toHaveCount(0);
+    await card(page, 1).click();
+    await expect(preview(page)).toBeVisible();
+});
+
+test.describe('Turning the phone', () => {
+    test('pedigree: the person in the middle stays there, and turning back restores the view', async ({ page }) => {
+        await fakeApi(page);
+        await openGraph(page, PHONE, 'pedigree');
+        await expect(card(page, 5)).toHaveCount(1);
+        const middle = async () => { const b = (await chart(page, 'pedigree').boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+        // Bring a grandparent to the middle
+        const from = await centreOf(card(page, 5));
+        const target = await middle();
+        await page.mouse.move(target.x, target.y);
+        for (let i = 0; i < 4; i++) {
+            const at = await centreOf(card(page, 5));
+            const by = { x: Math.max(-150, Math.min(150, target.x - at.x)), y: Math.max(-150, Math.min(150, target.y - at.y)) };
+            await page.mouse.move(target.x - by.x / 2, target.y - by.y / 2);
+            await page.mouse.down();
+            await page.mouse.move(target.x + by.x / 2, target.y + by.y / 2, { steps: 4 });
+            await page.mouse.up();
+        }
+        expect(Math.abs((await centreOf(card(page, 5))).x - target.x), `moved from ${from.x}`).toBeLessThan(10);
+        const before = await view(page, 'pedigree');
+        await page.setViewportSize(PHONE_TURNED);
+        await expect(card(page, 8)).toHaveCount(1);
+        await view(page, 'pedigree');
+        const turned = await centreOf(card(page, 5));
+        const now = await middle();
+        expect(Math.abs(turned.x - now.x)).toBeLessThan(15);
+        expect(Math.abs(turned.y - now.y)).toBeLessThan(15);
+        await page.setViewportSize(PHONE);
+        await expect(card(page, 8)).toHaveCount(0);
+        const back = await view(page, 'pedigree');
+        for (const key of ['k', 'x', 'y'] as const) expect(back[key], key).toBeCloseTo(before[key], 1);
+    });
+
+    test('mode, focal person, zoom and the open preview are kept', async ({ page }) => {
+        const errors: string[] = [];
+        page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+        page.on('pageerror', e => errors.push(e.message));
+        await fakeApi(page);
+        await openGraph(page, PHONE, 'fan', id(2));
+        await expect(chart(page, 'fan')).toBeVisible();
+        await page.mouse.move(200, 400);
+        for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -100);
+        const before = await view(page, 'fan');
+        await chart(page, 'fan').locator('[data-arc-id="1:0"]').click();
+        await expect(page.getByTestId('person-preview-sheet')).toBeVisible();
+        for (const size of [PHONE_TURNED, { width: 767, height: 800 }, { width: 768, height: 800 }, { width: 1279, height: 800 }, { width: 1280, height: 800 }, PHONE]) {
+            await page.setViewportSize(size);
+            await expect(modeButton(page, 'fan')).toHaveClass(/bg-primary/);
+            await expect(picker(page)).toHaveValue(LONG_NAME);
+            await expect(preview(page)).toBeVisible();
+            await expect(preview(page)).toBeInViewport({ ratio: 1 });
+            expect((await view(page, 'fan')).k).toBe(before.k);
+        }
+        const after = await view(page, 'fan');
+        expect(after.x).toBeCloseTo(before.x, 0);
+        expect(after.y).toBeCloseTo(before.y, 0);
+        expect(errors).toEqual([]);
+    });
+
+    test('force: the zoom and what is in the middle are kept', async ({ page }) => {
+        await fakeApi(page);
+        await openGraph(page, PHONE, 'force');
+        await expect(chart(page, 'force')).toBeVisible();
+        await page.getByTitle('Reset view').click();
+        await forceStill(page);
+        const before = await forceStill(page);
+        for (const size of [PHONE_TURNED, PHONE]) {
+            await page.setViewportSize(size);
+            const now = await forceStill(page);
+            expect(now.k).toBeCloseTo(before.k, 5);
+            expect(now.cx).toBeCloseTo(before.cx, 0);
+            expect(now.cy).toBeCloseTo(before.cy, 0);
+        }
+    });
+});
+
+test.describe('Map drawer and time slider', () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: PHONE });
+    const drawer = (page: Page) => page.getByRole('complementary').filter({ hasText: 'Springfield' });
+    const slider = (page: Page) => page.getByRole('slider', { name: 'Window start year' });
+
+    test('both stay clear of the safe area, and the drawer is 40% of the screen', async ({ page }) => {
+        await fakeApi(page);
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34, left: 0, right: 0 } });
+        await page.goto('/map');
+        await expect(slider(page)).toBeVisible();
+        const usable = PHONE.height - 34;
+        const time = (await page.getByTestId('time-slider').boundingBox())!;
+        expect(time.y + time.height).toBeLessThanOrEqual(usable);
+        // Not twice the inset
+        expect(time.y + time.height).toBeGreaterThan(usable - 24);
+        await page.goto('/map?event=event-3');
+        const box = (await drawer(page).boundingBox())!;
+        expect(box.y + box.height).toBeCloseTo(usable, 0);
+        expect(box.height).toBeCloseTo(PHONE.height * 0.4, 0);
+        expect(await drawer(page).evaluate(e => e.className)).toContain('40dvh');
+    });
+
+    test('the slider holds its controls, and an empty map\'s message is clear of it', async ({ page }) => {
+        await fakeApi(page, { events: [] });
+        await page.goto('/map');
+        const message = page.getByText('No events with coordinates yet').locator('..');
+        const time = page.getByTestId('time-slider');
+        await expect(message).toBeVisible();
+        for (const size of [{ width: 320, height: 640 }, PHONE, PHONE_TURNED]) {
+            await page.setViewportSize(size);
+            // Measured together, once the page has taken the new size
+            await expect.poll(async () => time.evaluate((slider, { width, message }) => {
+                const card = slider.getBoundingClientRect();
+                const outside = [...slider.querySelectorAll('button, select, label')]
+                    .filter((e) => { const b = e.getBoundingClientRect(); return b.left < card.left || b.right > card.right; })
+                    .map(e => e.getAttribute('aria-label') ?? e.textContent);
+                return { sized: innerWidth === width, outside, covered: message!.getBoundingClientRect().bottom > card.top };
+            }, { width: size.width, message: await message.elementHandle() }), `${size.width}`).toEqual({ sized: true, outside: [], covered: false });
+        }
+        await expect(page.getByRole('checkbox', { name: 'Show undated' })).toBeVisible();
+    });
+
+    test('the open drawer, the window and the scope are kept through a turn', async ({ page }) => {
+        await fakeApi(page);
+        await page.goto('/map?t=1880&t_end=1910&event=event-3');
+        await expect(drawer(page)).toContainText(label(4));
+        for (const size of [PHONE_TURNED, PHONE]) {
+            await page.setViewportSize(size);
+            await expect(drawer(page)).toContainText(label(4));
+            await expect(drawer(page)).toBeInViewport({ ratio: 0.99 });
+            await expect(slider(page)).toHaveAttribute('aria-valuenow', '1880');
+            await expect(page.getByRole('slider', { name: 'Window end year' })).toHaveAttribute('aria-valuenow', '1910');
+        }
+    });
+
+    test('swiping the handle down closes the drawer', async ({ page }) => {
+        await fakeApi(page);
+        await page.goto('/map?event=event-3');
+        const handle = page.getByRole('button', { name: 'Drag to dismiss' });
+        const touch = await fingers(page);
+        await touch.drag(await centreOf(handle), { x: 0, y: 40 });
+        await expect(drawer(page)).toBeVisible();
+        await touch.drag(await centreOf(handle), { x: 0, y: 140 });
+        await expect(drawer(page)).toHaveCount(0);
+    });
+});

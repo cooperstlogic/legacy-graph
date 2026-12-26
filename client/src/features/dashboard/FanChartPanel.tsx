@@ -1,4 +1,4 @@
-import { useRef, useState, useMemo, useCallback, useEffect, forwardRef, useImperativeHandle } from 'react';
+import { useRef, useState, useMemo, useCallback, useEffect, useLayoutEffect, forwardRef, useImperativeHandle } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import type { GraphNodeData, GraphLinkData } from '@/shared/api/hooks';
 import {
@@ -11,6 +11,9 @@ import { sexColor } from '@/shared/lib/sexColors';
 import { CircleDot } from 'lucide-react';
 import { PersonPreviewCard, lifeLine, resolveSpouseLabel } from '@/shared/components/PersonPreviewCard';
 import { abbreviateName } from '@/shared/lib/names';
+import { ChartLegend } from './ChartLegend';
+import type { ViewState } from './panZoom';
+import { usePanZoom } from './usePanZoom';
 
 // ─── Handle ───────────────────────────────────────────────────────────────────
 
@@ -19,11 +22,6 @@ export interface FanChartPanelHandle {
 }
 
 // ─── Props ────────────────────────────────────────────────────────────────────
-
-interface ViewState {
-    scale: number;
-    pan: { x: number; y: number };
-}
 
 interface FanChartPanelProps {
     nodes: GraphNodeData[];
@@ -34,6 +32,9 @@ interface FanChartPanelProps {
     onRootChange: (id: string) => void;
     initialView?: ViewState | null;
     onViewChange?: (view: ViewState) => void;
+    /** null: open unless the chart is compact. */
+    legendOpen: boolean | null;
+    onLegendOpenChange: (open: boolean) => void;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -154,8 +155,6 @@ const MIN_LABEL_ARC_INNER = 0.15; // ~8.6°
  *  Much lower because available space is along the radial axis, not the tangential arc. */
 const MIN_LABEL_ARC_OUTER = 0.05; // ~2.9°
 
-const MOBILE_BREAKPOINT = 640;
-
 // ─── Component ────────────────────────────────────────────────────────────────
 
 const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(function FanChartPanel({
@@ -167,160 +166,22 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
     onRootChange,
     initialView,
     onViewChange,
+    legendOpen,
+    onLegendOpenChange,
 }, ref) {
     const navigate = useNavigate();
-    const containerRef = useRef<HTMLDivElement>(null);
     // Last known cursor position inside the SVG — used to re-evaluate hover when the
     // geometry changes (pan, zoom, resize) without requiring cursor movement.
     const lastCursorRef = useRef<{ clientX: number; clientY: number } | null>(null);
-    const [dims, setDims] = useState({ width: 800, height: 600 });
-    const [scale, setScale] = useState(initialView?.scale ?? 1);
-    const [pan, setPan] = useState(initialView?.pan ?? { x: 0, y: 0 });
-    const scaleRef = useRef(scale);
-    const panRef = useRef(pan);
-    const dimsRef = useRef(dims);
-    // Keep refs in sync when React state changes (e.g. resetView, programmatic updates)
-    useEffect(() => { scaleRef.current = scale; panRef.current = pan; }, [scale, pan]);
-    useEffect(() => { dimsRef.current = dims; }, [dims]);
-    const transformGroupRef = useRef<SVGGElement>(null);
-    const viewSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-    /** Apply transform directly to the DOM — bypasses React render for smooth zoom/pan */
-    const applyTransform = useCallback(() => {
-        const g = transformGroupRef.current;
-        if (!g) return;
-        const d = dimsRef.current;
-        const cx = d.width / 2;
-        const cy = d.height / 2;
-        const offsetY = d.height * FAN_OFFSET_Y_FRAC;
-        const p = panRef.current;
-        const s = scaleRef.current;
-        g.setAttribute('transform', `translate(${cx + p.x}, ${cy + p.y + offsetY}) scale(${s})`);
-    }, []);
-
-    /** Flush ref values to React state + persist view (debounced) */
-    const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const scheduleSync = useCallback(() => {
-        if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-        syncTimerRef.current = setTimeout(() => {
-            setScale(scaleRef.current);
-            setPan({ ...panRef.current });
-        }, 150);
-    }, []);
-
-    useImperativeHandle(ref, () => ({
-        resetView: () => {
-            scaleRef.current = 1;
-            panRef.current = { x: 0, y: 0 };
-            applyTransform();
-            setScale(1);
-            setPan({ x: 0, y: 0 });
-        },
-    }));
-
-    // Stable ref for onViewChange
-    const onViewChangeRef = useRef(onViewChange);
-    useEffect(() => { onViewChangeRef.current = onViewChange; }, [onViewChange]);
-
-    // Debounced view state persistence — only fires when React state settles
-    useEffect(() => {
-        if (!onViewChangeRef.current) return;
-        if (viewSaveTimerRef.current) clearTimeout(viewSaveTimerRef.current);
-        viewSaveTimerRef.current = setTimeout(() => {
-            onViewChangeRef.current?.({ scale, pan });
-        }, 300);
-        return () => {
-            if (viewSaveTimerRef.current) clearTimeout(viewSaveTimerRef.current);
-        };
-    }, [scale, pan]);
-    const [isDragging, setIsDragging] = useState(false);
-    const isDraggingRef = useRef(false); // ref mirror — lets move handler be stable (no stale closure)
-    const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
+    const {
+        containerRef, transformGroupRef, dims, compact, origin, scale, pan, transform, viewRef, setView,
+        isDragging, isDraggingRef, handlers,
+    } = usePanZoom({ minScale: 0.2, maxScale: 5, originBelowMiddle: FAN_OFFSET_Y_FRAC, initialView, onViewChange });
 
     // Selected arc for preview popover
     const [selectedArc, setSelectedArc] = useState<FanArc | null>(null);
     // Hovered arc — tracked via React state (not inline DOM mutation) for consistent rendering
     const [hoveredArcId, setHoveredArcId] = useState<string | null>(null);
-
-    const isMobile = dims.width < MOBILE_BREAKPOINT;
-
-    // Observe container size
-    useEffect(() => {
-        const el = containerRef.current;
-        if (!el) return;
-        const obs = new ResizeObserver((entries) => {
-            const { width, height } = entries[0].contentRect;
-            setDims({ width: Math.max(200, width), height: Math.max(200, height) });
-        });
-        obs.observe(el);
-        return () => obs.disconnect();
-    }, []);
-
-    // Wheel zoom — mutates refs + DOM directly for smooth animation, debounces React sync
-    useEffect(() => {
-        const el = containerRef.current;
-        if (!el) return;
-        const handleWheel = (e: WheelEvent) => {
-            e.preventDefault();
-            lastCursorRef.current = { clientX: e.clientX, clientY: e.clientY };
-            const curScale = scaleRef.current;
-            const curDims = dimsRef.current;
-            const factor = e.deltaY < 0 ? 1.05 : 1 / 1.05;
-            const newScale = Math.max(0.2, Math.min(5, curScale * factor));
-            const rect = el.getBoundingClientRect();
-            const cx = e.clientX - rect.left - curDims.width / 2;
-            const cy = e.clientY - rect.top - curDims.height / 2;
-            const ds = newScale - curScale;
-            panRef.current = {
-                x: panRef.current.x - cx * ds / curScale,
-                y: panRef.current.y - cy * ds / curScale,
-            };
-            scaleRef.current = newScale;
-            applyTransform();
-            scheduleSync();
-        };
-        el.addEventListener('wheel', handleWheel, { passive: false });
-        return () => el.removeEventListener('wheel', handleWheel);
-    }, [applyTransform, scheduleSync]);
-
-    const DRAG_THRESHOLD = 5;
-
-    const handlePointerDown = useCallback(
-        (e: React.PointerEvent) => {
-            if (e.button !== 0) return;
-            isDraggingRef.current = false;
-            dragRef.current = { startX: e.clientX, startY: e.clientY, panX: panRef.current.x, panY: panRef.current.y };
-        },
-        [],
-    );
-
-    const handlePointerMove = useCallback(
-        (e: React.PointerEvent) => {
-            if (!dragRef.current) return;
-            const dx = e.clientX - dragRef.current.startX;
-            const dy = e.clientY - dragRef.current.startY;
-            if (Math.abs(dx) + Math.abs(dy) > DRAG_THRESHOLD) {
-                if (!isDraggingRef.current) {
-                    isDraggingRef.current = true;
-                    setIsDragging(true);
-                    containerRef.current?.setPointerCapture(e.pointerId);
-                }
-                panRef.current = { x: dragRef.current.panX + dx, y: dragRef.current.panY + dy };
-                applyTransform();
-                scheduleSync();
-            }
-        },
-        [applyTransform, scheduleSync],
-    );
-
-    const handlePointerUp = useCallback((e: React.PointerEvent) => {
-        isDraggingRef.current = false;
-        setIsDragging(false);
-        dragRef.current = null;
-        // Capture final cursor position so the geometry-change effect can re-evaluate
-        // hover correctly after the drag ends (without requiring cursor movement).
-        lastCursorRef.current = { clientX: e.clientX, clientY: e.clientY };
-    }, []);
 
     const isDark =
         typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
@@ -344,18 +205,30 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
         return { rootNode: root, arcs: computed };
     }, [rootPersonId, nodes, links, maxGen, dims.width, dims.height]);
 
-    // Auto scale-to-fit on initial load (only when no saved view state exists)
+    // The whole fan in view: how it starts when no view was saved, and what Reset view shows
+    const outerR = Math.max(BASE_R, ...arcs.map((a) => a.outerR));
+    const fitScale = Math.min(1, (Math.min(dims.width, dims.height) * 0.45) / outerR);
     const hasAutoFitRef = useRef(false);
     useEffect(() => {
-        if (hasAutoFitRef.current || initialView || arcs.length === 0) return;
-        const maxR = Math.max(...arcs.map((a) => a.outerR));
-        const containerSize = Math.min(dims.width, dims.height);
-        const available = containerSize * 0.45;
-        if (maxR > available) {
-            setScale(available / maxR);
-        }
+        if (hasAutoFitRef.current || initialView || !dims.measured || arcs.length === 0) return;
         hasAutoFitRef.current = true;
-    }, [arcs, dims.width, dims.height, initialView]);
+        setView({ scale: fitScale, pan: { x: 0, y: 0 } });
+    }, [arcs, dims.measured, fitScale, initialView, setView]);
+    useImperativeHandle(ref, () => ({ resetView: () => setView({ scale: fitScale, pan: { x: 0, y: 0 } }) }));
+
+    // The rings' width follows the panel's size, and so does the fan's place in it: when the
+    // panel changes, keep what was in the middle there. A chart that wasn't moved keeps its place.
+    const layoutRef = useRef<{ arcs: number; outerR: number; below: number } | null>(null);
+    useLayoutEffect(() => {
+        if (!dims.measured) return;
+        const was = layoutRef.current;
+        const now = { arcs: arcs.length, outerR, below: dims.height * FAN_OFFSET_Y_FRAC };
+        layoutRef.current = now;
+        const { scale, pan } = viewRef.current;
+        if (!was || was.arcs !== now.arcs || (was.outerR === now.outerR && was.below === now.below) || (pan.x === 0 && pan.y === 0)) return;
+        const ratio = now.outerR / was.outerR;
+        setView({ scale, pan: { x: pan.x * ratio, y: (pan.y + was.below) * ratio - now.below } });
+    }, [arcs.length, outerR, dims, viewRef, setView]);
 
     const graphNodeMap = useMemo(
         () => new Map(nodes.map(n => [n.id, n])),
@@ -383,10 +256,6 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
         if (selectedArc) setSelectedArc(null);
     }, [selectedArc]);
 
-    // Fan center: center of viewport
-    const cx = dims.width / 2;
-    const cy = dims.height / 2;
-
     // Arc lookup by unique key (gen:slotIndex) — used to map native DOM events
     // back to FanArc objects. Uses slot coordinates rather than person ID to
     // handle pedigree collapse (same ancestor in multiple slots).
@@ -413,12 +282,11 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
             lastCursorRef.current = { clientX: e.clientX, clientY: e.clientY };
             setHoveredArcId(arcIdFromTarget(e.target));
         },
-        [arcIdFromTarget],
+        [arcIdFromTarget, isDraggingRef],
     );
 
     const handleSvgClick = useCallback(
         (e: React.MouseEvent<SVGSVGElement>) => {
-            if (isDraggingRef.current) return;
             const arcKey = arcIdFromTarget(e.target);
             if (arcKey) {
                 e.stopPropagation(); // prevent handleBackgroundClick from closing selectedArc
@@ -442,9 +310,6 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
         setHoveredArcId(arcId);
     }, [pan, scale, isDragging, dims]);
 
-    // Keep the DOM transform in sync after React re-renders (e.g. data change, resize)
-    useEffect(() => { applyTransform(); }, [dims, applyTransform]);
-
     if (!rootPersonId) {
         return (
             <div
@@ -459,25 +324,24 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
         );
     }
 
-    // Shift arc origin slightly down: 270° fan's mass sits above center, this recenters it visually
-    const FAN_OFFSET_Y = dims.height * FAN_OFFSET_Y_FRAC;
-    const transform = `translate(${cx + pan.x}, ${cy + pan.y + FAN_OFFSET_Y}) scale(${scale})`;
-
     return (
         <div
             ref={containerRef}
             className="relative w-full h-full min-w-0 min-h-0 overflow-clip"
             style={{ cursor: isDragging ? 'grabbing' : 'grab', touchAction: 'none' }}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
+            {...handlers}
+            onPointerUp={(e) => {
+                handlers.onPointerUp(e);
+                // Where the hover is looked up once the chart stands still; a finger doesn't hover
+                lastCursorRef.current = e.pointerType === 'mouse' ? { clientX: e.clientX, clientY: e.clientY } : null;
+            }}
             onClick={handleBackgroundClick}
         >
             <svg
                 width={dims.width}
                 height={dims.height}
                 data-testid="fan-chart-svg"
+                data-pan-surface
                 className="select-none"
                 onMouseMove={handleSvgMouseMove}
                 onMouseLeave={() => {
@@ -750,10 +614,7 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
             </div>
 
             {/* Legend */}
-            <div className="absolute bottom-3 right-3 rounded-lg border border-border bg-card/90 backdrop-blur-sm px-3 py-2 text-xs space-y-1 pointer-events-none">
-                <p className="text-muted-foreground font-mono text-[10px] uppercase tracking-wider">
-                    Lineage
-                </p>
+            <ChartLegend title="Lineage" open={legendOpen ?? !compact} onOpenChange={onLegendOpenChange}>
                 <div className="flex items-center gap-2">
                     <span className="inline-block h-2 w-4 rounded-sm" style={{ background: `hsl(${PATERNAL_HUE}, 52%, 58%)`, opacity: 0.88 }} />
                     <span className="text-muted-foreground">Paternal</span>
@@ -762,11 +623,12 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
                     <span className="inline-block h-2 w-4 rounded-sm" style={{ background: `hsl(${MATERNAL_HUE}, 52%, 58%)`, opacity: 0.88 }} />
                     <span className="text-muted-foreground">Maternal</span>
                 </div>
-            </div>
+            </ChartLegend>
 
             {/* Hint */}
             <p className="absolute bottom-3 left-3 text-[10px] text-muted-foreground/50 pointer-events-none">
-                Scroll to zoom · drag to pan · click arc for options
+                <span className="pointer-coarse:hidden">Scroll to zoom · drag to pan · click arc for options</span>
+                <span className="hidden pointer-coarse:inline">Pinch to zoom · drag to pan · tap for options</span>
             </p>
 
             {/* Arc preview popover/sheet */}
@@ -774,8 +636,8 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
                 const { slot } = selectedArc;
                 const midA = arcMidAngle(selectedArc);
                 const offsetR = selectedArc.outerR + 16;
-                const screenX = cx + pan.x + offsetR * Math.cos(midA) * scale;
-                const screenY = cy + pan.y + FAN_OFFSET_Y + offsetR * Math.sin(midA) * scale;
+                const screenX = origin.x + pan.x + offsetR * Math.cos(midA) * scale;
+                const screenY = origin.y + pan.y + offsetR * Math.sin(midA) * scale;
                 const gNode = graphNodeMap.get(slot.id!);
                 return (
                     <PersonPreviewCard
@@ -790,7 +652,7 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
                         screenY={screenY}
                         containerWidth={dims.width}
                         containerHeight={dims.height}
-                        isMobile={isMobile}
+                        isMobile={compact}
                         onClose={() => setSelectedArc(null)}
                         onMakeFocal={handleMakeFocal}
                         onViewProfile={handleViewProfile}

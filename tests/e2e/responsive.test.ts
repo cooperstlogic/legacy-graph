@@ -5,8 +5,7 @@ import { test, expect, type Locator, type Page, type TestInfo } from '@playwrigh
 // tablet (820×1180) and mobile (390×844, isMobile, hasTouch).
 //
 // Every page must keep its controls on screen, and must not get stuck scrolled sideways
-// when a control takes focus. Pages that don't pass yet are marked test.fixme with the plan
-// step that fixes them; each step's PR removes its own fixme entries.
+// when a control takes focus.
 
 /** The plan's selector for interactive elements (docs/responsive-plan.md §2, "How to reproduce"). */
 const INTERACTIVE = 'button, a, input, select, textarea, [role=tab], [role=button], [role=combobox], [role=switch]';
@@ -44,12 +43,6 @@ function widthOf(testInfo: TestInfo): Width {
     const name = testInfo.project.name;
     if (name === 'mobile' || name === 'tablet') return name;
     return 'desktop';
-}
-
-/** Marks the test fixme at the widths that fail today, naming the plan step that fixes them. */
-function fixmeAt(testInfo: TestInfo, fixme: Partial<Record<Width, string>> | undefined) {
-    const step = fixme?.[widthOf(testInfo)];
-    test.fixme(step !== undefined, `Fails at ${widthOf(testInfo)} until ${step}`);
 }
 
 /** Interactive elements whose box lies partly outside the viewport horizontally, ignoring
@@ -199,9 +192,6 @@ interface RouteCase {
     /** Resolves once the page shows the seeded content (never a timeout). */
     ready: (page: Page) => Promise<void>;
     primary?: (page: Page) => Locator;
-    /** Widths that fail today, each with the last plan step the page needs before it passes
-     *  (docs/responsive-plan.md §4). That step's PR removes the entry. */
-    fixme?: Partial<Record<Width, string>>;
 }
 
 const focalPicker = (page: Page) => page.getByPlaceholder('Focal person…');
@@ -211,19 +201,15 @@ const STORY_PHOTO_COUNT = 6;
 const filmstripPhotos = (page: Page) =>
     page.locator(seed.storyPhotos.map(f => `img[alt="${f}"]`).join(', '));
 
-const GRAPH_FIXME = { mobile: 'plan step 6 (Graph and Map toolbar)' };
-
 const ROUTES: RouteCase[] = [
     {
         name: 'Graph (force)',
-        fixme: GRAPH_FIXME,
         path: () => '/',
         vizMode: 'force',
         ready: page => expect(focalPicker(page)).toHaveValue(seed.personName),
     },
     {
         name: 'Graph (fan chart)',
-        fixme: GRAPH_FIXME,
         path: () => '/',
         vizMode: 'fan',
         ready: async page => {
@@ -233,7 +219,6 @@ const ROUTES: RouteCase[] = [
     },
     {
         name: 'Graph (pedigree)',
-        fixme: GRAPH_FIXME,
         path: () => '/',
         vizMode: 'pedigree',
         ready: async page => {
@@ -243,7 +228,6 @@ const ROUTES: RouteCase[] = [
     },
     {
         name: 'Map',
-        fixme: { mobile: 'plan step 6 (Graph and Map toolbar)' },
         path: () => `/map?scope=focal&person=${seed.personId}`,
         ready: async page => {
             await expect(focalPicker(page)).toHaveValue(seed.personName);
@@ -400,9 +384,7 @@ test.describe('Responsive layout: app pages', () => {
     });
 
     for (const route of ROUTES) {
-        test(route.name, async ({ page }, testInfo) => {
-            fixmeAt(testInfo, route.fixme);
-
+        test(route.name, async ({ page }) => {
             await page.addInitScript(({ personId, vizMode }) => {
                 localStorage.setItem('legacy-graph-focal-v1', JSON.stringify({ state: { focalPersonId: personId }, version: 1 }));
                 if (vizMode) {
