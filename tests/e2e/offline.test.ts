@@ -187,6 +187,38 @@ test.describe('a person', () => {
         expect(event.assets).toHaveLength(1);
     });
 
+    test('a photo that could not be deleted does not turn up on another new event', async ({ page, request }) => {
+        const id = await makePerson(request);
+        const { assets: [filename] } = await (await request.put(`/api/people/${id}/media`, { multipart: { file: PNG } })).json() as { assets: string[] };
+        let fail = () => {};
+        const held = new Promise<void>((resolve) => { fail = resolve; });
+        await page.route(url => url.pathname.startsWith('/api/assets/'), async (route) => {
+            if (route.request().method() !== 'DELETE') return route.fallback();
+            await held;
+            return route.abort('connectionreset');
+        });
+        await page.goto(`/people/${id}`);
+        const editor = page.getByRole('dialog', { name: 'Add Event' });
+        const photos = editor.locator('img[src^="/assets/"]');
+        await button(page, 'Add Event').click();
+        await button(editor, 'Link existing').click();
+        const picker = page.getByRole('dialog').last();
+        await picker.locator(`img[src*="${filename}"]`).first().click();
+        await button(picker, 'Link 1 asset').click();
+        await expect(photos).toHaveCount(1);
+        await photos.click();
+        await page.getByTestId('lightbox-details').getByRole('button', { name: /^Delete asset/ }).click();
+        await button(page.getByRole('dialog').last(), 'Delete asset').click();
+        await expect(photos).toHaveCount(0);
+        await button(editor, 'Cancel').click();
+        await expect(editor).toHaveCount(0);
+        await button(page, 'Add Event').click();
+        await expect(editor).toBeVisible();
+        fail();
+        await expect(toastWith(page, 'Failed to delete asset')).toBeVisible();
+        await expect(photos).toHaveCount(0);
+    });
+
     test('a parent that could not be added can be added again', async ({ page, context, request }) => {
         const unique = `Zebulonia${Date.now()}`;
         const parent = await makePerson(request, { names: [{ first: unique, last: 'Parent', primary: true }] });
@@ -226,7 +258,7 @@ test('an upload to the gallery while offline keeps the files to send again', asy
     await upload.locator('input[type=file]').setInputFiles(PNG);
     await context.setOffline(true);
     await button(upload, /^Upload \(1 file\)$/).click();
-    await expect(page.locator('[data-sonner-toast]').first()).toBeVisible();
+    await expect(page.locator('[data-sonner-toast]').first()).toContainText("Can't reach the server");
     await expect(button(upload, /^Upload \(1 file\)$/)).toBeEnabled();
 });
 

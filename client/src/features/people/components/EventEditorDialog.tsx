@@ -247,9 +247,12 @@ export function EventEditorDialog({
     // The event the dialog shows now: an upload that settles after the dialog was closed or
     // switched to another event must not add its file to that event's form.
     const openEventIdRef = useRef<string | undefined>(undefined);
+    /** Another object each time the dialog opens: new events have no id to tell them apart. */
+    const openingRef = useRef({});
     const existingEventId = existingEvent?.id as string | undefined;
     useEffect(() => {
         openEventIdRef.current = isOpen ? existingEventId : undefined;
+        openingRef.current = {};
     }, [isOpen, existingEventId]);
     const deleteGalleryAsset = useDeleteGalleryAsset();
     const { isAdmin } = usePermissions();
@@ -883,7 +886,7 @@ export function EventEditorDialog({
                                 const next = idx >= 0 ? (visibleEventAssets[idx + 1] ?? visibleEventAssets[idx - 1] ?? null) : null;
                                 setDeleteAssetTarget(null);
                                 const position = eventAssets.indexOf(fn);
-                                const eventId = openEventIdRef.current;
+                                const opening = openingRef.current;
                                 setEventAssets(prev => prev.filter(a => a !== fn));
                                 if (lightboxFile === fn) setLightboxFile(next);
                                 deleteGalleryAsset.mutate(
@@ -891,7 +894,7 @@ export function EventEditorDialog({
                                     {
                                         onError: (error) => {
                                             // Still there: an Update must not take it off the event
-                                            if (openEventIdRef.current === eventId) {
+                                            if (openingRef.current === opening) {
                                                 setEventAssets(prev => prev.includes(fn) ? prev : [...prev.slice(0, position), fn, ...prev.slice(position)]);
                                             }
                                             toastFailure('Failed to delete asset.', error);

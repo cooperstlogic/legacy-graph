@@ -1,5 +1,5 @@
 // tests/api/Stories.test.ts
-import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { createServer } from '../../src/server';
 import supertest from 'supertest';
@@ -7,6 +7,7 @@ import git from 'isomorphic-git';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
+import { TransactionManager } from '../../src/core/TransactionManager';
 import { createFixtureDataDir } from '../fixtures/fixtureDataDir';
 
 // Own copy of the fixture data: test files run in parallel (see fixtureDataDir.ts)
@@ -139,6 +140,49 @@ describe('Stories API', () => {
             const { body: changed } = await request.put(`/api/stories/${id}`).send({ content: 'Changed' }).expect(200);
             const again = await request.post('/api/stories').send({ title: 'Test Repeat', content: 'One', create_key: KEY }).expect(200);
             expect(again.body).toEqual(changed);
+        });
+
+        describe('when writing the file fails', () => {
+            const { writeFile } = TransactionManager.prototype;
+            afterEach(() => { vi.restoreAllMocks(); });
+
+            /** The disk fills up: `kept` of the file reaches it. */
+            const fillDisk = (kept: (text: string) => string) =>
+                vi.spyOn(TransactionManager.prototype, 'writeFile').mockImplementationOnce(async (file, text) => {
+                    fs.writeFileSync(path.join(TEST_DATA_DIR, file), kept(text));
+                    throw Object.assign(new Error(`ENOSPC: no space left on device, write '${TEST_DATA_DIR}'`), { code: 'ENOSPC' });
+                });
+
+            it.each([
+                ['cut short', (text: string) => text.slice(0, -4)],
+                ['left empty', () => ''],
+            ])('leaves no file that is %s, and the next try makes the story', async (_how, kept) => {
+                fillDisk(kept);
+                const failed = await request.post('/api/stories').send({ title: 'Test Full', content: 'One two', create_key: KEY });
+                expect(failed.status).toBe(500);
+                expect(JSON.stringify(failed.body)).not.toContain(TEST_DATA_DIR);
+                expect(testFiles()).toEqual([]);
+                const { body } = await request.post('/api/stories').send({ title: 'Test Full', content: 'One two three', create_key: KEY }).expect(201);
+                expect(body.content).toBe('One two three');
+                expect(testFiles()).toHaveLength(1);
+            });
+
+            it('leaves nothing without a key either', async () => {
+                fillDisk((text) => text.slice(0, -4));
+                await request.post('/api/stories').send({ title: 'Test Full', content: 'One two' }).expect(500);
+                expect(testFiles()).toEqual([]);
+            });
+
+            it('leaves nothing when the file was written but the rest failed', async () => {
+                vi.spyOn(TransactionManager.prototype, 'writeFile').mockImplementationOnce(async function (this: TransactionManager, ...args) {
+                    await writeFile.apply(this, args);
+                    throw new Error('failed after the write');
+                });
+                await request.post('/api/stories').send({ title: 'Test Full', content: 'One', create_key: KEY }).expect(500);
+                expect(testFiles()).toEqual([]);
+                await request.post('/api/stories').send({ title: 'Test Full', content: 'One', create_key: KEY }).expect(201);
+                await request.post('/api/system/commit').send({}).expect(200);
+            });
         });
 
         it('makes one story for requests that arrive together', async () => {

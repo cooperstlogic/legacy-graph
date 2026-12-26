@@ -11,6 +11,12 @@ const discard = async (page: Page) => {
     await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard', exact: true }).click();
 };
 
+const pastePhoto = (page: Page) => editorOf(page).evaluate((element) => {
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0))], 'photo.png', { type: 'image/png' }));
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+});
+
 let word = '';
 let ids = new Set<string>();
 test.beforeEach(() => { word = `Lostanswer${Date.now()}`; ids = new Set(); });
@@ -77,11 +83,7 @@ test('is made once by a retry with nothing changed', async ({ page, request }) =
 
 test('is made once when a photo is what makes it', async ({ page, request }) => {
     const net = await lossy(page);
-    const paste = () => editorOf(page).evaluate((element) => {
-        const data = new DataTransfer();
-        data.items.add(new File([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0))], 'photo.png', { type: 'image/png' }));
-        element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-    });
+    const paste = () => pastePhoto(page);
     await page.goto('/stories/new');
     await page.getByPlaceholder('Story title…').fill(`${word} photo`);
     await editorOf(page).click();
@@ -177,10 +179,102 @@ test("someone else's change to it before the retry is not overwritten", async ({
     expect((await stories(request)).map(s => s.content.trim())).toEqual(['One']);
 });
 
+for (const status of [500, 503]) {
+    test(`is saved with the newest text when an earlier try reached the server but was answered ${status}`, async ({ page, request }) => {
+        let fail = true;
+        await page.route(url => url.pathname === '/api/stories', async (route) => {
+            if (!fail || route.request().method() !== 'POST') return route.fallback();
+            await route.fetch();
+            return route.fulfill({ status, json: { error: 'Try later' } });
+        });
+        await start(page);
+        await button(page, 'Create').click();
+        await expect(failed(page, 'Failed to save story')).toBeVisible();
+        fail = false;
+        await editorOf(page).click();
+        await page.keyboard.press('ControlOrMeta+End');
+        await page.keyboard.type('Newer ');
+        await button(page, 'Create').click();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        const made = await stories(request);
+        expect(made).toHaveLength(1);
+        expect(made[0].content).toContain('Newer');
+    });
+}
+
+test('what comes back from an earlier try nobody knows of is not taken for what was just sent', async ({ page, request }) => {
+    // Refused as far as the page can tell, yet made
+    let refuse = true;
+    await page.route(url => url.pathname === '/api/stories', async (route) => {
+        if (!refuse || route.request().method() !== 'POST') return route.fallback();
+        await route.fetch();
+        return route.fulfill({ status: 400, json: { error: 'Refused' } });
+    });
+    await start(page);
+    await button(page, 'Create').click();
+    await expect(failed(page, 'Failed to save story')).toBeVisible();
+    refuse = false;
+    await editorOf(page).click();
+    await page.keyboard.type('Newer ');
+    await button(page, 'Create').click();
+    await expect(page.getByRole('dialog', { name: 'Someone else changed this story' })).toBeVisible();
+    expect(await stories(request)).toHaveLength(1);
+});
+
+for (const what of ['typing', 'a photo'] as const) {
+    test(`${what} during a slow Discard does not bring the draft back`, async ({ page, request }) => {
+        await start(page);
+        await expect.poll(async () => (await stories(request)).length, { timeout: 10_000 }).toBe(1);
+        await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+        let answer = () => {};
+        const held = new Promise<void>((resolve) => { answer = resolve; });
+        let deleted = false;
+        await page.route(url => url.pathname.startsWith('/api/stories/created/'), async (route) => {
+            const response = await route.fetch();
+            deleted = true;
+            await held;
+            return route.fulfill({ response });
+        });
+        let writes = 0;
+        page.on('request', r => { if (['POST', 'PUT'].includes(r.method()) && new URL(r.url()).pathname.startsWith('/api/stories')) writes++; });
+        await discard(page);
+        await expect.poll(() => deleted).toBe(true);
+        await editorOf(page).click();
+        if (what === 'typing') await page.keyboard.type('Two ');
+        else await pastePhoto(page);
+        // Longer than auto-save waits
+        await page.waitForTimeout(4000);
+        expect(writes).toBe(0);
+        answer();
+        await page.waitForURL(/\/stories$/);
+        await expect(page.getByRole('heading', { name: 'Stories' })).toBeVisible();
+        expect(await stories(request)).toHaveLength(0);
+        await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Failed' })).toHaveCount(0);
+    });
+}
+
+test('what was typed during a Discard that then fails is saved', async ({ page, request }) => {
+    await start(page);
+    await expect.poll(async () => (await stories(request)).length, { timeout: 10_000 }).toBe(1);
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    await page.route(url => url.pathname.startsWith('/api/stories/created/'), async (route) => {
+        await held;
+        return route.fulfill({ status: 500, json: { error: 'Try later' } });
+    }, { times: 1 });
+    await discard(page);
+    await editorOf(page).click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('Two ');
+    answer();
+    await expect(failed(page, 'Failed to discard changes')).toBeVisible();
+    await expect.poll(async () => (await stories(request))[0]?.content, { timeout: 10_000 }).toContain('Two');
+});
+
 test('a creation refused for a reason needs no server to discard, and the next new story is another', async ({ page, request }) => {
     let refuse = true;
     await page.route(url => url.pathname === '/api/stories', route => refuse && route.request().method() === 'POST'
-        ? route.fulfill({ status: 500, json: { error: 'disk full' } }) : route.fallback());
+        ? route.fulfill({ status: 400, json: { error: 'Invalid story data' } }) : route.fallback());
     await page.route(url => url.pathname.startsWith('/api/stories/created/'), route => route.abort('connectionreset'));
     await start(page);
     await button(page, 'Create').click();

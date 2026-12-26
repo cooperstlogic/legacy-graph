@@ -90,8 +90,9 @@ export const storiesApi = {
 
     getStory: (id: string) => apiFetch<FullStory>(`/stories/${id}`),
 
-    /** Returns the story made with `createKey` before, as it is now, if there is one. */
-    createStory: async (data: CreateStoryInput, createKey: string): Promise<FullStory> => {
+    /** Returns the story made with `createKey` before, as it is now, if there is one: then
+     *  `madeBefore`, and it need not be what `data` says. */
+    createStory: async (data: CreateStoryInput, createKey: string): Promise<{ story: FullStory; madeBefore: boolean }> => {
         const response = await fetch('/api/stories', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -100,7 +101,7 @@ export const storiesApi = {
         if (!response.ok) await throwApiError(response);
         const story: FullStory = await response.json();
         noteWriteFromResponse('story', story.id, response);
-        return story;
+        return { story, madeBefore: response.status === 200 };
     },
 
     /** PUT with If-Match: `baseVersion` is the version the change was made from (§5.5). */

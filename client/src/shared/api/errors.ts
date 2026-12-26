@@ -17,10 +17,10 @@ export class ApiError extends Error {
     }
 }
 
-/** Whether a failed write can have been done all the same: no answer came, or only one from
- *  something in front of the server (502, 504 and above) that got none. */
+/** Whether a failed write can have been done all the same: no answer came, or one that says only
+ *  that something went wrong (5xx), from the server or from something in front of it. */
 export function mayHaveArrived(error: unknown): boolean {
-    return !(error instanceof ApiError) || error.status === 502 || error.status >= 504;
+    return !(error instanceof ApiError) || error.status >= 500;
 }
 
 /** Why a request failed, for a message. A browser's own text for one that met no server

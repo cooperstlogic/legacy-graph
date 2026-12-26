@@ -4,6 +4,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import matter from 'gray-matter';
+import { ZodError } from 'zod';
 import { saveUpload } from '../saveUpload';
 import { remark } from 'remark';
 import { visit } from 'unist-util-visit';
@@ -386,8 +387,15 @@ export async function storiesRoutes(server: FastifyInstance) {
 
         const create = async () => {
             setOperationHint({ kind: 'create_story', subject: String(metadata.title), target: id });
-            const story = await editCoordinator.runExclusive(storyKey(id), () =>
-                writeStory(id, filePath, metadata, content, requestUsername(request)));
+            const story = await editCoordinator.runExclusive(storyKey(id), async () => {
+                try {
+                    return await writeStory(id, filePath, metadata, content, requestUsername(request));
+                } catch (error) {
+                    // A full disk can leave part of the file. The id is new, so it is nobody else's
+                    if (!(error instanceof ZodError)) await txManager.deleteFile(storyKey(id), `story ${id}`).catch(() => {});
+                    throw error;
+                }
+            });
             setVersionHeaders(reply, story._version);
             return reply.status(201).send(story);
         };
@@ -403,7 +411,11 @@ export async function storiesRoutes(server: FastifyInstance) {
                 return reply.status(200).send(parseStory(existingId, file.content, file.version));
             });
         } catch (error: unknown) {
-            return reply.status(400).send({ error: 'Invalid story data', code: 'VALIDATION_ERROR', details: error instanceof Error ? error.message : String(error) });
+            if (error instanceof ZodError) {
+                return reply.status(400).send({ error: 'Invalid story data', code: 'VALIDATION_ERROR', details: error.message });
+            }
+            request.log.error({ err: error }, 'Creating a story failed');
+            return reply.status(500).send({ error: 'The story could not be written', code: 'WRITE_FAILED' });
         }
     });
 

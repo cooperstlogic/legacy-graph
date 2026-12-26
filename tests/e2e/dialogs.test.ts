@@ -1097,6 +1097,67 @@ test.describe('story editor', () => {
         await expect(page.getByText('Never saved')).toHaveCount(0);
     });
 
+    test('what is typed during a slow Discard is discarded too', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        const editor = page.locator('[contenteditable="true"]');
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await editor.click();
+        await page.keyboard.type('Mine ');
+        await expect.poll(() => server.puts.length, { timeout: 8000 }).toBe(1);
+        await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+        let answer = () => {};
+        server.holdPut = new Promise<void>((resolve) => { answer = resolve; });
+        await discard(page);
+        await editor.click();
+        await page.keyboard.type('More ');
+        // Longer than auto-save waits
+        await page.waitForTimeout(4000);
+        // Typed so late that the editor has not reported it when the answer comes
+        await page.keyboard.type('Late ');
+        answer();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        await page.waitForTimeout(500);
+        await expect(page.getByText('Old text', { exact: true })).toBeVisible();
+        await button(page, 'Edit Story').click();
+        await expect(editor).toHaveText('Old text');
+        expect(server.puts.map(put => put.trim())).toEqual([expect.stringContaining('Mine'), 'Old text']);
+    });
+
+    test('deleting a story while something typed is unsaved says only that, and going back does not show it', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        let answer = () => {};
+        const held = new Promise<void>((resolve) => { answer = resolve; });
+        let puts = 0;
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}`, async (route) => {
+            if (route.request().method() === 'PUT') puts++;
+            if (route.request().method() !== 'DELETE') return route.fallback();
+            server.deleted = true;
+            await held;
+            return route.fulfill({ status: 204 });
+        });
+        await page.goto('/stories');
+        await page.getByText('In the list', { exact: true }).click();
+        await button(page, 'Edit Story').click();
+        await page.locator('[contenteditable="true"]').click();
+        await page.keyboard.type('Mine ');
+        await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
+        await button(topBar(page), 'Delete').click();
+        await button(page.getByRole('dialog'), /^Delete/).click();
+        await expect.poll(() => server.deleted).toBe(true);
+        // Longer than auto-save waits
+        await page.waitForTimeout(4000);
+        expect(puts).toBe(0);
+        answer();
+        await page.waitForURL(/\/stories$/);
+        await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Story deleted' })).toBeVisible();
+        await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Failed' })).toHaveCount(0);
+        await page.goBack();
+        await expect(page.getByRole('heading', { name: 'Story not found' })).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByText('Old text')).toHaveCount(0);
+    });
+
     test('typing after a mention in a saved story keeps it whole, wherever it is', async ({ page }) => {
         await fakeApi(page);
         const [first, second] = RELATIVES;
@@ -1108,7 +1169,13 @@ test.describe('story editor', () => {
             const line = editor.locator('p').nth(n);
             // The end of the mention itself, not of the paragraph's empty space
             await line.locator('[data-mention-id]').click();
-            await line.evaluate((e) => { window.getSelection()!.selectAllChildren(e); window.getSelection()!.collapseToEnd(); });
+            await line.evaluate(async (e) => {
+                // 20 ms after it gets the focus, the editor puts its own cursor back over one it
+                // hasn't been told of yet: only a script is that quick, so let that pass first
+                await new Promise((resolve) => { setTimeout(resolve, 50); });
+                window.getSelection()!.selectAllChildren(e);
+                window.getSelection()!.collapseToEnd();
+            });
             await page.keyboard.type('went');
         }
         await button(page, 'Save').click();

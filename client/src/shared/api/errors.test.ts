@@ -16,7 +16,7 @@ describe('failureReason', () => {
 describe('mayHaveArrived', () => {
     it('is true only when the server itself gave no answer', () => {
         expect(mayHaveArrived(new TypeError('Failed to fetch'))).toBe(true);
-        for (const status of [502, 504, 524]) expect(mayHaveArrived(new ApiError(status, '', undefined)), `${status}`).toBe(true);
-        for (const status of [400, 404, 409, 413, 500, 503]) expect(mayHaveArrived(new ApiError(status, '', {})), `${status}`).toBe(false);
+        for (const status of [500, 502, 503, 504, 524]) expect(mayHaveArrived(new ApiError(status, '', undefined)), `${status}`).toBe(true);
+        for (const status of [400, 401, 403, 404, 409, 413, 429]) expect(mayHaveArrived(new ApiError(status, '', {})), `${status}`).toBe(false);
     });
 });
