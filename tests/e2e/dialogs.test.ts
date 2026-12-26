@@ -899,8 +899,8 @@ test.describe('story editor', () => {
 
     /** A story kept as the server keeps it: a version per write, and a conflict for an old one. */
     async function storyServer(page: Page, content: string) {
-        const server = { content, title: 'The mill story', date: '1901' as string | null, version: 1, fail: false, puts: [] as string[], hold: null as Promise<void> | null, holdPut: null as Promise<void> | null, deleted: false };
-        const story = () => ({ ...STORY, content: server.content, _version: `v${server.version}`, metadata: { ...STORY.metadata, title: server.title, date: server.date ?? undefined, assets: [] } });
+        const server = { content, title: 'The mill story', date: '1901' as string | null, version: 1, fail: false, loseAnswer: false, puts: [] as string[], hold: null as Promise<void> | null, holdPut: null as Promise<void> | null, deleted: false, assets: [] as string[] };
+        const story = () => ({ ...STORY, content: server.content, _version: `v${server.version}`, metadata: { ...STORY.metadata, title: server.title, date: server.date ?? undefined, assets: server.assets } });
         await page.route(url => url.pathname === `/api/stories/${STORY.id}`, async (route) => {
             const request = route.request();
             if (server.deleted) return route.fulfill({ status: 404, json: { error: 'Story not found' } });
@@ -918,10 +918,12 @@ test.describe('story editor', () => {
             const data = request.postDataJSON();
             server.puts.push(data.content);
             server.content = data.content;
-            server.title = data.title;
+            if (data.title !== undefined) server.title = data.title;
             // As the real server: null removes it, left out keeps it
             if (data.date !== undefined) server.date = data.date;
             server.version++;
+            // Written, but the connection breaks before the answer
+            if (server.loseAnswer) return route.abort('connectionreset');
             return route.fulfill({ json: story(), headers: { ETag: `"v${server.version}"`, 'X-Previous-Version': `"${previous}"` } });
         });
         await page.route(url => url.pathname === '/api/stories', route => route.fulfill({ json: {
@@ -1528,6 +1530,89 @@ test.describe('story editor', () => {
             await expect(page.getByText('Their text')).toBeVisible();
         });
     }
+
+    test('a save whose answer is lost is not taken for someone else\'s change', async ({ page }) => {
+        await fakeApi(page);
+        const server = await storyServer(page, 'Old text');
+        await page.clock.install();
+        const editor = page.locator('[contenteditable="true"]');
+        const toasts = page.locator('[data-sonner-toast]');
+        const conflict = page.getByRole('dialog', { name: 'Someone else changed this story' });
+        const lostSave = async (typed: string) => {
+            server.loseAnswer = true;
+            await page.keyboard.type(typed);
+            await status(page, 'Unsaved');
+            await page.clock.fastForward('00:04');
+            await expect.poll(() => server.content).toContain(typed);
+            await expect(toasts.filter({ hasText: 'Failed to save story' }).first()).toBeVisible();
+            server.loseAnswer = false;
+        };
+        const start = async () => {
+            Object.assign(server, { content: 'Old text', title: 'The mill story' });
+            await page.goto(`/stories/${STORY.id}?mode=edit`);
+            await expect(editor).toHaveText('Old text');
+            await editor.click();
+            await lostSave('One');
+        };
+
+        // The next save goes through, and Discard still goes back to the start
+        await start();
+        await page.keyboard.type('Two');
+        await status(page, 'Unsaved');
+        await page.clock.fastForward('00:04');
+        await expect.poll(() => server.content).toContain('Two');
+        await status(page, 'Saved');
+        await expect(conflict).toHaveCount(0);
+        await discard(page);
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        await expect.poll(() => server.content.trim()).toBe('Old text');
+
+        // Discard straight after it
+        await start();
+        await discard(page);
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        await expect.poll(() => server.content.trim()).toBe('Old text');
+        await expect(toasts.filter({ hasText: 'Not reverted' })).toHaveCount(0);
+
+        // A save after it that never arrived changes nothing about that
+        await start();
+        server.fail = true;
+        await page.keyboard.type('Two');
+        await status(page, 'Unsaved');
+        await page.clock.fastForward('00:04');
+        await expect(toasts.filter({ hasText: 'Failed to save story' }).first()).toBeVisible();
+        server.fail = false;
+        await button(page, 'Save').click();
+        await expect(button(page, 'Edit Story')).toBeVisible();
+        expect(server.content).toContain('Two');
+
+        // Removing a photo takes it out of the text too, in a save of its own
+        const other = 'photo-2.jpg';
+        server.assets = [other];
+        await page.route(url => url.pathname === `/api/stories/${STORY.id}/media/${other}`, (route) => {
+            const previous = `v${server.version}`;
+            server.version++;
+            server.assets = [];
+            return route.fulfill({ json: { fileDeleted: false }, headers: { ETag: `"v${server.version}"`, 'X-Previous-Version': `"${previous}"` } });
+        });
+        Object.assign(server, { content: `![](/assets/${other})\n\nOld text`, title: 'The mill story' });
+        await page.goto(`/stories/${STORY.id}?mode=edit`);
+        await expect(editor).toContainText('Old text');
+        await editor.getByText('Old text').click();
+        await lostSave('One');
+        await page.getByRole('button', { name: 'Remove photo' }).click();
+        await button(page.getByRole('dialog', { name: 'Remove photo?' }), 'Remove from story').click();
+        await expect.poll(() => server.content).not.toContain(other);
+        expect(server.content).toContain('One');
+        await expect(toasts.filter({ hasText: 'changed' })).toHaveCount(0);
+
+        // Someone else's change on top of it is still theirs
+        await start();
+        byOther(server, 'Their text');
+        await button(page, 'Save').click();
+        await expect(conflict).toBeVisible();
+        expect(server.content).toBe('Their text');
+    });
 
     test('Discard puts a date back as it was written', async ({ page }) => {
         await fakeApi(page);

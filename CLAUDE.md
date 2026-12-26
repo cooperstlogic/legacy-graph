@@ -130,7 +130,8 @@ client/src/
                  PersonTimeline, NotebookPane, PersonHistoryTab)
     search/      SearchPage, CommandPalette
     settings/    SettingsPage, BatchGeocodePanel, geocodeStore
-    stories/     StoriesListPage, StoryDetailPage
+    stories/     StoriesListPage, StoryDetailPage, storyText (is a copy
+                 of a story the user's own save?)
   shared/        Cross-feature primitives (no feature dependencies).
     api/         client, hooks, people/stories type modules
     components/  Reusable components: PersonChip, PersonHoverCard,

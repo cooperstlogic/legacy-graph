@@ -33,29 +33,7 @@ import type { Place } from '@/shared/api/people';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
 import { PlaceSearchCombobox as PlaceSearchComboboxBase } from '@/shared/components/PlaceSearchCombobox';
 import { PageShell, type PageAction } from '@/shared/components/layout/PageShell';
-
-// ── Types ───────────────────────────────────────────────────────────────────
-
-interface FrontmatterState {
-    title: string;
-    date: string;
-    place: Place | undefined;
-    isPrivate: boolean;
-}
-
-/** Whether everything the editor writes is the same in both (their photos can differ). */
-function sameText(a: FullStory, b: FullStory): boolean {
-    return a.content.trim() === b.content.trim() && JSON.stringify(frontmatterOf(a)) === JSON.stringify(frontmatterOf(b));
-}
-
-function frontmatterOf({ metadata }: FullStory): FrontmatterState {
-    return {
-        title: metadata.title ?? '',
-        date: metadata.date ?? '',
-        place: metadata.place,
-        isPrivate: metadata.private ?? false,
-    };
-}
+import { frontmatterOf, isSaveOf, sameText, type FrontmatterState } from './storyText';
 
 /** The date and place as a save sends them: null removes one from the story. A date that can't be
  *  read is left out, so the story keeps it. */
@@ -168,7 +146,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                 setContent(cleaned);
                 setIsDirty(true);
                 setEditorResetKey((k) => k + 1);
-                savedText(await updateStory.mutateAsync({ id, data: { content: cleaned }, baseVersion: baseFor(id) }));
+                await saveText(id, { content: cleaned });
             }
             toast.success(storyMediaToast(permanent, result));
         } catch (error) {
@@ -244,22 +222,37 @@ export function StoryDetailPage({ id }: { id: string }) {
     /** The user chose to overwrite someone else's text, and no save has done so yet. Not told by the
      *  version: adding or removing a photo moves that on, and the text is still theirs. */
     const overwritePendingRef = useRef(false);
+    /** Saves that failed since the last one that didn't. One can have reached the server all the
+     *  same, with only its answer lost: the story's text is then the user's own. */
+    const failedSavesRef = useRef<UpdateStoryInput[]>([]);
     const savedText = (saved: FullStory) => {
         ownCopyRef.current = saved;
         overwritePendingRef.current = false;
+        failedSavesRef.current = [];
     };
-    /** Saves the editor's text. A conflict in which everything a save writes is still as this session
-     *  left it is only a photo of the user's own, whose upload's answer never came: nobody's change
-     *  would be lost, so it is sent again. Not once `signal` says the session was discarded. */
+    /** Saves the editor's text. A conflict in which everything a save writes is as this session left
+     *  it is only the user's own write, whose answer never came: a photo, or an earlier save. Nobody's
+     *  change would be lost, so it is sent again. Not once `signal` says the session was discarded. */
     const saveText = async (targetId: string, data: UpdateStoryInput, signal?: AbortSignal, baseVersion: BaseVersion = baseFor(targetId)) => {
+        const send = async (base: BaseVersion) => {
+            try {
+                savedText(await updateStory.mutateAsync({ id: targetId, data, baseVersion: base }));
+            } catch (error) {
+                // A conflict says that nothing was written
+                if (!conflictOf(error)) failedSavesRef.current.push(data);
+                throw error;
+            }
+        };
         try {
-            savedText(await updateStory.mutateAsync({ id: targetId, data, baseVersion }));
+            await send(baseVersion);
         } catch (error) {
             const current = conflictOf<FullStory>(error)?.current;
             const ownCopy = ownCopyRef.current;
-            if (signal?.aborted || !current || !ownCopy || !sameText(current, ownCopy)) throw error;
+            if (signal?.aborted || !current || !ownCopy) throw error;
+            if (!sameText(current, ownCopy) && !failedSavesRef.current.some((sent) => isSaveOf(current, sent, ownCopy))) throw error;
+            savedText(current);
             editBase.reset(current._version);
-            savedText(await updateStory.mutateAsync({ id: targetId, data, baseVersion: baseFor(targetId) }));
+            await send(baseFor(targetId));
         }
     };
     /** What an edit session starts from: the base version of its saves, and what Discard goes back to. */
