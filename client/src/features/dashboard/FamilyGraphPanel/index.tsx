@@ -1060,7 +1060,7 @@ export function FamilyGraphPanel() {
     };
     const handlePointerUp = (e: React.PointerEvent) => {
         const press = pressRef.current;
-        if (!clickedNodeRef.current || touchesRef.current.multiple) return;
+        if (e.button !== 0 || !clickedNodeRef.current || touchesRef.current.multiple) return;
         if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > CLICK_DISTANCE) return;
         press.closed = true;
         closePreview();

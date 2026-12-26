@@ -941,8 +941,9 @@ export function PersonDetailPage({ id }: { id: string }) {
                             <CardPhotoActions openLabel={isDoc ? 'View document' : 'View full size'} onOpen={() => setLightboxAsset(asset)} actions={actions} />
                         </div>
                         {actions.length > 0 && (
-                            <div className="flex items-center gap-1 mouse:hidden">
-                                <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{assetDisplayName}</p>
+                            <div className="flex items-center justify-end gap-1 mouse:hidden">
+                                {/* A document's tile already shows its name */}
+                                {isImage && <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{assetDisplayName}</p>}
                                 <CardMenu subject={assetDisplayName} actions={actions} />
                             </div>
                         )}

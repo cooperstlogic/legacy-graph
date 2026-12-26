@@ -709,6 +709,11 @@ test('force: with a preview open, a drag and the wheel move the graph and the pr
     const { k } = await forceStill(page);
     expect((await previewAt(page)).x - before.x).toBeCloseTo(100 * (k / start.k - 1), -0.7);
 
+    // The other mouse buttons leave it open
+    await page.mouse.click(at.x - 300, at.y + 200, { button: 'right' });
+    await page.waitForTimeout(200);
+    await expect(preview(page)).toBeVisible();
+
     // A click closes it, also one on a person, which opens no other preview
     const person = { x: at.x + moved.x + 100 * (k / start.k - 1), y: at.y + moved.y };
     await page.mouse.click(person.x, person.y);
