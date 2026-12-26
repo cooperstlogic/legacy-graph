@@ -158,6 +158,100 @@ test.describe('Touch', () => {
         }
     }
 
+    for (const { name, open, subject } of CARDS) {
+        test(`${name}: a tap outside the open menu only closes it`, async ({ page }) => {
+            await fakePages(page);
+            await open(page);
+            const menu = button(page, `Actions for ${subject}`);
+            for (const ms of [0, 80, 250]) {
+                await menu.tap();
+                await expect(page.getByRole('menu')).toBeVisible();
+                const url = page.url();
+                await press(page, page.locator(`img[src="/assets/${PHOTO}"]`).first(), ms);
+                await expect(page.getByRole('menu')).toHaveCount(0);
+                await page.waitForTimeout(300);
+                expect(page.url(), `${ms} ms`).toBe(url);
+                await expect(page.getByTestId('lightbox-details')).toHaveCount(0);
+            }
+            // The next tap counts again, also right after a menu was closed
+            await menu.tap();
+            await press(page, page.locator(`img[src="/assets/${PHOTO}"]`).first(), 0);
+            await expect(page.getByRole('menu')).toHaveCount(0);
+            await menu.tap();
+            await expect(page.getByRole('menu')).toBeVisible();
+        });
+    }
+
+    for (const role of ['admin', 'viewer', 'guest'] as const) {
+        test(`pencils and chevrons for ${role}: only where there is something to edit`, async ({ page }) => {
+            await fakePages(page, role);
+            const pencils = page.locator('.lucide-pencil').filter({ visible: true });
+            await gotoPerson(page, 'Profile');
+            await expect(page.getByTitle('Click to edit name')).toBeVisible();
+            await (role === 'admin' ? expect(pencils.first()).toBeVisible() : expect(pencils).toHaveCount(0));
+            await gotoPerson(page, 'Timeline');
+            const event = page.getByRole('button', { name: /Occupation/ });
+            await expect(event).toBeVisible();
+            await expect(event.locator('.lucide-chevron-right')).toHaveCount(role === 'admin' ? 1 : 0);
+            await gotoPerson(page, 'Media');
+            await openTile(page, OTHER_PHOTO, 'View full size');
+            await expect(page.getByTestId('lightbox-details')).toBeVisible();
+            await expect(page.getByTestId('lightbox-details').locator('.lucide-pencil')).toHaveCount(role === 'admin' ? 3 : 0);
+        });
+    }
+
+    test('a phone turned sideways: the navigation shows every page, and the open one', async ({ page }) => {
+        await fakePages(page);
+        const nav = page.getByRole('navigation', { name: 'Main' });
+        const inView = (name: string) => nav.getByRole('link', { name }).evaluate((e) => {
+            const b = e.getBoundingClientRect(), list = e.parentElement!.getBoundingClientRect();
+            return b.top >= list.top - 1 && b.bottom <= list.bottom + 1;
+        });
+        await page.setViewportSize({ width: 844, height: 390 });
+        await page.goto('/');
+        for (const name of ['Graph', 'Map', 'People', 'Stories', 'Assets']) await expect.poll(() => inView(name), name).toBe(true);
+        // Shorter still, under a browser's bars: the open page's item is scrolled to
+        await page.setViewportSize({ width: 844, height: 290 });
+        await page.goto('/assets');
+        await expect.poll(() => inView('Assets')).toBe(true);
+        await nav.getByRole('link', { name: 'Map' }).tap();
+        await expect(page).toHaveURL(/\/map/);
+        await expect.poll(() => inView('Map')).toBe(true);
+    });
+
+    test("a date that can't be read: Save says so", async ({ page }) => {
+        await fakePages(page);
+        const says = page.getByText("This date can't be read", { exact: false });
+        await openEvent(page);
+        const date = dialog(page).getByPlaceholder('e.g. 15 Jun 1920 or 1920 or abt 1920');
+        await date.fill('sometime 19');
+        await still(page);
+        await button(dialog(page), 'Update').tap({ force: true });
+        await expect(says).toBeVisible();
+        await expect(dialog(page)).toBeVisible();
+        await page.goto('/assets');
+        await openTile(page, PHOTO, 'View details');
+        await page.getByTestId('lightbox-details').getByRole('button').filter({ has: page.locator('.lucide-pencil') }).nth(1).tap();
+        await page.getByPlaceholder('e.g. Jun 1950').fill('sometime 19');
+        await still(page);
+        await button(page.getByTestId('lightbox-details'), 'Save').tap({ force: true });
+        await expect(says).toBeVisible();
+    });
+
+    test("the map drawer's person is in line with the icon", async ({ page }) => {
+        await fakePages(page);
+        await page.goto('/map?event=event-3');
+        const link = page.getByRole('link', { name: 'Person Number3' });
+        await expect(link).toBeVisible();
+        await still(page);
+        const off = await link.evaluate((e) => {
+            const range = document.createRange(); range.selectNodeContents(e);
+            const mid = (b: DOMRect) => b.top + b.height / 2;
+            return Math.abs(mid(range.getBoundingClientRect()) - mid(e.previousElementSibling!.getBoundingClientRect()));
+        });
+        expect(off).toBeLessThan(2);
+    });
+
     test("the story editor's photos: set cover and remove from the menu", async ({ page }) => {
         await fakePages(page);
         let assets = STORY.metadata.assets;

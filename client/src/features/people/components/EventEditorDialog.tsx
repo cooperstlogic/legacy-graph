@@ -5,7 +5,7 @@ import { useSavePerson } from '../useSavePerson';
 import type { Place } from '@/shared/api/people';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { yearOf } from '@/shared/lib/dates';
-import { SmartDateInput, parseToISO } from '@/shared/components/SmartDateInput';
+import { SmartDateInput, dateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
 import type { PersonChipData } from '@/features/assets/components/AssetSearchBar';
 import { AssetLightbox } from '@/features/assets/components/AssetLightbox';
@@ -791,10 +791,8 @@ export function EventEditorDialog({
                     <Button
                         onClick={handleSave}
                         size="sm"
-                        disabled={savingPerson || uploading || (!!date.trim() && parseToISO(date) === null)}
-                        title={uploading
-                            ? 'Wait for the upload to finish'
-                            : !!date.trim() && parseToISO(date) === null ? 'Fix the date before saving' : undefined}
+                        disabled={savingPerson}
+                        disabledReason={uploading ? 'Wait for the upload to finish' : dateProblem(date)}
                     >
                         {savingPerson ? 'Saving…' : isEdit ? 'Update' : 'Add Event'}
                     </Button>

@@ -17,6 +17,8 @@
    visible. Sizes follow the main pointer (`pointer-coarse:`, and the base rules at the end). */
 @custom-variant touch (@media ((hover: none) or (any-pointer: coarse))); /* "or": Tailwind stops at a comma */
 @custom-variant mouse (@media (hover: hover) and (not (any-pointer: coarse)));
+/* A phone turned sideways: too low for the navigation rail's usual spacing at touch sizes */
+@custom-variant short-touch (@media (pointer: coarse) and (max-height: 500px));
 
 /* Something a mouse reveals by hovering over its `group`, and the keyboard by focusing it or
    something in the group. Always visible where the screen can be touched. */

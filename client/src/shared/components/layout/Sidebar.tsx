@@ -29,16 +29,16 @@ export function Sidebar({ labelled, collapsible }: {
             )}
         >
             <TooltipProvider delayDuration={0}>
-                <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-4">
+                <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-4 short-touch:gap-0 short-touch:py-1">
                     <NavLinks form={form} />
                 </div>
 
-                <div className="flex flex-col gap-1 border-t border-border px-2 py-3">
+                <div className="flex flex-col gap-1 border-t border-border px-2 py-3 short-touch:gap-0 short-touch:py-0">
                     <NavFooterItems form={form} onSearch={() => setSearchOpen(true)} />
                 </div>
 
                 <div className={cn(
-                    'flex gap-1 border-t border-border px-2 py-2',
+                    'flex gap-1 border-t border-border px-2 py-2 short-touch:py-0',
                     labelled ? 'items-center justify-between' : 'flex-col items-center',
                 )}>
                     <NavStatus form={form} />

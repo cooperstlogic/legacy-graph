@@ -11,6 +11,23 @@ export interface MenuAction {
     destructive?: boolean;
 }
 
+/** A menu closes when a finger goes down outside it, and the page works again before that finger
+ *  is lifted: without this, the tap that closes the menu is also one on what is under it. */
+function skipThisTapsClick() {
+    const done = () => {
+        window.removeEventListener('click', skip, true);
+        window.removeEventListener('pointerdown', done, true);
+        window.removeEventListener('pointercancel', done, true);
+        window.removeEventListener('keydown', done, true);
+    };
+    const skip = (event: Event) => { event.preventDefault(); event.stopPropagation(); done(); };
+    window.addEventListener('click', skip, true);
+    // Another tap, a scroll or a key: this one ended without a click
+    window.addEventListener('pointerdown', done, true);
+    window.addEventListener('pointercancel', done, true);
+    window.addEventListener('keydown', done, true);
+}
+
 /** A "⋯" button with a menu of actions; `name` is its accessible name. */
 export function ActionMenu({ actions, name, ...button }: { actions: MenuAction[]; name: string } & Omit<ComponentProps<typeof Button>, 'name'>) {
     // A menu item's action runs once the menu has closed and given focus back to its button, so
@@ -29,6 +46,7 @@ export function ActionMenu({ actions, name, ...button }: { actions: MenuAction[]
             <DropdownMenuContent
                 align="end"
                 onClick={stop}
+                onPointerDownOutside={(event) => { if (event.detail.originalEvent.pointerType !== 'mouse') skipThisTapsClick(); }}
                 onCloseAutoFocus={() => {
                     const run = pending.current;
                     pending.current = null;

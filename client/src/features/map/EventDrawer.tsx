@@ -118,7 +118,7 @@ export function EventDrawer({ events, active, onSelect, onBack, onClose }: Props
                             </div>
                             <div className="flex items-center gap-2">
                                 <User className="h-4 w-4 text-muted-foreground" />
-                                <Link to="/people/$id" params={{ id: detail.person_id }} className="text-primary hover:underline">
+                                <Link to="/people/$id" params={{ id: detail.person_id }} className="inline-flex items-center text-primary hover:underline">
                                     {detail.person_name}
                                 </Link>
                             </div>

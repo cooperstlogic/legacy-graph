@@ -7,7 +7,7 @@ import { PersonChip } from '@/shared/components/PersonChip';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { yearOf } from '@/shared/lib/dates';
 import { CreatePersonDialog } from '@/features/people/components/CreatePersonDialog';
-import { SmartDateInput, parseToISO } from '@/shared/components/SmartDateInput';
+import { SmartDateInput, dateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import {
     Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '@/shared/ui/dialog';
@@ -606,8 +606,8 @@ export function RelationshipEditorDialog({
                                 <Button
                                     onClick={handleAddSpouse}
                                     size="sm"
-                                    disabled={isSaving || !newSpouseId || (!!newSpouseDate.trim() && parseToISO(newSpouseDate) === null)}
-                                    title={!!newSpouseDate.trim() && parseToISO(newSpouseDate) === null ? 'Fix the date before saving' : undefined}
+                                    disabled={isSaving || !newSpouseId}
+                                    disabledReason={dateProblem(newSpouseDate)}
                                 >
                                     {isSaving ? 'Saving…' : 'Add Spouse'}
                                 </Button>

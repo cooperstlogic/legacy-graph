@@ -251,3 +251,19 @@
     max-height: clamp(4rem, 50dvh - 10rem, 420px);
   }
 }
+
+/* ── A link's buttons (open, edit, remove; confirm) on a touch screen ─────────── */
+
+@media (pointer: coarse) {
+  .milkdown-crepe-wrapper .milkdown :is(.milkdown-link-preview, .milkdown-link-edit) .milkdown-icon.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .milkdown-crepe-wrapper .milkdown .milkdown-link-preview > .link-preview {
+    height: auto;
+  }
+}

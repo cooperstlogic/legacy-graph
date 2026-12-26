@@ -66,6 +66,10 @@ export function parseToISO(input: string): string | null {
     return null;
 }
 
+/** Why a date typed in keeps its form from being saved; empty when it can be read. */
+export const dateProblem = (input: string) =>
+    input.trim() && parseToISO(input) === null ? "This date can't be read. Write it like 15 Jun 1920, Jun 1920, 1920 or abt 1920." : '';
+
 interface SmartDateInputProps {
     value: string;
     onChange: (displayDate: string, isoDate: string | null) => void;

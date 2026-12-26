@@ -675,7 +675,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                         >
                             {/* Not a heading: the name is the page's h1, in the top bar */}
                             <span className="text-xl font-bold tracking-tight">{displayName}</span>
-                            <Pencil className="h-3.5 w-3.5 text-muted-foreground reveal-on-hover" />
+                            {canEdit && <Pencil className="h-3.5 w-3.5 text-muted-foreground reveal-on-hover" />}
                         </button>
                     )}
                     {person.names?.length > 1 && !editingName && (
@@ -720,7 +720,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                             title="Click to edit sex"
                         >
                             <Badge variant="outline" className="text-xs px-1.5">{SEX_LABELS[person.sex ?? 'U']}</Badge>
-                            <Pencil className="h-3 w-3 text-muted-foreground reveal-on-hover" />
+                            {canEdit && <Pencil className="h-3 w-3 text-muted-foreground reveal-on-hover" />}
                         </button>
                     )}
                     {(canEdit || person.private) && (
@@ -750,7 +750,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                     >
                         <Sunrise className="h-4 w-4 shrink-0" />
                         <span>b. {birthDate}</span>
-                        <Pencil className="h-3 w-3 reveal-on-hover" />
+                        {canEdit && <Pencil className="h-3 w-3 reveal-on-hover" />}
                     </button>
                 ) : canEdit && (
                     <button
@@ -772,7 +772,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                     >
                         <Sunset className="h-4 w-4 shrink-0" />
                         <span>d. {deathDate}</span>
-                        <Pencil className="h-3 w-3 reveal-on-hover" />
+                        {canEdit && <Pencil className="h-3 w-3 reveal-on-hover" />}
                     </button>
                 ) : canEdit && (
                     <button

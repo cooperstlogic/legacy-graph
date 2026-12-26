@@ -29,7 +29,7 @@ const inFront = async (page: Page) => {
 async function smallTargets(scope: Locator): Promise<string[]> {
     return scope.evaluate(async (root) => {
         const NEEDED = 44;
-        const CONTROLS = 'button, a[href], input, select, textarea, summary, [role=button], [role=tab], [role=option], [role=menuitem], [role=switch], [role=slider], [role=checkbox], [role=radio], [role=combobox], .milkdown-slash-menu li';
+        const CONTROLS = 'button, a[href], input, select, textarea, summary, [role=button], [role=tab], [role=option], [role=menuitem], [role=switch], [role=slider], [role=checkbox], [role=radio], [role=combobox], .milkdown-slash-menu li, .milkdown-icon.button';
         // SPECIFICATION.md §6.2.2: what is drawn in a chart, and the map library's attribution
         const EXEMPT = 'svg *, .maplibregl-ctrl-attrib *, .reactEasyCrop_Container *';
         /** A link inside running text. */
@@ -167,6 +167,21 @@ const STATES: Array<{ name: string; open: (page: Page) => Promise<void>; scope?:
             await expect(page.locator('.milkdown-slash-menu[data-show="true"]')).toBeVisible();
         },
     },
+    ...(['shown', 'edited'] as const).map(what => ({
+        name: `Story editor: a link ${what}`, scope: (page: Page) => page.locator(what === 'shown' ? '.milkdown-link-preview' : '.milkdown-link-edit'), open: async (page: Page) => {
+            const story = { ...STORY, content: 'Line 0: read [the ledger](https://example.org/ledger) of the mill.' };
+            await page.route(url => url.pathname === `/api/stories/${STORY.id}`, route => route.fulfill({ json: story }));
+            await editStory(page);
+            await page.locator('[contenteditable=true] a').click();
+            await expect(page.locator('.milkdown-link-preview[data-show="true"]')).toBeVisible();
+            if (what === 'shown') return;
+            await page.locator('.link-edit-button').click();
+            const field = page.getByPlaceholder('Paste link...');
+            await expect(field).toBeVisible();
+            await field.fill('https://example.org/other');
+            await expect(page.locator('.milkdown-link-edit .button').first()).toBeVisible();
+        },
+    })),
     {
         name: 'Login', open: async (page) => {
             await page.route(url => url.pathname === '/api/auth/session', route => route.fulfill({ json: { authEnabled: true, username: null, role: null, guestAccess: false, sessionExpired: false } }));
