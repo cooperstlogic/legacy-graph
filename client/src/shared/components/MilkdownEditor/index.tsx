@@ -770,7 +770,9 @@ export function MilkdownEditor({
 
   // ── Hover: show person preview card on mention chips ─────────────────────
 
-  const handleMouseOver = useCallback((e: React.MouseEvent) => {
+  const handlePointerOver = useCallback((e: React.PointerEvent) => {
+    // A tap goes straight to the person
+    if (e.pointerType === "touch") return;
     const chip = (e.target as HTMLElement).closest(
       "[data-mention-id]",
     ) as HTMLElement | null;
@@ -781,7 +783,7 @@ export function MilkdownEditor({
     setMentionHover({ personId: id, rect: chip.getBoundingClientRect() });
   }, []);
 
-  const handleMouseOut = useCallback((e: React.MouseEvent) => {
+  const handlePointerOut = useCallback((e: React.PointerEvent) => {
     const related = e.relatedTarget as HTMLElement | null;
     if (
       related?.closest("[data-mention-id]") ||
@@ -838,8 +840,8 @@ export function MilkdownEditor({
       onKeyDown={handleKeyDown}
       onDragOver={(e) => { if (!readOnly) e.preventDefault(); }}
       onClick={handleClick}
-      onMouseOver={handleMouseOver}
-      onMouseOut={handleMouseOut}
+      onPointerOver={handlePointerOver}
+      onPointerOut={handlePointerOut}
     >
       <div ref={containerRef} />
       {enableMentions &&

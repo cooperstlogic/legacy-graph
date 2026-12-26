@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react';
 import { Focus, X } from 'lucide-react';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import type { GraphLinkData, GraphNodeData } from '@/shared/api/hooks';
@@ -130,6 +131,9 @@ export function PersonPreviewCard({
     onMakeFocal,
     onViewProfile,
 }: PersonPreviewCardProps) {
+    // The charts close the preview on a click that reaches them
+    const stop = (e: MouseEvent) => e.stopPropagation();
+
     if (isMobile) {
         return (
             <>
@@ -138,6 +142,7 @@ export function PersonPreviewCard({
                 <div
                     className="absolute bottom-0 left-0 right-0 z-30 rounded-t-2xl border-t border-border bg-card p-4 shadow-lg animate-in slide-in-from-bottom duration-200"
                     data-testid="person-preview-sheet"
+                    onClick={stop}
                 >
                     <div className="flex items-start gap-3">
                         <CustomAvatar
@@ -155,6 +160,7 @@ export function PersonPreviewCard({
                         </div>
                         <button
                             onClick={onClose}
+                            aria-label="Close"
                             className="p-1 rounded hover:bg-muted/40 text-muted-foreground"
                         >
                             <X className="h-4 w-4" />
@@ -182,7 +188,8 @@ export function PersonPreviewCard({
     }
 
     // Desktop popover — positioned at cursor offset, matching hover card placement, clamped to container
-    const cardHeight = 140;
+    // (its buttons are taller for a finger)
+    const cardHeight = window.matchMedia('(pointer: coarse)').matches ? 160 : 140;
     const left = Math.max(8, Math.min(screenX + 16, containerWidth - 248));
     const top = Math.max(8, Math.min(screenY + 16, containerHeight - cardHeight));
 
@@ -194,6 +201,7 @@ export function PersonPreviewCard({
                 className="absolute z-30 w-60 rounded-xl border border-border bg-card shadow-lg p-3 animate-in fade-in zoom-in-95 duration-150 transition-none"
                 style={{ left, top }}
                 data-testid="person-preview-popover"
+                onClick={stop}
             >
                 <PersonCardBody
                     personId={personId}

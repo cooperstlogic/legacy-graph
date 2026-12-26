@@ -1,4 +1,5 @@
 import { test, expect, type CDPSession, type Locator, type Page } from '@playwright/test';
+import { still } from './fakePages';
 
 // The Graph and Map pages by width and by touch (SPECIFICATION.md §6.2.2, §6.7 and §6.11,
 // docs/responsive-plan.md step 6). API responses are faked, so the tree is the same on every
@@ -158,7 +159,8 @@ test.describe('Toolbar on phones', () => {
                 await expect(find).toHaveCount(mode === 'force' ? 1 : 0);
                 const row = (await toolbar(page).boundingBox())!;
                 const first = (await picker(page).boundingBox())!;
-                expect(first.width, 'the picker uses the width').toBeGreaterThan(row.width * (mode === 'force' ? 0.2 : 0.7));
+                // (beside the button that clears it, 44 px wide on a touch screen)
+                expect(first.width, 'the picker uses the width').toBeGreaterThan(row.width * (mode === 'force' ? 0.2 : 0.65));
                 for (const m of ['force', 'fan', 'pedigree'] as const) {
                     await expect(modeButton(page, m)).toHaveText('');
                     await expect(modeButton(page, m)).toHaveAttribute('aria-pressed', String(m === mode));
@@ -345,6 +347,28 @@ test.describe('Touch', () => {
         await expect(preview(page)).toHaveCount(0);
         await touch.tap(at);
         await expect(page.getByTestId('person-preview-sheet')).toContainText('Number5');
+
+        // Fingers move and zoom the graph with the preview open; only a tap closes it
+        const sheet = page.getByTestId('person-preview-sheet');
+        const open = await forceStill(page);
+        await touch.drag({ x: at.x - 60, y: at.y - 120 }, { x: 0, y: 70 });
+        const dragged = await forceStill(page);
+        expect((open.cy - dragged.cy) * open.k).toBeCloseTo(70, -1);
+        await touch.drag({ x: at.x, y: at.y + 70 }, { x: 0, y: -70 });
+        expect((await forceStill(page)).cy).toBeCloseTo(open.cy, 0);
+        await touch.pinch({ x: at.x, y: at.y - 100 }, 60, 120);
+        expect((await forceStill(page)).k / open.k).toBeCloseTo(2, 1);
+        await touch.pinch({ x: at.x, y: at.y - 100 }, 120, 60);
+        await forceStill(page);
+        await touch.twoFingerTap({ x: at.x - 120, y: at.y - 150 }, at);
+        await page.waitForTimeout(300);
+        await expect(sheet).toContainText('Number5');
+        await touch.tap({ x: at.x - 120, y: at.y - 150 });
+        await expect(sheet).toHaveCount(0);
+        await bringToMiddle(page);
+        await touch.tap(at);
+        await expect(sheet).toContainText('Number5');
+
         await page.setViewportSize(PHONE_TURNED);
         const popover = page.getByTestId('person-preview-popover');
         await expect(popover).toBeInViewport({ ratio: 1 });
@@ -637,6 +661,124 @@ for (const mode of ['fan', 'pedigree'] as const) {
         await page.mouse.up();
     });
 }
+
+/** Where the open preview is, once the last move has been drawn. */
+const previewAt = async (page: Page) => {
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    // Not its bounding box, which grows while the preview opens
+    return page.getByTestId('person-preview-popover').evaluate((e: HTMLElement) => ({ x: e.offsetLeft, y: e.offsetTop }));
+};
+
+test('force: with a preview open, a drag and the wheel move the graph and the preview with it; a click closes it', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, { width: 1280, height: 800 }, 'force');
+    const start = await bringToMiddle(page);
+    const box = (await chart(page, 'force').boundingBox())!;
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x, at.y + 4);
+    await expect(page.getByTestId('person-hover-card')).toBeVisible();
+    await page.mouse.click(at.x, at.y + 4);
+    await expect(preview(page)).toContainText('Number5');
+    const opened = await previewAt(page);
+
+    // From beside the person, and from the person, who must not be what moves
+    let moved = { x: 0, y: 0 };
+    for (const from of [{ x: at.x - 200, y: at.y + 150 }, null]) {
+        const { x, y } = from ?? { x: at.x + moved.x, y: at.y + moved.y };
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        for (let i = 1; i <= 5; i++) {
+            await page.mouse.move(x - 12 * i, y - 8 * i);
+            const now = await previewAt(page);
+            expect(now.x - opened.x, `move ${i}`).toBeCloseTo(moved.x - 12 * i, -0.5);
+            expect(now.y - opened.y, `move ${i}`).toBeCloseTo(moved.y - 8 * i, -0.5);
+        }
+        await page.mouse.up();
+        moved = { x: moved.x - 60, y: moved.y - 40 };
+        const now = await forceStill(page);
+        expect((start.cx - now.cx) * start.k).toBeCloseTo(moved.x, -0.5);
+        expect((start.cy - now.cy) * start.k).toBeCloseTo(moved.y, -0.5);
+        await expect(preview(page)).toContainText('Number5');
+    }
+
+    // Zooming in around a point left of the person moves them, and the preview, to the right
+    const before = await previewAt(page);
+    await page.mouse.move(at.x + moved.x - 100, at.y + moved.y);
+    await page.mouse.wheel(0, -100);
+    await expect.poll(async () => (await forceZoom(page))!.k).toBeGreaterThan(start.k * 1.05);
+    const { k } = await forceStill(page);
+    expect((await previewAt(page)).x - before.x).toBeCloseTo(100 * (k / start.k - 1), -0.7);
+
+    // A click closes it, also one on a person, which opens no other preview
+    const person = { x: at.x + moved.x + 100 * (k / start.k - 1), y: at.y + moved.y };
+    await page.mouse.click(person.x, person.y);
+    await expect(preview(page)).toHaveCount(0);
+    await page.waitForTimeout(200);
+    await expect(preview(page)).toHaveCount(0);
+    await page.mouse.click(person.x, person.y);
+    await expect(preview(page)).toBeVisible();
+    await page.mouse.click(at.x - 300, at.y + 200);
+    await expect(preview(page)).toHaveCount(0);
+});
+
+for (const mode of ['force', 'fan', 'pedigree'] as const) {
+    for (const size of [PHONE, { width: 1280, height: 800 }]) {
+        test(`${mode} at ${size.width}: a click on a preview's text doesn't close it, one beside it does`, async ({ page }) => {
+            await fakeApi(page);
+            await openGraph(page, size, mode);
+            if (mode === 'force') {
+                await bringToMiddle(page);
+                const box = (await chart(page, 'force').boundingBox())!;
+                await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+                await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+            } else await (mode === 'fan' ? chart(page, 'fan').locator('[data-arc-id="1:0"]') : card(page, 1)).click();
+            await expect(preview(page)).toBeVisible();
+            await still(page);
+            await preview(page).locator('p').first().click();
+            await preview(page).click({ position: { x: 4, y: 20 } });
+            await page.waitForTimeout(200);
+            await expect(preview(page)).toBeVisible();
+            const box = (await chart(page, mode).boundingBox())!;
+            await page.mouse.click(box.x + 8, box.y + box.height / 3);
+            await expect(preview(page)).toHaveCount(0);
+        });
+    }
+}
+
+test('the focal person picker opens again right after a pick: by a click, an arrow key or typing', async ({ page }) => {
+    await fakeApi(page);
+    for (const path of ['/', '/map']) {
+        await openGraph(page, { width: 1280, height: 800 }, 'fan');
+        await page.goto(path);
+        /** The rows of the open list. */
+        const list = picker(page).locator('xpath=../..').getByRole('button', { name: /b\.\s\d{4}/ });
+        await picker(page).click();
+        await list.filter({ hasText: 'Number3' }).click();
+        await expect(list).toHaveCount(0);
+        await expect(picker(page)).toHaveValue('Person Number3');
+
+        await picker(page).click();
+        await list.filter({ hasText: 'Number4' }).click();
+        await expect(list).toHaveCount(0);
+        await page.mouse.move(700, 500); // off the list, where it would choose a row
+        await page.keyboard.press('ArrowDown');
+        await expect(list).toHaveCount(8);
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('Enter');
+        await expect(picker(page)).toHaveValue('Person Number1');
+        await expect(list).toHaveCount(0);
+        // Typing replaces the name
+        await page.keyboard.type('Number6');
+        await expect(list).toHaveCount(1);
+        await page.keyboard.press('Escape');
+        await expect(list).toHaveCount(0);
+        await expect(picker(page)).toHaveValue('Person Number1');
+        await picker(page).click();
+        await expect(list).toHaveCount(8);
+        await page.mouse.click(700, 500);
+        await expect(list).toHaveCount(0);
+    }
+});
 
 test('dragging by a person moves the chart and opens nothing', async ({ page }) => {
     await fakeApi(page);

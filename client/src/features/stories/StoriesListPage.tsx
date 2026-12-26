@@ -5,7 +5,8 @@ import type { StoryFeedItem } from '@/shared/api/stories';
 import { PersonChip } from '@/shared/components/PersonChip';
 import { AssetSearchBar } from '@/features/assets/components/AssetSearchBar';
 import type { PersonChipData } from '@/features/assets/components/AssetSearchBar';
-import { PageShell } from '@/shared/components/layout/PageShell';
+import { PageColumn, PageShell } from '@/shared/components/layout/PageShell';
+import { CardMenu } from '@/shared/components/CardActions';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
 import { Skeleton } from '@/shared/ui/skeleton';
@@ -134,6 +135,8 @@ export function StoriesListPage() {
 
     return (
         <PageShell
+            maxWidth="reading"
+            ownScroller
             title="Stories"
             search={
                 <AssetSearchBar
@@ -247,10 +250,7 @@ function StoryFeedList({
 
     return (
         <div ref={parentRef} className="flex-1 overflow-y-auto pt-4">
-            <div
-                style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
-                className="max-w-3xl mx-auto px-4 py-4"
-            >
+            <PageColumn style={{ height: virtualizer.getTotalSize() }} className="relative">
                 {virtualizer.getVirtualItems().map((vItem) => {
                     const story = stories[vItem.index];
                     return (
@@ -270,7 +270,7 @@ function StoryFeedList({
                         </div>
                     );
                 })}
-            </div>
+            </PageColumn>
         </div>
     );
 }
@@ -292,7 +292,8 @@ function StoryFeedCard({
             onClick={goToStory}
             role="article"
             tabIndex={0}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goToStory(); } }}
+            // Not a key pressed in a control on the card
+            onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goToStory(); } }}
         >
             {/* Hero image */}
             {story.firstAsset && (
@@ -308,9 +309,16 @@ function StoryFeedCard({
 
             <div className="p-4">
                 {/* Title */}
-                <h2 className="font-semibold text-base leading-snug group-hover:text-primary transition-colors line-clamp-2">
-                    {story.title}
-                </h2>
+                <div className="flex items-start gap-2">
+                    <h2 className="min-w-0 flex-1 font-semibold text-base leading-snug group-hover:text-primary transition-colors line-clamp-2">
+                        {story.title}
+                    </h2>
+                    <CardMenu
+                        subject={story.title}
+                        actions={onDelete ? [{ label: 'Delete story', icon: Trash2, destructive: true, onClick: onDelete }] : []}
+                        className="-my-2 -mr-2"
+                    />
+                </div>
 
                 {/* Meta row */}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-xs text-muted-foreground">
@@ -359,9 +367,9 @@ function StoryFeedCard({
                 )}
             </div>
 
-            {/* Delete button (hover) */}
+            {/* With a mouse; on a touch screen it is in the menu beside the title */}
             {onDelete && <button
-                className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity p-1.5 rounded-md bg-background/80 hover:bg-destructive/10 hover:text-destructive text-muted-foreground z-10"
+                className="absolute top-2 right-2 reveal-on-hover touch:hidden p-1.5 rounded-md bg-background/80 hover:bg-destructive/10 hover:text-destructive text-muted-foreground z-10"
                 onClick={(e) => { e.stopPropagation(); onDelete(); }}
                 aria-label="Delete story"
             >

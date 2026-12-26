@@ -234,3 +234,20 @@
     font-size: 1rem !important;
   }
 }
+
+/* ── The "/" menu on a touch screen ─────────────────────────────────────────
+   Tabs a finger can hit, and a list that fits above or below the line on a phone, sideways too */
+
+@media (pointer: coarse) {
+  .milkdown-crepe-wrapper .milkdown .milkdown-slash-menu .tab-group ul li {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .milkdown-crepe-wrapper .milkdown .milkdown-slash-menu .menu-groups {
+    max-height: clamp(4rem, 50dvh - 10rem, 420px);
+  }
+}

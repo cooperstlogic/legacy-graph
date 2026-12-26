@@ -80,7 +80,7 @@ export function EventDrawer({ events, active, onSelect, onBack, onClose }: Props
                 {/* Mobile-only drag handle. Pointer Events let us track a single
                     finger or mouse drag without distinguishing touch vs mouse. */}
                 <div
-                    className="md:hidden flex items-center justify-center pt-2 pb-1 cursor-grab active:cursor-grabbing touch-none"
+                    className="md:hidden flex items-center justify-center pt-2 pb-1 relative z-10 pointer-coarse:-mb-3 cursor-grab active:cursor-grabbing touch-none"
                     onPointerDown={onPointerDown}
                     onPointerMove={onPointerMove}
                     onPointerUp={onPointerUp}

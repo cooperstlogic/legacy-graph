@@ -111,14 +111,14 @@ export function AssetSearchBar({
             className="relative flex-1 max-w-xs"
             onClick={() => inputRef.current?.focus()}
         >
-            <div className="flex items-center gap-1 flex-wrap h-8 px-2 rounded-md border border-input bg-background ring-offset-background focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 cursor-text overflow-hidden">
+            <div className="flex items-center gap-1 flex-wrap h-8 pointer-coarse:h-auto px-2 rounded-md border border-input bg-background ring-offset-background focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 cursor-text overflow-hidden">
                 <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
 
                 {selectedPeople.map((p) => (
                     <Badge
                         key={p.id}
                         variant="secondary"
-                        className="text-[10px] px-1.5 py-0 h-5 gap-0.5 shrink-0"
+                        className="text-[10px] px-1.5 py-0 h-5 pointer-coarse:h-auto pointer-coarse:pr-0 gap-0.5 shrink-0"
                     >
                         <span className="max-w-[80px] truncate">{p.name}</span>
                         <button

@@ -371,13 +371,13 @@ export function MapView() {
             )}
             {hasNoEvents && (
                 // Centred in what the time slider leaves
-                <div className="absolute inset-0 flex items-center justify-center p-3 pb-36 pointer-events-none">
-                    <div className="pointer-events-auto max-w-sm rounded-lg border border-border bg-card/95 shadow-lg p-5 text-sm text-center">
+                <div className="absolute inset-0 flex items-center justify-center p-3 pb-36 pointer-coarse:pt-1 pointer-coarse:pb-52 md:pointer-coarse:pb-40 pointer-events-none">
+                    <div className="pointer-events-auto max-w-sm rounded-lg border border-border bg-card/95 shadow-lg p-5 pointer-coarse:py-2 text-sm text-center">
                         <p className="font-medium">No events with coordinates yet</p>
                         <p className="mt-1 text-muted-foreground">
                             Geocode the events in your tree to see them here.
                         </p>
-                        <Link to="/settings" className="mt-3 inline-block text-primary hover:underline">
+                        <Link to="/settings" className="mt-3 pointer-coarse:mt-0 inline-block pointer-coarse:leading-11 text-primary hover:underline">
                             Go to Settings → Geocoding
                         </Link>
                     </div>

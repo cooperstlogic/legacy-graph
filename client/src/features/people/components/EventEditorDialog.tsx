@@ -671,11 +671,11 @@ export function EventEditorDialog({
                                 {visibleEventAssets.map((fn) => {
                                     const isImg = assetType(fn) === 'image';
                                     return (
-                                        <div key={fn} className="relative group aspect-square">
+                                        <div key={fn} className="relative group">
                                             <button
                                                 type="button"
                                                 onClick={() => setLightboxFile(fn)}
-                                                className="w-full h-full rounded-md border border-border bg-muted overflow-hidden hover:border-primary/60 transition-colors"
+                                                className="block w-full aspect-square rounded-md border border-border bg-muted overflow-hidden hover:border-primary/60 transition-colors"
                                             >
                                                 {isImg ? (
                                                     <img
@@ -694,9 +694,11 @@ export function EventEditorDialog({
                                             <button
                                                 type="button"
                                                 onClick={() => setEventAssets((prev) => prev.filter((a) => a !== fn))}
-                                                className="absolute top-0.5 right-0.5 rounded-full bg-black/60 p-0.5 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80"
+                                                aria-label="Remove photo from event"
+                                                // Over the photo for a mouse, below it on a touch screen
+                                                className="reveal-on-hover mouse:absolute mouse:top-0.5 mouse:right-0.5 mouse:rounded-full mouse:bg-black/60 mouse:p-0.5 mouse:hover:bg-black/80 touch:flex touch:w-full touch:justify-center touch:p-1"
                                             >
-                                                <X className="h-3 w-3 text-white" />
+                                                <X className="h-3 w-3 mouse:text-white touch:h-4 touch:w-4" />
                                             </button>
                                         </div>
                                     );

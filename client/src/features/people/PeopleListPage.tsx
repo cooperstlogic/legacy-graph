@@ -6,7 +6,7 @@ import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { loadAvatarCrop } from '@/shared/lib/avatarCrop';
 import { CreatePersonDialog } from '@/features/people/components/CreatePersonDialog';
 import { usePermissions } from '@/shared/api/auth';
-import { PageShell } from '@/shared/components/layout/PageShell';
+import { PageColumn, PageShell } from '@/shared/components/layout/PageShell';
 import { SearchBar } from '@/shared/components/SearchBar';
 import { Badge } from '@/shared/ui/badge';
 import { Skeleton } from '@/shared/ui/skeleton';
@@ -23,6 +23,8 @@ const PAGE_SIZE = 50;
 
 /** The table's sticky heading (px): rows scroll under it. */
 const HEADING_HEIGHT = 36;
+/** The same with a finger's taller buttons, and the line below them. */
+const TOUCH_HEADING_HEIGHT = 45;
 /** A phone's card and a table row, before they are measured (px). */
 const CARD_HEIGHT = 56;
 const ROW_HEIGHT = 48;
@@ -60,7 +62,8 @@ function NameLink({ id, name, onFocusChange }: { id: string; name: string; onFoc
             title={name}
             onFocus={() => onFocusChange(id)}
             onBlur={() => onFocusChange(null)}
-            className="block truncate rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            // Its row takes the tap, so it needn't be tall itself
+            className="block truncate rounded text-sm font-medium pointer-coarse:min-h-0 pointer-coarse:min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
             {name}
         </Link>
@@ -140,7 +143,8 @@ export function PeopleListPage() {
 
     const totalCount = isSearchMode ? searchTotalCount : (peopleData?.totalCount ?? 0);
 
-    const rowsOffset = grid ? HEADING_HEIGHT : 0;
+    const [headingHeight] = useState(() => window.matchMedia('(pointer: coarse)').matches ? TOUCH_HEADING_HEIGHT : HEADING_HEIGHT);
+    const rowsOffset = grid ? headingHeight : 0;
     const rowVirtualizer = useVirtualRows({
         scrollRef: parentRef,
         listKey: JSON.stringify([debouncedFilter, offset, sort, order]),
@@ -229,6 +233,8 @@ export function PeopleListPage() {
                 </>
             }
             primaryAction={canEdit ? { label: 'New Person', icon: UserPlus, onClick: () => setCreateOpen(true) } : undefined}
+            maxWidth="content"
+            ownScroller
             bodyClassName="flex flex-col overflow-clip"
             overlays={
                 <CreatePersonDialog
@@ -244,10 +250,11 @@ export function PeopleListPage() {
                 style={{ scrollPaddingTop: rowsOffset + ROW_PADDING, scrollPaddingBottom: ROW_PADDING }}
                 className="min-h-0 flex-1 overflow-auto px-4 xl:px-6 [scrollbar-gutter:stable]"
             >
+                <PageColumn>
                 {grid && (
                     // Inside the scroller, so its columns line up with the rows' beside a scrollbar too
                     <div
-                        style={{ height: HEADING_HEIGHT }}
+                        style={{ height: headingHeight }}
                         className={cn(grid, 'sticky top-0 z-10 border-b border-border bg-background text-xs font-medium text-muted-foreground uppercase tracking-wider')}
                     >
                         <div />
@@ -295,6 +302,8 @@ export function PeopleListPage() {
                                     // By layout, to be measured again in another, and by person
                                     key={`${virtualRow.key}:${person.id}`}
                                     data-index={virtualRow.index}
+                                    // The whole row opens the person
+                                    data-tap-area
                                     ref={rowVirtualizer.measureElement}
                                     style={{
                                         position: 'absolute',
@@ -344,10 +353,12 @@ export function PeopleListPage() {
                         })}
                     </div>
                 )}
+                </PageColumn>
             </div>
 
             {!isSearchMode && totalPages > 1 && (
-                <div className="flex items-center justify-between px-4 xl:px-6 py-3 border-t border-border">
+                <div className="px-4 xl:px-6 py-3 border-t border-border">
+                <PageColumn className="flex items-center justify-between">
                     <span className="text-sm text-muted-foreground">
                         Page {currentPage} of {totalPages}
                     </span>
@@ -359,6 +370,7 @@ export function PeopleListPage() {
                             Next
                         </Button>
                     </div>
+                </PageColumn>
                 </div>
             )}
         </PageShell>

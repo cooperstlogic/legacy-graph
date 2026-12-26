@@ -66,7 +66,7 @@ function SheetContent({
         {showCloseButton && (
           <SheetPrimitive.Close
             data-slot="sheet-close"
-            className="ring-offset-background focus:ring-ring absolute top-[calc(env(safe-area-inset-top)+0.75rem)] right-3 rounded-sm p-1 opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden [&_svg]:size-5"
+            className="ring-offset-background focus:ring-ring absolute top-[calc(env(safe-area-inset-top)+0.75rem)] right-3 rounded-sm p-1 pointer-coarse:right-1 pointer-coarse:-mt-2 opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden [&_svg]:size-5"
           >
             <XIcon />
             <span className="sr-only">Close</span>

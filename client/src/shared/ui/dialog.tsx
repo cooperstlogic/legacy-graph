@@ -85,7 +85,9 @@ function DialogContent({
             data-slot="dialog-close"
             className={cn(
               "ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-              size === "full" ? "top-[max(1rem,env(safe-area-inset-top))] md:top-4" : "top-4"
+              size === "full" ? "top-[max(1rem,env(safe-area-inset-top))] md:top-4" : "top-4",
+              // A finger's larger button, its icon where it is for a mouse
+              "pointer-coarse:right-0.5 pointer-coarse:-mt-3.5"
             )}
           >
             <XIcon />

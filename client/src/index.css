@@ -12,6 +12,24 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Touch (SPECIFICATION.md §6.2.2 Touch rules). `touch:` applies where the screen can be touched,
+   also on a laptop that has a mouse too; `mouse:` where there is only a mouse. They decide what is
+   visible. Sizes follow the main pointer (`pointer-coarse:`, and the base rules at the end). */
+@custom-variant touch (@media ((hover: none) or (any-pointer: coarse))); /* "or": Tailwind stops at a comma */
+@custom-variant mouse (@media (hover: hover) and (not (any-pointer: coarse)));
+
+/* Something a mouse reveals by hovering over its `group`, and the keyboard by focusing it or
+   something in the group. Always visible where the screen can be touched. */
+@utility reveal-on-hover {
+  @variant mouse {
+    opacity: 0;
+    transition: opacity 150ms;
+    &:is(:focus-visible, .group:hover *, .group:focus-visible *, .group:has(:focus-visible) *) {
+      opacity: 1;
+    }
+  }
+}
+
 @theme {
   --font-sans: "Inter Variable", sans-serif;
   --font-serif: "Merriweather Variable", serif;
@@ -209,4 +227,43 @@
    (the dialogs ignore those clicks: shared/lib/toastEvents.ts) */
 [data-sonner-toast][data-visible='true'] {
     pointer-events: auto;
+}
+
+/* Where the main pointer is a finger, everything that can be tapped is at least 44 x 44 px,
+   whatever size it is given for a mouse (min-height wins over height). Links inside running text
+   are inline, which min-height leaves alone. Exceptions, and why: SPECIFICATION.md §6.2.2;
+   tests/e2e/touch-targets.test.ts measures every page. */
+@layer base {
+  @media (pointer: coarse) {
+    :where(button, [role='button'], [role='tab'], [role='option'], [role='menuitem'], a[href], select, summary):not([role='switch'], [role='radio'], svg *) {
+      min-width: 44px;
+      min-height: 44px;
+    }
+    :where(input:not([type='checkbox'], [type='radio'], [type='file'], [type='hidden']), textarea) {
+      min-height: 44px;
+    }
+    /* The whole label takes the tap for its checkbox */
+    :where(label:has(> input[type='checkbox'], > input[type='radio'])) {
+      min-width: 44px;
+      min-height: 44px;
+    }
+    /* An icon alone in a button that is now wider than it stays in the middle. Not in a flex
+       button, which may have text beside the icon (that is no child here): those center it. */
+    :where(button:not([class*='flex'])) > svg:only-child {
+      margin-inline: auto;
+    }
+    /* Small controls that keep their size: the area around them takes the tap */
+    :where([role='switch'], [role='radio']) {
+      position: relative;
+    }
+    :where([role='switch'], [role='radio'])::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, 44px);
+      height: 44px;
+      translate: -50% -50%;
+    }
+  }
 }

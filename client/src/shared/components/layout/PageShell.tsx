@@ -1,35 +1,43 @@
-import { useRef, type ReactNode, type Ref } from 'react';
+import { createContext, useContext, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { Link } from '@tanstack/react-router';
-import { ArrowLeft, MoreHorizontal, type LucideIcon } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
 import { actionKeys } from '@/shared/lib/returnFocus';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { Button } from '@/shared/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu';
+import { ActionMenu, type MenuAction } from '@/shared/components/ActionMenu';
 import { TopBarSlotPortal } from './TopBarSlot';
 import { TOP_BAR_TITLE_CLASS } from './topBarStyles';
 
-/** A page action: the primary action, or one of the secondary actions. */
-export interface PageAction {
-    /** The visible label, and the accessible name where only the icon shows. */
-    label: string;
-    icon: LucideIcon;
-    onClick: () => void;
-    disabled?: boolean;
-    /** Styled as destructive (Delete). */
-    destructive?: boolean;
+/** A page action: the primary action, or one of the secondary actions. Its label is the visible
+ *  text, and the accessible name where only the icon shows. */
+export interface PageAction extends MenuAction {
     /** On phones, in a footer that stays visible instead of the top bar or its "⋯" menu
      *  (the story editor's Save and Discard). */
     footer?: boolean;
 }
 
-/** The page body's width on wide screens: 720 px, ~1400 px, or the whole width. */
+/** The page body's width on wide screens: 720 px, 1400 px, or the whole width. */
 export type PageMaxWidth = 'reading' | 'content' | 'full';
 
-const MAX_WIDTH_CLASS: Record<Exclude<PageMaxWidth, 'full'>, string> = {
+const MAX_WIDTH_CLASS: Record<PageMaxWidth, string> = {
     reading: 'max-w-[720px]',
     content: 'max-w-[1400px]',
+    full: '',
 };
+
+const PageWidth = createContext<PageMaxWidth>('full');
+
+/** The page's content at its `maxWidth`, centered. `PageShell` renders it, except on a page with a
+ *  scroller of its own (`ownScroller`), which puts it inside that: the scrollbar stays at the
+ *  window's edge. */
+export function PageColumn({ className, style, children }: { className?: string; style?: CSSProperties; children: ReactNode }) {
+    return (
+        <div data-testid="page-body-column" className={cn('mx-auto w-full', MAX_WIDTH_CLASS[useContext(PageWidth)], className)} style={style}>
+            {children}
+        </div>
+    );
+}
 
 interface PageShellProps {
     /** The top bar title: the page's one h1. */
@@ -48,6 +56,8 @@ interface PageShellProps {
     toolbar?: ReactNode;
     /** The body's width on wide screens. Default 'full'. */
     maxWidth?: PageMaxWidth;
+    /** The page scrolls its content itself, in a `PageColumn` inside its own scroller. */
+    ownScroller?: boolean;
     /** Applied to the body region, which scrolls by default ("flex-1 overflow-auto"). */
     bodyClassName?: string;
     /** Forwarded to the body div — e.g. when a virtualizer needs the scroll container. */
@@ -64,7 +74,7 @@ interface PageShellProps {
  * and an overlay layer for modals.
  */
 export function PageShell({
-    title, back, primaryAction, secondaryActions = [], search, toolbar, maxWidth = 'full',
+    title, back, primaryAction, secondaryActions = [], search, toolbar, maxWidth = 'full', ownScroller = false,
     bodyClassName, bodyRef, children, overlays,
 }: PageShellProps) {
     const mobile = useBreakpoint() === 'mobile';
@@ -72,9 +82,6 @@ export function PageShell({
     const barPrimary = mobile && primaryAction?.footer ? undefined : primaryAction;
     const barSecondary = mobile ? secondaryActions.filter(action => !action.footer) : secondaryActions;
     const footerActions = mobile ? [...secondaryActions, ...(primaryAction ? [primaryAction] : [])].filter(action => action.footer) : [];
-    // A menu item's action runs once the menu has closed and given focus back to its button, so
-    // a dialog the action opens returns focus there when it closes
-    const pendingMenuAction = useRef<(() => void) | null>(null);
 
     return (
         <div className="flex h-full min-h-0 flex-col overflow-clip">
@@ -83,7 +90,7 @@ export function PageShell({
                     <Link
                         to={back.to}
                         aria-label={`Back to ${back.label}`}
-                        className="-ml-1 inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                        className="-ml-1 inline-flex h-9 min-w-9 pointer-coarse:min-w-11 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                     >
                         <ArrowLeft className="h-4 w-4" />
                         {!mobile && back.label}
@@ -126,33 +133,7 @@ export function PageShell({
                     </Button>
                 )}
                 {mobile && barSecondary.length > 0 && (
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                            <Button {...actionKeys(...barSecondary.map(a => a.label))} variant="ghost" size="icon" className="shrink-0" aria-label="More actions">
-                                <MoreHorizontal className="h-5 w-5" />
-                            </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent
-                            align="end"
-                            onCloseAutoFocus={() => {
-                                const run = pendingMenuAction.current;
-                                pendingMenuAction.current = null;
-                                run?.();
-                            }}
-                        >
-                            {barSecondary.map(action => (
-                                <DropdownMenuItem
-                                    key={action.label}
-                                    variant={action.destructive ? 'destructive' : 'default'}
-                                    onSelect={() => { pendingMenuAction.current = action.onClick; }}
-                                    disabled={action.disabled}
-                                >
-                                    <action.icon />
-                                    {action.label}
-                                </DropdownMenuItem>
-                            ))}
-                        </DropdownMenuContent>
-                    </DropdownMenu>
+                    <ActionMenu {...actionKeys(...barSecondary.map(a => a.label))} name="More actions" actions={barSecondary} className="shrink-0" />
                 )}
             </TopBarSlotPortal>
 
@@ -168,13 +149,11 @@ export function PageShell({
                 </div>
             )}
 
-            <div ref={bodyRef} data-testid="page-body" className={cn('min-h-0 flex-1 overflow-auto', bodyClassName)}>
-                {maxWidth === 'full' ? children : (
-                    <div data-testid="page-body-column" className={cn('mx-auto w-full', MAX_WIDTH_CLASS[maxWidth])}>
-                        {children}
-                    </div>
-                )}
-            </div>
+            <PageWidth value={maxWidth}>
+                <div ref={bodyRef} data-testid="page-body" className={cn('min-h-0 flex-1 overflow-auto', bodyClassName)}>
+                    {maxWidth === 'full' || ownScroller ? children : <PageColumn>{children}</PageColumn>}
+                </div>
+            </PageWidth>
             {footerActions.length > 0 && (
                 // Above the on-screen keyboard, which covers the safe area too
                 <div

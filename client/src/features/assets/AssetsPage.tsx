@@ -24,8 +24,9 @@ import {
     DialogFooter,
 } from '@/shared/ui/dialog';
 import { Button } from '@/shared/ui/button';
+import { CardMenu, CardPhotoActions } from '@/shared/components/CardActions';
 import {
-    FileText, Trash2, ZoomIn, Upload,
+    FileText, Trash2, Upload,
     ArrowUpDown, ArrowUp, ArrowDown,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -67,6 +68,9 @@ function AssetCard({ asset, onOpen, onDeleteRequest }: AssetCardProps) {
     const isImg = type === 'image';
     const ext = /\.([^.]+)$/.exec(asset.filename)?.[1].toUpperCase() ?? 'FILE';
     const displayName = fileDisplayName(asset.filename, asset.metadata.name);
+    const actions = onDeleteRequest
+        ? [{ label: 'Delete asset', icon: Trash2, destructive: true, onClick: () => onDeleteRequest(asset.filename) }]
+        : [];
 
     return (
         <div className="rounded-lg border border-border bg-card overflow-hidden flex flex-col">
@@ -92,32 +96,18 @@ function AssetCard({ asset, onOpen, onDeleteRequest }: AssetCardProps) {
                     </div>
                 )}
 
-                <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                    <button
-                        type="button"
-                        title="View details"
-                        onClick={() => onOpen(asset.filename)}
-                        className="p-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white"
-                    >
-                        <ZoomIn className="h-4 w-4" />
-                    </button>
-                    {onDeleteRequest && <button
-                        type="button"
-                        title="Delete asset"
-                        onClick={() => onDeleteRequest(asset.filename)}
-                        className="p-1.5 rounded-full bg-white/20 hover:bg-red-500/70 text-white"
-                    >
-                        <Trash2 className="h-4 w-4" />
-                    </button>}
-                </div>
+                <CardPhotoActions openLabel="View details" onOpen={() => onOpen(asset.filename)} actions={actions} />
             </div>
 
             {/* Info panel */}
             <div className="px-2 py-2 flex flex-col gap-1">
                 {/* Primary title */}
-                <p className="text-[10px] text-foreground font-medium truncate" title={displayName}>
-                    {displayName}
-                </p>
+                <div className="flex items-center gap-1">
+                    <p className="min-w-0 flex-1 text-[10px] text-foreground font-medium truncate" title={displayName}>
+                        {displayName}
+                    </p>
+                    <CardMenu subject={displayName} actions={actions} className="-my-2 -mr-2" />
+                </div>
                 {/* Filename (secondary, only if different from display name) */}
                 {asset.metadata.name && (
                     <p className="text-[9px] text-muted-foreground truncate font-mono" title={asset.filename}>

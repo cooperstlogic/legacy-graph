@@ -467,7 +467,8 @@ export function RelationshipEditorDialog({
                                                 <button
                                                     type="button"
                                                     onClick={() => handleRemoveParent(parent.id)}
-                                                    className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 hover:text-destructive"
+                                                    aria-label="Remove parent"
+                                                    className="reveal-on-hover p-1 rounded hover:bg-destructive/10 hover:text-destructive"
                                                 >
                                                     <X className="h-3.5 w-3.5" />
                                                 </button>
@@ -515,7 +516,8 @@ export function RelationshipEditorDialog({
                                                 <button
                                                     type="button"
                                                     onClick={() => handleRemoveChild(childId)}
-                                                    className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 hover:text-destructive"
+                                                    aria-label="Remove child"
+                                                    className="reveal-on-hover p-1 rounded hover:bg-destructive/10 hover:text-destructive"
                                                 >
                                                     <X className="h-3.5 w-3.5" />
                                                 </button>
@@ -564,7 +566,8 @@ export function RelationshipEditorDialog({
                                                 <button
                                                     type="button"
                                                     onClick={() => handleRemoveSpouse(spouse.id)}
-                                                    className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 hover:text-destructive"
+                                                    aria-label="Remove spouse"
+                                                    className="reveal-on-hover p-1 rounded hover:bg-destructive/10 hover:text-destructive"
                                                 >
                                                     <X className="h-3.5 w-3.5" />
                                                 </button>

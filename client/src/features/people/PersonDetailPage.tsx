@@ -28,6 +28,7 @@ import {
 } from '@/shared/ui/dialog';
 import { Badge } from '@/shared/ui/badge';
 import { cn } from '@/shared/lib/cn';
+import { CardMenu, CardPhotoActions } from '@/shared/components/CardActions';
 import { PageShell } from '@/shared/components/layout/PageShell';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { RestoreDialog } from '@/shared/components/RestoreDialog';
@@ -39,10 +40,10 @@ import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import {
     Sunrise, Sunset, FileText, Plus, BookOpen, PanelRight,
-    Pencil, X, Check, UserPlus, Star, ZoomIn, Upload, Trash2, Crop, Link2,
+    Pencil, X, Check, UserPlus, Star, Upload, Trash2, Crop, Link2,
     Lock, LockOpen,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { MilkdownEditorHandle } from '@/shared/components/MilkdownEditor';
 import { useQueryClient } from '@tanstack/react-query';
@@ -618,10 +619,10 @@ export function PersonDetailPage({ id }: { id: string }) {
         <div key={id} className="min-h-0 flex-1 overflow-y-auto p-4 space-y-6">
             {/* Avatar + Name */}
             <div className="flex flex-col items-center text-center gap-3 pt-2">
-                <div
-                    className={`relative group ${!primaryPhoto && canEdit ? 'cursor-pointer' : ''}`}
-                    onClick={!primaryPhoto && canEdit ? () => fileInputRef.current?.click() : undefined}
-                    title={!primaryPhoto && canEdit ? 'Upload a photo' : undefined}
+                <AvatarButton
+                    label={primaryPhoto ? 'View photo' : 'Upload a photo'}
+                    onClick={primaryPhoto ? () => setLightboxAsset(primaryPhoto) : canEdit ? () => fileInputRef.current?.click() : undefined}
+                    upload={!primaryPhoto}
                 >
                     <CustomAvatar
                         firstName={primaryName?.given ?? firstName}
@@ -630,14 +631,8 @@ export function PersonDetailPage({ id }: { id: string }) {
                         className="h-20 w-20 text-2xl"
                         cropData={avatarCrop}
                         sex={person.sex}
-                        onClick={primaryPhoto ? () => setLightboxAsset(primaryPhoto) : undefined}
                     />
-                    {!primaryPhoto && canEdit && (
-                        <div className="absolute inset-0 rounded-full flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <Upload className="h-5 w-5 text-white" />
-                        </div>
-                    )}
-                </div>
+                </AvatarButton>
                 <div className="w-full">
                     {editingName ? (
                         <div className="space-y-2">
@@ -663,10 +658,10 @@ export function PersonDetailPage({ id }: { id: string }) {
                                 }}
                             />
                             <div className="flex gap-1 justify-center">
-                                <Button size="sm" className="h-6 px-2 text-xs" onClick={saveNameEdit}>
+                                <Button size="sm" className="h-6 px-2 text-xs" aria-label="Save name" onClick={saveNameEdit}>
                                     <Check className="h-3 w-3" />
                                 </Button>
-                                <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={cancelNameEdit}>
+                                <Button size="sm" variant="outline" className="h-6 px-2 text-xs" aria-label="Cancel" onClick={cancelNameEdit}>
                                     <X className="h-3 w-3" />
                                 </Button>
                             </div>
@@ -680,7 +675,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                         >
                             {/* Not a heading: the name is the page's h1, in the top bar */}
                             <span className="text-xl font-bold tracking-tight">{displayName}</span>
-                            <Pencil className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+                            <Pencil className="h-3.5 w-3.5 text-muted-foreground reveal-on-hover" />
                         </button>
                     )}
                     {person.names?.length > 1 && !editingName && (
@@ -710,6 +705,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                                 </button>
                             ))}
                             <button
+                                aria-label="Cancel"
                                 onClick={() => setEditingSex(false)}
                                 className="p-0.5 rounded hover:bg-muted"
                             >
@@ -724,7 +720,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                             title="Click to edit sex"
                         >
                             <Badge variant="outline" className="text-xs px-1.5">{SEX_LABELS[person.sex ?? 'U']}</Badge>
-                            <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+                            <Pencil className="h-3 w-3 text-muted-foreground reveal-on-hover" />
                         </button>
                     )}
                     {(canEdit || person.private) && (
@@ -736,7 +732,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                             aria-label={person.private ? 'Private: hidden from guests' : 'Mark private'}
                             title={person.private ? 'Private: hidden from guests. Click to make public.' : 'Mark private (hide from guests)'}
                             className={cn(
-                                'ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors',
+                                'ml-auto flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors',
                                 person.private ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400' : 'text-muted-foreground hover:bg-muted',
                             )}
                         >
@@ -754,7 +750,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                     >
                         <Sunrise className="h-4 w-4 shrink-0" />
                         <span>b. {birthDate}</span>
-                        <Pencil className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity" />
+                        <Pencil className="h-3 w-3 reveal-on-hover" />
                     </button>
                 ) : canEdit && (
                     <button
@@ -776,7 +772,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                     >
                         <Sunset className="h-4 w-4 shrink-0" />
                         <span>d. {deathDate}</span>
-                        <Pencil className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity" />
+                        <Pencil className="h-3 w-3 reveal-on-hover" />
                     </button>
                 ) : canEdit && (
                     <button
@@ -822,7 +818,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                             <Badge variant="secondary" className="text-xs pr-1">{tag}</Badge>
                             {canEdit && <button
                                 onClick={() => removeTag(tag)}
-                                className="opacity-0 group-hover:opacity-100 transition-opacity hover:text-destructive"
+                                className="reveal-on-hover hover:text-destructive"
                                 aria-label={`Remove tag ${tag}`}
                             >
                                 <X className="h-3 w-3" />
@@ -842,10 +838,10 @@ export function PersonDetailPage({ id }: { id: string }) {
                                 className="h-8 w-28 md:h-6 md:w-20 md:text-xs"
                                 autoFocus
                             />
-                            <button onClick={addTag} className="hover:text-primary">
+                            <button aria-label="Add tag" onClick={addTag} className="hover:text-primary">
                                 <Check className="h-3 w-3" />
                             </button>
-                            <button onClick={() => { setAddingTag(false); setNewTag(''); }}>
+                            <button aria-label="Cancel" onClick={() => { setAddingTag(false); setNewTag(''); }}>
                                 <X className="h-3 w-3 text-muted-foreground" />
                             </button>
                         </div>
@@ -906,8 +902,14 @@ export function PersonDetailPage({ id }: { id: string }) {
                         const assetDisplayName = assetMeta?.name
                             ? assetMeta.name
                             : (() => { const dot = asset.lastIndexOf('.'); return (dot > 0 ? asset.slice(0, dot) : asset).replace(/[_-]/g, ' '); })();
+                        const actions = canEdit ? [
+                            // Images only, not already primary
+                            ...(isImage && !isPrimary ? [{ label: 'Set as primary photo', icon: Star, onClick: () => { void handleSetPrimary(asset); } }] : []),
+                            { label: 'Remove from profile', icon: Trash2, destructive: true, onClick: () => { void handleDeleteAsset(asset); } },
+                        ] : [];
                         return (
-                        <div key={asset} className="group relative aspect-square rounded-lg bg-muted border border-border overflow-hidden">
+                        <div key={asset} className="min-w-0">
+                        <div className="group relative aspect-square rounded-lg bg-muted border border-border overflow-hidden">
                             {isImage ? (
                                 <img
                                     src={`/assets/${asset}`}
@@ -936,36 +938,14 @@ export function PersonDetailPage({ id }: { id: string }) {
                                     <p className="text-[9px] text-white truncate">{caption}</p>
                                 </div>
                             )}
-                            {/* Hover controls */}
-                            <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                                <button
-                                    type="button"
-                                    title={isDoc ? 'View document' : 'View full size'}
-                                    onClick={() => setLightboxAsset(asset)}
-                                    className="p-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white"
-                                >
-                                    <ZoomIn className="h-4 w-4" />
-                                </button>
-                                {/* Set as primary — images only, not already primary */}
-                                {canEdit && isImage && !isPrimary && (
-                                    <button
-                                        type="button"
-                                        title="Set as primary photo"
-                                        onClick={() => handleSetPrimary(asset)}
-                                        className="p-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white"
-                                    >
-                                        <Star className="h-4 w-4" />
-                                    </button>
-                                )}
-                                {canEdit && <button
-                                    type="button"
-                                    title="Remove from profile"
-                                    onClick={(e) => { e.stopPropagation(); handleDeleteAsset(asset); }}
-                                    className="p-1.5 rounded-full bg-white/20 hover:bg-red-500/70 text-white"
-                                >
-                                    <Trash2 className="h-4 w-4" />
-                                </button>}
+                            <CardPhotoActions openLabel={isDoc ? 'View document' : 'View full size'} onOpen={() => setLightboxAsset(asset)} actions={actions} />
+                        </div>
+                        {actions.length > 0 && (
+                            <div className="flex items-center gap-1 mouse:hidden">
+                                <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{assetDisplayName}</p>
+                                <CardMenu subject={assetDisplayName} actions={actions} />
                             </div>
+                        )}
                         </div>
                         );
                     })}
@@ -1050,5 +1030,23 @@ export function PersonDetailPage({ id }: { id: string }) {
                     || !!deleteConfirmAsset || !!notebookConflict || !!restoring}
             />
         </PageShell>
+    );
+}
+
+/** The avatar as a button: opens the person's photo, or uploads one where there is none. */
+function AvatarButton({ label, onClick, upload, children }: { label: string; onClick?: () => void; upload: boolean; children: ReactNode }) {
+    if (!onClick) return <>{children}</>;
+    return (
+        <button type="button" title={label} aria-label={label} onClick={onClick} className="group relative rounded-full">
+            {children}
+            {upload && <>
+                <span className="reveal-on-hover absolute inset-0 flex items-center justify-center rounded-full bg-black/40 touch:hidden">
+                    <Upload className="h-5 w-5 text-white" />
+                </span>
+                <span className="absolute -right-1 -bottom-1 rounded-full bg-primary p-1.5 text-primary-foreground mouse:hidden">
+                    <Upload className="h-3.5 w-3.5" />
+                </span>
+            </>}
+        </button>
     );
 }

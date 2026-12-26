@@ -135,7 +135,8 @@ client/src/
                  of a story the user's own save?)
   shared/        Cross-feature primitives (no feature dependencies).
     api/         client, hooks, people/stories type modules
-    components/  Reusable components: PersonChip, PersonHoverCard,
+    components/  Reusable components: ActionMenu ("⋯" menus), CardActions
+                 (photo cards' buttons and menu), PersonChip, PersonHoverCard,
                  PersonPreviewCard, PersonSearchCombobox,
                  PlaceSearchCombobox, SearchBar, CustomAvatar,
                  HydrationProgress, ErrorFallback, GlobalNotFound,

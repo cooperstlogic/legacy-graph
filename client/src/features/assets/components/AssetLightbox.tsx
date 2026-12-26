@@ -327,7 +327,7 @@ export function AssetLightbox({
                                 <button type="button" disabled={!canEdit} onClick={() => setEditingName(true)}
                                     className="group w-full flex items-center gap-1 text-left">
                                     <span className="text-sm font-medium flex-1 truncate">{displayName}</span>
-                                    <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                                    <Pencil className="h-3 w-3 text-muted-foreground reveal-on-hover shrink-0" />
                                 </button>
                             )}
                             <p className="text-[9px] text-muted-foreground font-mono mt-0.5 break-all">{filename}</p>
@@ -374,7 +374,7 @@ export function AssetLightbox({
                                     <span className="text-xs flex-1 truncate">
                                         {dateVal || <span className="text-muted-foreground italic">Add date…</span>}
                                     </span>
-                                    <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                                    <Pencil className="h-3 w-3 text-muted-foreground reveal-on-hover shrink-0" />
                                 </button>
                             )}
                         </div>
@@ -423,7 +423,7 @@ export function AssetLightbox({
                                             </span>
                                         )}
                                     </div>
-                                    <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0 mt-0.5" />
+                                    <Pencil className="h-3 w-3 text-muted-foreground reveal-on-hover shrink-0 mt-0.5" />
                                 </button>
                             )}
                         </div>
