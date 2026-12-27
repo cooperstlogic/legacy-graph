@@ -57,7 +57,7 @@ import { PersonPanels, INITIAL_PERSON_VIEW, type PersonView } from './components
 import { OverlaySlot } from './components/OverlaySlot';
 import { yearsOnMap } from './yearsOnMap';
 import { useFocalStore } from '@/shared/store/focalStore';
-import { forgetMapCamera } from '@/shared/lib/mapCamera';
+import { showPersonOnMap } from '@/features/map/showPersonOnMap';
 import { NotebookPane } from './components/NotebookPane';
 import { RelationshipSection } from './components/RelationshipSection';
 
@@ -982,25 +982,24 @@ export function PersonDetailPage({ id }: { id: string }) {
     );
 
     // ── View on graph / map (§6.5): makes this the focal person ──────────────
-    const announceFocal = (before: string | null) => {
+    const announceFocal = (before: string | null, undo: () => void) => {
         if (before === null || before === id) return;
         toast(`${displayName} is now the focal person`, {
-            action: { label: 'Undo', onClick: () => useFocalStore.getState().setFocal(before) },
+            action: { label: 'Undo', onClick: undo },
         });
     };
     const viewOnGraph = () => {
         const { focalPersonId, requestOnGraph } = useFocalStore.getState();
         requestOnGraph(id);
         void navigate({ to: '/' });
-        announceFocal(focalPersonId);
+        announceFocal(focalPersonId, () => useFocalStore.getState().setFocal(focalPersonId));
     };
     const mapYears = yearsOnMap(person.events ?? []);
     const viewOnMap = (years: { from: number; to: number }) => {
-        const { focalPersonId, setFocal } = useFocalStore.getState();
-        setFocal(id);
-        forgetMapCamera();
+        const { focalPersonId } = useFocalStore.getState();
+        const undo = showPersonOnMap(id, years);
         void navigate({ to: '/map', search: { scope: 'focal', person: id, t: years.from, t_end: years.to } });
-        announceFocal(focalPersonId);
+        announceFocal(focalPersonId, undo);
     };
 
     const gedcomPane = person._gedcom ? (

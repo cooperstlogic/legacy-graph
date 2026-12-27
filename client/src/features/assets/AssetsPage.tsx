@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { PersonChip } from '@/shared/components/PersonChip';
 import { ExternalLink } from 'lucide-react';
+import { useKeptState } from '@/shared/lib/keptState';
 import { useRef, useState, useEffect } from 'react';
 import { useAssets, useDeleteGalleryAsset } from '@/shared/api/hooks';
 import { useQueryClient } from '@tanstack/react-query';
@@ -167,13 +168,13 @@ type TypeFilter = 'all' | 'image' | 'document';
 
 export function AssetsPage() {
     const queryClient = useQueryClient();
-    const [query, setQuery] = useState('');
-    const [debouncedQ, setDebouncedQ] = useState('');
-    const [chips, setChips] = useState<PersonChipData[]>([]);
-    const [orphansOnly, setOrphansOnly] = useState(false);
-    const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
-    const [sort, setSort] = useState<SortKey>('name');
-    const [order, setOrder] = useState<'asc' | 'desc'>('asc');
+    const [query, setQuery] = useKeptState('assets.query', '');
+    const [debouncedQ, setDebouncedQ] = useState(query);
+    const [chips, setChips] = useKeptState<PersonChipData[]>('assets.people', []);
+    const [orphansOnly, setOrphansOnly] = useKeptState('assets.orphansOnly', false);
+    const [typeFilter, setTypeFilter] = useKeptState<TypeFilter>('assets.type', 'all');
+    const [sort, setSort] = useKeptState<SortKey>('assets.sort', 'name');
+    const [order, setOrder] = useKeptState<'asc' | 'desc'>('assets.order', 'asc');
     const [detailFile, setDetailFile] = useState<string | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
     const [uploadOpen, setUploadOpen] = useState(false);

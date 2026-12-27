@@ -578,7 +578,7 @@ Desktop (≥1280)                          Tablet (768–1279)          Mobile (
     maxWidth?         → 'reading' (720 px) | 'content' (1400 px) | 'full' (the default); see Content width
   ```
 
-  - **Back link**: leads to **the page the user came from, as they left it** (the graph's mode, position and zoom; the map's scope, years, camera and open event), one step at a time: Graph → person → relative → "Back to" the person → "Back to Graph". It goes back in the tab's history rather than opening the page anew, so it and the browser's back button do the same. Skipped are other states of the same page (a story being edited) and the form of a new story. Only when there is no earlier page of the app (a link from elsewhere, a new tab) does it lead to the parent: People or Stories. What it is called comes from the earlier page's title (`client/src/shared/lib/navTrail.ts`, kept in `sessionStorage` so that it survives a reload, cleared on sign-out).
+  - **Back link**: leads to **the page the user came from, as they left it** (the graph's mode, position and zoom; the map's scope, years, camera and open event; the filters, sort and page of People, Stories and Assets, whose lists start at the top; what was searched for), one step at a time: Graph → person → relative → "Back to" the person → "Back to Graph". It goes back in the tab's history rather than opening the page anew, so it and the browser's back button do the same. Skipped are other states of the same page (a story being edited) and the form of a new story. Only when there is no earlier page of the app (a link from elsewhere, a new tab) does it lead to the parent: People or Stories. What it is called comes from the earlier page's title (`client/src/shared/lib/navTrail.ts`, kept in `sessionStorage` so that it survives a reload, cleared on sign-out). The lists' state is kept in memory (`keptState.ts`), so a reload starts them afresh.
 
   Actions are data (`PageAction`: label, icon, `onClick`, optional `disabled` and `destructive`), not markup, so `PageShell` can render each as a button or a menu item. A menu item's action runs once the "⋯" menu has closed, so a dialog it opens returns focus to the "More actions" button.
 
@@ -766,7 +766,7 @@ The integrated feed of life events, stories, and gaps. **Virtualized** — only 
 - **Add Event**: the page's primary action (Section 6.2.2), editors only. Opens the Event Editor modal. **Write a story** (a new story mentioning this person, `/stories/new?person=<id>`) is a secondary action.
 - **View on graph** and **View on map**: secondary actions, for everyone. Opening a person's page never changes the focal person; these two do, because the charts and the map's scopes are drawn around that person. A toast says so and offers **Undo** when somebody else was the focal person before.
   - **View on graph** opens the Graph in the mode it was last in: the force graph with the person in the middle, the fan chart and pedigree from their start position. Also when they already were the focal person and the chart had been moved elsewhere. The map drawer's "Open on Graph" does the same.
-  - **View on map** opens the Map with the scope `Focal person` and the years from their first to their last event on the map, all of it in view. It shows only when the person has a dated event with a position.
+  - **View on map** opens the Map with the scope `Focal person` and the years from their first to their last event on the map and every event type, all of it in view. **Undo** also puts back the map's scope, years and event types. It shows only when the person has a dated event with a position.
 - **Edit Event**: Click an `EventCard` to open the Event Editor modal pre-filled with that event's data.
 
 #### **6.5.4 Context Panel (Right)**
@@ -828,7 +828,7 @@ The page's toolbar (Section 6.2.2) holds the mode switch, the focal person picke
   - Nodes = people, edges = parent-child + spouse relationships.
   - **Interaction**: Click node → person preview (a popover at the node, or a bottom sheet in compact mode) with **Make focal person** and **View profile** (`PersonPreviewCard`). With a mouse, drag a person to rearrange (springs back on release); a finger or a pen on a person moves the graph like anywhere else, whichever pointer is the device's main one.
   - **Who is clicked or hovered** is found by distance (`nearestPerson`), not by `react-force-graph`'s own detection, which reads colours back from a hidden canvas (browsers that resist fingerprinting, such as Brave, alter those) and takes a finger that moves by a pixel for a drag. A finger or pen may land up to 22 px beside a person (the nearest one counts); a press that moves up to 8 px is still a click.
-  - A focal person set elsewhere (the Map, a person's page) is brought to the middle on the next visit; otherwise the graph is as it was left.
+  - A focal person set elsewhere (the Map, a person's page) is brought to the middle on the next visit; otherwise the graph is as it was left, also when people have moved because the tree's years changed (they stand at their birth year, counted from the middle of those years).
   - The canvas is exactly as large as its panel, also on a phone turned sideways.
   - Spouse bonds visually distinguished: **solid edge** (active marriage) vs **dashed edge** (divorced/widowed).
   
@@ -1042,7 +1042,7 @@ Bottom-docked, mobile-expandable.
   - When toggling produces a set equal to all event types, `eventTypes` collapses back to `null` (keeps the URL/store shorter and means the heatmap is unfiltered).
   - `All` resets to `null`; `None` sets to `[]`.
 - The filter is applied alongside the time-window filter inside `MapView`'s `visible` `useMemo` against a `Set<EventType>` for O(1) per-event cost. The focal `PathLayer` is intentionally unfiltered — the focal path is a structural feature, not a per-event view.
-- **Fly-to**: `map.fitBounds` on every scope or focal change, using the bounding box of the filtered data. Does **not** re-fire on React Query refetches; gated by a ref keyed on `${scope}:${focalPersonId}:${eventCount}`. `maxZoom` for fitBounds is 8 to match the basemap cap. Coming back to the map with the scope and focal person it was left with (the back link, the navigation) restores its camera instead (`client/src/shared/lib/mapCamera.ts`, in memory: a reload or a shared link shows the whole scope); **View on map** always shows the whole scope.
+- **Fly-to**: `map.fitBounds` on every scope or focal change, using the bounding box of the filtered data. Does **not** re-fire on React Query refetches; gated by a ref keyed on `${scope}:${focalPersonId}`, so events added or removed meanwhile don't move the camera either. `maxZoom` for fitBounds is 8 to match the basemap cap. Coming back to the map with the scope and focal person it was left with (the back link, the navigation) restores its camera instead (`client/src/shared/lib/mapCamera.ts`, in memory: a reload or a shared link shows the whole scope); **View on map** always shows the whole scope.
 
 #### Day/night themes
 

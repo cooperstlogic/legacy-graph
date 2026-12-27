@@ -39,8 +39,14 @@ import {
     makeCenteringYForce,
     nearestPerson,
 } from './layout';
-import { FOCAL_ZOOM } from '../dashboardState';
+import { FOCAL_ZOOM, type ForceZoom } from '../dashboardState';
 import { GraphLegend } from './GraphLegend';
+
+/** The same view after the middle of the tree's years has changed. */
+function shiftedZoom(zoom: ForceZoom | null, midYear: number | undefined): ForceZoom | null {
+    if (!zoom || zoom.midYear === undefined || midYear === undefined) return zoom;
+    return { ...zoom, cx: zoom.cx + yearToX(zoom.midYear, midYear), midYear };
+}
 
 /** How far a pointer may move between pressing and letting go of a person to be a click (px). */
 const CLICK_DISTANCE = 8;
@@ -87,18 +93,19 @@ export function FamilyGraphPanel() {
         positions: dsState.positions,
         zoom: dsState.zoom,
         rootPersonId: dsState.rootPersonId,
+        openOnFocal: dsState.openOnFocal ?? false,
     }));
     const savedPositionsRef = useRef<Record<string, { x: number; y: number }>>(
         initialState.positions
     );
-    const zoomStateRef = useRef<{ k: number; cx: number; cy: number } | null>(
+    const zoomStateRef = useRef<ForceZoom | null>(
         initialState.zoom
     );
     const zoomRestoredRef = useRef(false);
     const zoomSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     // Hide the force graph canvas until the saved zoom/pan is applied, preventing the
     // default-position flash before the restore setTimeout fires.
-    const [forceGraphReady, setForceGraphReady] = useState(!initialState.zoom);
+    const [forceGraphReady, setForceGraphReady] = useState(!initialState.zoom && !initialState.openOnFocal);
     const dimsRef = useRef(dims);
 
     // ── Root person state ──────────────────────────────────────────────────
@@ -109,7 +116,10 @@ export function FamilyGraphPanel() {
     // Tracks whether simulation is actively running (reheated and not yet stopped)
     const isSimulatingRef = useRef(false);
     // When set, onEngineStop will center the view on this node ID once simulation settles
-    const pendingFocalCenterRef = useRef<string | null>(dsState.centerOnceLaidOut ? initialState.rootPersonId : null);
+    const pendingFocalCenterRef = useRef<string | null>(null);
+    // The person the camera was sent to, until the user moves the graph: it stays with them when
+    // the people are loaded anew at other places (a birth year was corrected)
+    const showingRef = useRef<string | null>(initialState.openOnFocal ? initialState.rootPersonId : null);
 
     // ── saveForceState — persist force-graph state via updateDs ────────────
     const saveForceState = useCallback((overrideRootId?: string | null) => {
@@ -342,17 +352,17 @@ export function FamilyGraphPanel() {
 
         // Skip saving the zoom if we haven't even processed our initial restore yet
         // The graph fires an initial onZoom on mount with default coords we don't want to persist
-        if (!zoomRestoredRef.current && initialState.zoom) return;
+        if (!zoomRestoredRef.current && (initialState.zoom || initialState.openOnFocal)) return;
 
         const center = fgRef.current?.centerAt();
         if (!center) return;
 
-        zoomStateRef.current = { k, cx: center.x, cy: center.y };
+        zoomStateRef.current = { k, cx: center.x, cy: center.y, midYear: yearBoundsRef.current?.midYear };
         if (zoomSaveTimerRef.current) clearTimeout(zoomSaveTimerRef.current);
         zoomSaveTimerRef.current = setTimeout(() => {
             saveForceState();
         }, 300);
-    }, [initialState.zoom, saveForceState]);
+    }, [initialState.zoom, initialState.openOnFocal, saveForceState]);
 
     // ── Restore zoom on mount ──────────────────────────────────────────────
     useEffect(() => {
@@ -363,7 +373,14 @@ export function FamilyGraphPanel() {
             return;
         }
 
-        const saved = initialState.zoom;
+        const showing = showingRef.current;
+        const node = (stableGraphData.nodes as SimNode[]).find(n => n.id === showing);
+        const laidOut = showing ? savedPositionsRef.current[showing] : undefined;
+        // Without a place yet: once the layout has settled
+        if (node && !laidOut) pendingFocalCenterRef.current = showing;
+        const saved = node && laidOut
+            ? { k: FOCAL_ZOOM, cx: node.x ?? laidOut.x, cy: laidOut.y }
+            : shiftedZoom(initialState.zoom, yearBounds?.midYear);
         if (!saved) {
             zoomRestoredRef.current = true;
             setForceGraphReady(true);
@@ -379,9 +396,30 @@ export function FamilyGraphPanel() {
             setTimeout(() => {
                 zoomRestoredRef.current = true;
                 setForceGraphReady(true);
+                // Not told by the zoom events above, which don't count until now
+                if (saved === initialState.zoom) return;
+                zoomStateRef.current = { ...saved, midYear: yearBounds?.midYear };
+                saveForceState();
             }, 50);
         }, 100);
-    }, [stableGraphData, initialState.zoom]);
+    }, [stableGraphData, initialState.zoom, yearBounds, saveForceState]);
+
+    // ── Stay in place when the people are loaded anew ──────────────────────
+    const placedDataRef = useRef<{ data: typeof stableGraphData; midYear?: number }>({ data: null });
+    useEffect(() => {
+        const before = placedDataRef.current;
+        placedDataRef.current = { data: stableGraphData, midYear: yearBounds?.midYear };
+        if (!before.data || !stableGraphData || before.data === stableGraphData || !zoomRestoredRef.current) return;
+        const node = (stableGraphData.nodes as SimNode[]).find(n => n.id === showingRef.current);
+        const y = node && savedPositionsRef.current[node.id as string]?.y;
+        const center = fgRef.current?.centerAt();
+        if (!center) return;
+        if (node && typeof node.x === 'number' && y !== undefined) fgRef.current?.centerAt(node.x, y, 0);
+        else if (before.midYear !== yearBounds?.midYear) {
+            const moved = shiftedZoom({ k: 1, cx: center.x, cy: center.y, midYear: before.midYear }, yearBounds?.midYear);
+            if (moved) fgRef.current?.centerAt(moved.cx, moved.cy, 0);
+        }
+    }, [stableGraphData, yearBounds]);
 
     // ── Cleanup on unmount ─────────────────────────────────────────────────
     useEffect(() => {
@@ -420,6 +458,9 @@ export function FamilyGraphPanel() {
         // We no longer reheat on root change — keep the stable topological layout
         // and just update the visual highlighting and camera focus.
         const changed = id !== rootPersonIdRef.current;
+        showingRef.current = id;
+        // Still waiting for the first layout to settle: now for this person
+        if (pendingFocalCenterRef.current && !isSimulatingRef.current) pendingFocalCenterRef.current = id;
         rootPersonIdRef.current = id;
         setRootPersonId(id);
         saveForceState(id);
@@ -487,6 +528,7 @@ export function FamilyGraphPanel() {
     const focusNode = useCallback(
         (node: SimNode) => {
             if (!fgRef.current) return;
+            showingRef.current = null;
             const live = (stableGraphDataRef.current?.nodes as SimNode[] | undefined)
                 ?.find((n) => n.id === node.id);
             if (live && typeof live.x === 'number' && typeof live.y === 'number') {
@@ -1088,6 +1130,7 @@ export function FamilyGraphPanel() {
         notePointer(e);
         if (e.pointerType !== 'touch') touchesRef.current.multiple = false;
         pressRef.current = { x: e.clientX, y: e.clientY, moved: false, onGraph: true };
+        showingRef.current = null;
     };
     /** From the middle of the person to where they were clicked, in the graph's own units. */
     const clickOffsetRef = useRef({ x: 0, y: 0 });
@@ -1182,6 +1225,7 @@ export function FamilyGraphPanel() {
     }, [refetch, updateDs]);
 
     const handleUnifiedResetView = useCallback(() => {
+        showingRef.current = null;
         if (dsState.vizMode === 'force') fgRef.current?.zoomToFit(400, 60);
         else if (dsState.vizMode === 'fan') fanRef.current?.resetView();
         else pedigreeRef.current?.resetView();
@@ -1451,6 +1495,7 @@ export function FamilyGraphPanel() {
                             onTouchCancelCapture={countTouches}
                             onPointerMoveCapture={handlePointerMove}
                             onPointerLeave={() => hoverPerson(null)}
+                            onWheelCapture={() => { showingRef.current = null; }}
                             onPointerDownCapture={handlePointerDown}
                             onPointerUpCapture={handlePointerUp}
                         >

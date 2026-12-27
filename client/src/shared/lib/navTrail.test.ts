@@ -41,6 +41,13 @@ describe('navTrail', () => {
         expect(previousPage(2, '/people/a')).toMatchObject({ href: '/map?t=1850', title: 'Map' });
     });
 
+    it('knows a page whose address has other letters', () => {
+        recordLocation(at(1, '/people/N_j%C3%B3n'), 'PUSH');
+        nameLocation(1, '/people/N_jón', 'Jón');
+        go(2, '/people/b', 'Ben');
+        expect(previousPage(2, '/people/b')).toMatchObject({ href: '/people/N_j%C3%B3n', title: 'Jón' });
+    });
+
     it('starting again keeps the trail only on a page of it', () => {
         go(1, '/people/a', 'Ada');
         startTrail(at(1, '/people/a'));

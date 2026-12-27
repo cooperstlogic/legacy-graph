@@ -1,3 +1,4 @@
+import { useKeptState } from '@/shared/lib/keptState';
 import { useRef, useEffect, useCallback, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useStories, useDeleteStory } from '@/shared/api/hooks';
@@ -53,7 +54,7 @@ export function StoriesListPage() {
     const [debouncedFilter, setDebouncedFilter] = useState(storiesFeedFilter);
     const [deleteTarget, setDeleteTarget] = useState<StoryFeedItem | null>(null);
     const { canEdit } = usePermissions();
-    const [chips, setChips] = useState<PersonChipData[]>([]);
+    const [chips, setChips] = useKeptState<PersonChipData[]>('stories.people', []);
 
     // Debounce filter
     useEffect(() => {

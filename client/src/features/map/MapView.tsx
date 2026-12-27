@@ -141,6 +141,8 @@ export function MapView() {
             (window as unknown as { __map?: MapLibreMap }).__map = undefined;
             map.remove();
             mapRef.current = null;
+            // The next map (React's double mount in development) starts over
+            cameraScope.current = null;
             overlayRef.current = null;
         };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -159,19 +161,18 @@ export function MapView() {
     }, [events.data]);
 
     // Fly to the extent of the current filtered data whenever the bbox actually changes.
-    const lastFlownToKey = useRef<string | null>(null);
     useEffect(() => {
         if (!mapRef.current || !events.data) return;
-        const key = `${scope}:${focalPersonId ?? '_'}:${events.data.events.length}`;
-        if (lastFlownToKey.current === key) return;
+        // Not the number of events: one added while away must not move the camera
+        const key = `${scope}:${focalPersonId ?? '_'}`;
+        if (cameraScope.current === key) return;
         if (restoredScope.current) {
             // The stores are ahead of this render: wait for its events
-            if (restoredScope.current === currentScopeKey() && restoredScope.current !== `${scope}:${focalPersonId ?? '_'}`) return;
-            const back = restoredScope.current === `${scope}:${focalPersonId ?? '_'}`;
+            if (restoredScope.current === currentScopeKey() && restoredScope.current !== key) return;
+            const back = restoredScope.current === key;
             restoredScope.current = null;
             if (back) {
-                lastFlownToKey.current = key;
-                cameraScope.current = `${scope}:${focalPersonId ?? '_'}`;
+                cameraScope.current = key;
                 return;
             }
         }
@@ -179,8 +180,7 @@ export function MapView() {
         if (!bbox) return;
         const [w, s, e, n] = bbox;
         mapRef.current.fitBounds([[w, s], [e, n]], { padding: 60, duration: 400, maxZoom: BASEMAP_MAX_ZOOM });
-        lastFlownToKey.current = key;
-        cameraScope.current = `${scope}:${focalPersonId ?? '_'}`;
+        cameraScope.current = key;
     }, [scope, focalPersonId, events.data]);
 
     // Rebuild deck.gl layers whenever events / zoom / scope change. Time-window

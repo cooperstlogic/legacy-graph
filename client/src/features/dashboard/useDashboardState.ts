@@ -34,7 +34,7 @@ export function useDashboardState(): [DashboardState, (updates: Partial<Dashboar
         setDsState((prev) => {
             const next = { ...prev, ...updates };
             // Don't persist rootPersonId into dashboard-state-v1 — focalStore owns it.
-            saveDashboardState({ ...next, centerOnceLaidOut: undefined, rootPersonId: null, viewsOf: next.rootPersonId });
+            saveDashboardState({ ...next, openOnFocal: undefined, rootPersonId: null, viewsOf: next.rootPersonId });
             return next;
         });
     }, [setFocal]);

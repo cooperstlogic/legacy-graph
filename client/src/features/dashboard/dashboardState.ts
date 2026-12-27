@@ -6,11 +6,15 @@ const DS_KEY = 'dashboard-state-v1';
 // Legacy key — read once during migration from the force-only state shape.
 const LEGACY_FORCE_KEY = 'fg-state-v5';
 
+/** The force graph's zoom and the middle of its view. People stand at their birth year, counted
+ *  from `midYear`, the middle of the tree's years when it was saved: it changes with the tree. */
+export interface ForceZoom { k: number; cx: number; cy: number; midYear?: number }
+
 export interface DashboardState {
     rootPersonId: string | null;
     vizMode: 'force' | 'fan' | 'pedigree';
     positions: Record<string, { x: number; y: number }>;
-    zoom: { k: number; cx: number; cy: number } | null;
+    zoom: ForceZoom | null;
     fanMaxGen: number;
     pedigreeOrientation: 'horizontal' | 'vertical';
     fanView: ViewState | null;
@@ -18,8 +22,8 @@ export interface DashboardState {
     pedigreeExpanded: { up: string[]; down: string[]; siblings: string[] } | null;
     /** The focal person that fanView, pedigreeView and pedigreeExpanded were saved for. */
     viewsOf?: string | null;
-    /** The force graph goes to the focal person when its layout has settled. Not saved. */
-    centerOnceLaidOut?: boolean;
+    /** The force graph opens on the focal person, not where it was left. Not saved. */
+    openOnFocal?: boolean;
     /** Whether the charts' legends are open. null until the user chooses: closed in compact charts. */
     legendOpen: boolean | null;
 }
@@ -68,16 +72,11 @@ export const FOCAL_ZOOM = 1.4;
  *  to see (`show`: View on graph), is shown from the start, in the force graph in the middle. */
 export function forFocalPerson(state: DashboardState, focalPersonId: string | null, show = false): DashboardState {
     const own = !show && (state.viewsOf === undefined || state.viewsOf === focalPersonId);
-    const at = focalPersonId ? state.positions[focalPersonId] : undefined;
     return {
         ...state,
         rootPersonId: focalPersonId,
         ...(own ? {} : { fanView: null, pedigreeView: null, pedigreeExpanded: null }),
-        ...(own || !focalPersonId ? {} : {
-            zoom: at ? { k: FOCAL_ZOOM, cx: at.x, cy: at.y } : null,
-            // Not laid out yet: once they are
-            centerOnceLaidOut: !at,
-        }),
+        openOnFocal: !own && focalPersonId !== null,
     };
 }
 

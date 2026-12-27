@@ -33,8 +33,14 @@ export function startTrail(location: TrailLocation) {
     recordLocation(location, 'START');
 }
 
+/** As the router gives it to pages: the history has it encoded. */
+function decoded(pathname: string) {
+    try { return decodeURI(pathname); } catch { return pathname; }
+}
+
 /** Every navigation. A new page replaces those that were ahead. */
-export function recordLocation({ href, pathname, state }: TrailLocation, action: string) {
+export function recordLocation({ href, pathname: encoded, state }: TrailLocation, action: string) {
+    const pathname = decoded(encoded);
     const index = state.__TSR_index;
     if (action === 'PUSH') trail = trail.slice(0, index);
     const known = trail[index];

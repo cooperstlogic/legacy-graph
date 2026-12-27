@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { AUTH_BASE } from './authSession';
 import { DESKTOP, PERSON_ID, PHONE, button, fakePages, gotoMap, gotoPerson, person, topBar } from './fakePages';
 
 // Moving between the charts, the map and the pages of people without losing one's place
@@ -24,6 +25,23 @@ async function settled(page: Page) {
         return !!last && last === was;
     }, { timeout: 20_000, intervals: [600] }).toBe(true);
     return (await saved(page)).zoom!;
+}
+
+/** The force graph comes to rest with this person in the middle. */
+async function expectInMiddle(page: Page, id: string) {
+    await expect(async () => {
+        const zoom = await settled(page);
+        const at = (await saved(page)).positions[id];
+        expect(Math.abs(zoom.cx - at.x)).toBeLessThan(2);
+        expect(Math.abs(zoom.cy - at.y)).toBeLessThan(2);
+    }).toPass({ timeout: 15_000 });
+    // On screen too, not only in what was saved
+    const box = (await page.locator('canvas').first().boundingBox())!;
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.click(middle.x, middle.y);
+    await expect(preview(page)).toContainText(id === PERSON_ID ? NAME : 'Number5');
+    await page.mouse.click(middle.x - 60, middle.y + 90);
+    await expect(preview(page)).toHaveCount(0);
 }
 
 async function openGraph(page: Page, focalId: string | null = PERSON_ID, vizMode = 'force') {
@@ -203,7 +221,10 @@ test.describe('Back link', () => {
         await gotoPerson(page);
         await button(topBar(page), 'Write a story').click();
         await expect(page).toHaveURL(/stories\/new/);
+        // Something to lose, so that leaving asks, however fast the editor loads
+        await page.getByPlaceholder('Story title…').fill('The mill');
         await back(page, NAME).click();
+        await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard', exact: true }).click();
         await title(page, NAME);
         await expect(back(page, 'People')).toBeVisible();
     });
@@ -231,10 +252,7 @@ test.describe('View on graph and on map', () => {
             await button(topBar(page), 'View on graph').click();
             await title(page, 'Graph');
             await expect(page.getByPlaceholder('Focal person…')).toHaveValue(NAME);
-            const zoom = await settled(page);
-            const at = (await saved(page)).positions[PERSON_ID];
-            expect(Math.abs(zoom.cx - at.x)).toBeLessThan(2);
-            expect(Math.abs(zoom.cy - at.y)).toBeLessThan(2);
+            await expectInMiddle(page, PERSON_ID);
             await page.getByRole('button', { name: 'Undo' }).click();
             await expect(page.getByPlaceholder('Focal person…')).toHaveValue('Person Number5');
             expect(await focal(page)).toBe(OTHER);
@@ -252,9 +270,7 @@ test.describe('View on graph and on map', () => {
         await button(topBar(page), 'View on graph').click();
         await title(page, 'Graph');
         await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
-        const zoom = await settled(page);
-        expect(Math.abs(zoom.cy - (await saved(page)).positions[PERSON_ID].y)).toBeLessThan(2);
-        expect(Math.abs(zoom.cx - (await saved(page)).positions[PERSON_ID].x)).toBeLessThan(2);
+        await expectInMiddle(page, PERSON_ID);
     });
 
     test('phone: in the "⋯" menu; View on map shows their events, all years of them', async ({ page }) => {
@@ -294,4 +310,187 @@ test.describe('View on graph and on map', () => {
         await expect(button(topBar(page), 'View on graph')).toBeVisible();
         await expect(button(topBar(page), 'View on map')).toHaveCount(0);
     });
+});
+
+type Camera = { jumpTo(o: object): void; getZoom(): number; getCenter(): { lng: number; lat: number } };
+const camera = (page: Page) => page.evaluate(() => { const m = (window as unknown as { __map: Camera }).__map; return { zoom: m.getZoom(), ...m.getCenter() }; });
+interface Node { id: string; birthYear: number | null }
+
+test.describe('What changed meanwhile', () => {
+    /** The graph the page gets, with these people's birth years changed. */
+    const withYears = async (page: Page, years: Record<string, number>) => {
+        await page.route(url => url.pathname === '/api/graph', async (route) => {
+            const json = { nodes: GRAPH.nodes.map(n => ({ ...n, birthYear: years[n.id] ?? n.birthYear })), edges: GRAPH.edges };
+            await route.fulfill({ json });
+        });
+    };
+    const GRAPH = {
+        nodes: Array.from({ length: 15 }, (_, i) => ({
+            id: i ? `N_dlg-row-${i}` : PERSON_ID, label: i ? `Person Number${i}` : NAME, sex: 'F',
+            birthYear: 1950 - 30 * Math.floor(Math.log2(i + 1)), deathYear: null, birthPlace: null, deathPlace: null, primaryAsset: null,
+        })) as (Node & Record<string, unknown>)[],
+        edges: Array.from({ length: 14 }, (_, i) => ({ source: i < 2 ? PERSON_ID : `N_dlg-row-${Math.floor(i / 2)}`, target: `N_dlg-row-${i + 1}`, type: 'parent_child' })),
+    };
+    for (const reload of [true, false]) {
+        test(`a corrected birth year: View on graph still has the person in the middle (${reload ? 'loaded anew' : 'in the open app'})`, async ({ page }) => {
+            await fakePages(page);
+            await withYears(page, {});
+            await page.setViewportSize(DESKTOP);
+            await openGraph(page, OTHER);
+            const at = await findPerson(page);
+            await page.mouse.click(at.x, at.y);
+            await preview(page).getByRole('button', { name: 'Profile' }).click();
+            await title(page, 'Relative Number5');
+            await withYears(page, { [PERSON_ID]: 1990 });
+            if (reload) await page.reload();
+            await button(topBar(page), 'View on graph').click();
+            await title(page, 'Graph');
+            await expectInMiddle(page, OTHER);
+        });
+    }
+
+    test('a corrected birth year: Back shows the same people', async ({ page }) => {
+        await fakePages(page);
+        await withYears(page, {});
+        await page.setViewportSize(DESKTOP);
+        await openGraph(page);
+        const at = await findPerson(page);
+        await page.mouse.click(at.x, at.y);
+        await preview(page).getByRole('button', { name: 'Profile' }).click();
+        await title(page, 'Relative Number5');
+        await withYears(page, { [PERSON_ID]: 1990 });
+        await page.reload();
+        await back(page, 'Graph').click();
+        await title(page, 'Graph');
+        await expectInMiddle(page, OTHER);
+    });
+
+    test('Undo before the first layout has settled ends on who was the focal person', async ({ page }) => {
+        await fakePages(page);
+        await page.setViewportSize(DESKTOP);
+        await page.addInitScript((id) => {
+            if (!localStorage.getItem('legacy-graph-focal-v1')) localStorage.setItem('legacy-graph-focal-v1', JSON.stringify({ state: { focalPersonId: id }, version: 1 }));
+        }, OTHER);
+        await gotoPerson(page);
+        await button(topBar(page), 'View on graph').click();
+        await expect(page.getByPlaceholder('Focal person…')).toHaveValue(NAME);
+        await page.getByRole('button', { name: 'Undo' }).click();
+        await expect(page.getByPlaceholder('Focal person…')).toHaveValue('Person Number5');
+        // Past the end of the layout (150 ticks), when the camera moves once more
+        await page.waitForTimeout(5000);
+        await expectInMiddle(page, OTHER);
+    });
+
+    // The production build: React's double mount in development takes another way through this
+    test('an event more or less: the map stays where it was', async ({ page }) => {
+        await fakePages(page);
+        let count = 6;
+        const event = (i: number) => ({
+            id: `event-${i}`, person_id: PERSON_ID, person_name: NAME, type: 'birth', lat: 64.15, lng: -21.94,
+            sort_date: `${1850 + i * 10}-01-01`, sort_end_date: null, has_assets: false, place_name: 'Millbrook',
+        });
+        await page.route(url => url.pathname === '/api/map/events', route => route.fulfill({
+            json: { events: Array.from({ length: count }, (_, i) => event(i)), extent: { minDate: '1850-01-01', maxDate: '1980-01-01', bbox: [-22, 64, -21, 65] } },
+        }));
+        await page.clock.install();
+        await page.setViewportSize(DESKTOP);
+        await page.goto(`${AUTH_BASE}/map?event=event-0`);
+        const link = page.getByRole('link', { name: NAME });
+        await expect(link).toBeVisible({ timeout: 30_000 });
+        await expect.poll(async () => (await camera(page)).lat).toBeGreaterThan(60);
+        await page.waitForTimeout(800);
+        await page.evaluate(() => (window as unknown as { __map: Camera }).__map.jumpTo({ center: [10, 50], zoom: 4 }));
+        await link.click();
+        await title(page, NAME);
+        count = 7;
+        await page.clock.fastForward(40_000); // the map's events are out of date
+        const loaded = page.waitForResponse(/\/api\/map\/events/);
+        await back(page, 'Map').click();
+        await loaded;
+        await page.waitForTimeout(1000);
+        const now = await camera(page);
+        expect(now.zoom).toBeCloseTo(4, 1);
+        expect(now.lat).toBeCloseTo(50, 0);
+    });
+});
+
+test('View on map shows every type of event, and Undo puts the map back as it was', async ({ page }) => {
+    await fakePages(page);
+    await withPlace(page);
+    await page.setViewportSize(DESKTOP);
+    await page.addInitScript((id) => {
+        if (localStorage.getItem('legacy-graph-focal-v1')) return;
+        localStorage.setItem('legacy-graph-focal-v1', JSON.stringify({ state: { focalPersonId: id }, version: 1 }));
+        localStorage.setItem('legacy-graph-map-prefs-v1', JSON.stringify({ state: { scope: 'all', granularity: 'decade', speed: 1, loop: false, eventTypes: ['marriage'] }, version: 1 }));
+    }, OTHER);
+    const types = () => page.evaluate(() => JSON.parse(localStorage.getItem('legacy-graph-map-prefs-v1')!).state.eventTypes as string[] | null);
+    await gotoMap(page, '?event=event-0&t=1850&t_end=1870');
+    await page.getByRole('link', { name: NAME }).click();
+    await button(topBar(page), 'View on map').click();
+    await expect(page).toHaveURL(/scope=focal.*t=1921&t_end=1963/);
+    expect(await types()).toBeNull();
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(page).toHaveURL(/t=1850&t_end=1870/);
+    await expect(page).not.toHaveURL(/scope=/);
+    await expect(page.getByPlaceholder('Focal person…')).toHaveValue('Person Number5');
+    expect(await types()).toEqual(['marriage']);
+});
+
+test('Open on Graph in the map\'s drawer has the person in the middle', async ({ page }) => {
+    await fakePages(page);
+    await page.setViewportSize(DESKTOP);
+    await openGraph(page);
+    await findPerson(page);
+    await gotoMap(page, '?event=event-0');
+    await page.getByRole('link', { name: 'Open on Graph' }).click();
+    await title(page, 'Graph');
+    await expectInMiddle(page, PERSON_ID);
+});
+
+for (const mode of ['fan', 'pedigree'] as const) {
+    test(`View on graph shows the ${mode} from its start position`, async ({ page }) => {
+        await fakePages(page);
+        await page.setViewportSize(DESKTOP);
+        await page.addInitScript(({ id, mode }) => {
+            if (localStorage.getItem('dashboard-state-v1')) return;
+            localStorage.setItem('dashboard-state-v1', JSON.stringify({ vizMode: mode }));
+            localStorage.setItem('legacy-graph-focal-v1', JSON.stringify({ state: { focalPersonId: id }, version: 1 }));
+        }, { id: PERSON_ID, mode });
+        await page.goto('/');
+        const chart = page.getByTestId(mode === 'fan' ? 'fan-chart-svg' : 'pedigree-svg');
+        const transform = () => chart.locator('> g').getAttribute('transform');
+        await expect(chart).toBeVisible();
+        await page.waitForTimeout(500);
+        const start = await transform();
+        const box = (await chart.boundingBox())!;
+        await page.mouse.move(box.x + 30, box.y + 200);
+        await page.mouse.down();
+        await page.mouse.move(box.x + 180, box.y + 260, { steps: 5 });
+        await page.mouse.up();
+        await expect.poll(transform).not.toBe(start);
+        await page.waitForTimeout(500);
+        await page.goto(`/people/${PERSON_ID}`);
+        await button(topBar(page), 'View on graph').click();
+        await expect(chart).toBeVisible();
+        await expect.poll(transform).toBe(start);
+    });
+}
+
+test('Back to a list or a search finds what was searched for', async ({ page }) => {
+    await fakePages(page);
+    await page.setViewportSize(DESKTOP);
+    await page.goto('/people');
+    await page.getByPlaceholder(/filter|search/i).first().fill('Found');
+    await page.getByText('Found Person0').first().click();
+    await back(page, 'People').click();
+    await title(page, 'People');
+    await expect(page.getByPlaceholder(/filter|search/i).first()).toHaveValue('Found');
+    await expect(page.getByText('Found Person0').first()).toBeVisible();
+
+    await page.goto('/search');
+    await page.getByPlaceholder('Search people, stories, places…').fill('Found');
+    await page.getByText('Found Person0').first().click();
+    await back(page, 'Search').click();
+    await title(page, 'Search');
+    await expect(page.getByPlaceholder('Search people, stories, places…')).toHaveValue('Found');
 });
