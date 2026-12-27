@@ -35,6 +35,7 @@ const DISMISS_THRESHOLD = 80;
 
 export function EventDrawer({ events, active, onSelect, onBack, onClose }: Props) {
     const setFocal = useFocalStore((s) => s.setFocal);
+    const requestOnGraph = useFocalStore((s) => s.requestOnGraph);
     const [dragY, setDragY] = useState(0);
     const dragStartY = useRef<number | null>(null);
 
@@ -135,7 +136,7 @@ export function EventDrawer({ events, active, onSelect, onBack, onClose }: Props
                                     Set as focal
                                 </Button>
                                 <Button size="sm" variant="outline" asChild>
-                                    <Link to="/" onClick={() => setFocal(detail.person_id)}>
+                                    <Link to="/" onClick={() => requestOnGraph(detail.person_id)}>
                                         Open on Graph
                                     </Link>
                                 </Button>

@@ -21,10 +21,14 @@ import { MapFocalPicker, MapToolbar } from './MapToolbar';
 import { EventDrawer } from './EventDrawer';
 import { PageShell } from '@/shared/components/layout/PageShell';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
+import { savedMapCamera, saveMapCamera } from '@/shared/lib/mapCamera';
 import type { MapEvent, MapSearch } from './types';
 import type { EventType } from './eventTypes';
 
 setWorkerUrl(maplibreWorkerUrl);
+
+/** Whose events the map shows: a camera belongs to one of these. */
+const currentScopeKey = () => `${useMapPrefsStore.getState().scope}:${useFocalStore.getState().focalPersonId ?? '_'}`;
 
 export function MapView() {
     const theme = useUIStore((s) => s.theme);
@@ -85,15 +89,24 @@ export function MapView() {
 
     const events = useMapEvents({ scope, focalPersonId });
 
+    // The scope whose events the camera shows, and the one it was left at, which it comes back to
+    // instead of flying to its events. Read off the stores: the URL has been applied to them, but
+    // this render's values are from before that.
+    const cameraScope = useRef<string | null>(null);
+    const restoredScope = useRef<string | null>(null);
+
     // Initialize MapLibre + deck.gl overlay on mount.
     useEffect(() => {
         if (!containerRef.current || mapRef.current) return;
         const style = theme === 'dark' ? nightStyle() : dayStyle();
+        const camera = savedMapCamera();
+        const restored = camera?.scopeKey === currentScopeKey() ? camera : null;
+        restoredScope.current = restored?.scopeKey ?? null;
         const map = new MapLibreMap({
             container: containerRef.current,
             style,
-            center: [0, 30],
-            zoom: 2,
+            center: restored?.center ?? [0, 30],
+            zoom: restored?.zoom ?? 2,
             minZoom: 0,
             maxZoom: BASEMAP_MAX_ZOOM,
             attributionControl: { compact: true },
@@ -109,6 +122,12 @@ export function MapView() {
         };
         map.on('zoom', onZoom);
         map.on('zoomend', onZoom);
+        onZoom();
+        map.on('moveend', () => {
+            if (!cameraScope.current) return; // still where every map starts
+            const { lng, lat } = map.getCenter();
+            saveMapCamera({ scopeKey: cameraScope.current, center: [lng, lat], zoom: map.getZoom() });
+        });
         const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
         map.addControl(overlay as unknown as IControl);
         mapRef.current = map;
@@ -145,11 +164,23 @@ export function MapView() {
         if (!mapRef.current || !events.data) return;
         const key = `${scope}:${focalPersonId ?? '_'}:${events.data.events.length}`;
         if (lastFlownToKey.current === key) return;
+        if (restoredScope.current) {
+            // The stores are ahead of this render: wait for its events
+            if (restoredScope.current === currentScopeKey() && restoredScope.current !== `${scope}:${focalPersonId ?? '_'}`) return;
+            const back = restoredScope.current === `${scope}:${focalPersonId ?? '_'}`;
+            restoredScope.current = null;
+            if (back) {
+                lastFlownToKey.current = key;
+                cameraScope.current = `${scope}:${focalPersonId ?? '_'}`;
+                return;
+            }
+        }
         const bbox = events.data.extent.bbox;
         if (!bbox) return;
         const [w, s, e, n] = bbox;
         mapRef.current.fitBounds([[w, s], [e, n]], { padding: 60, duration: 400, maxZoom: BASEMAP_MAX_ZOOM });
         lastFlownToKey.current = key;
+        cameraScope.current = `${scope}:${focalPersonId ?? '_'}`;
     }, [scope, focalPersonId, events.data]);
 
     // Rebuild deck.gl layers whenever events / zoom / scope change. Time-window

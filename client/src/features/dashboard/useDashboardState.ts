@@ -12,9 +12,14 @@ import type { DashboardState } from './dashboardState';
  */
 export function useDashboardState(): [DashboardState, (updates: Partial<DashboardState>) => void] {
     const [dsState, setDsState] = useState<DashboardState>(() => {
+        // First: it brings an older version's state to where the focal person is taken over from
+        const saved = loadDashboardState();
         migrateFocalFromDashboardState();
-        return forFocalPerson(loadDashboardState(), useFocalStore.getState().focalPersonId);
+        const { focalPersonId: focal, showOnGraph } = useFocalStore.getState();
+        return forFocalPerson(saved, focal, showOnGraph !== null && showOnGraph === focal);
     });
+    // Shown: the next visit is as this one was left
+    useEffect(() => { useFocalStore.setState({ showOnGraph: null }); }, []);
     const focalPersonId = useFocalStore((s) => s.focalPersonId);
     const setFocal = useFocalStore((s) => s.setFocal);
     const setVizModeStore = useUIStore((s) => s.setDashboardVizMode);
@@ -29,7 +34,7 @@ export function useDashboardState(): [DashboardState, (updates: Partial<Dashboar
         setDsState((prev) => {
             const next = { ...prev, ...updates };
             // Don't persist rootPersonId into dashboard-state-v1 — focalStore owns it.
-            saveDashboardState({ ...next, rootPersonId: null, viewsOf: next.rootPersonId });
+            saveDashboardState({ ...next, centerOnceLaidOut: undefined, rootPersonId: null, viewsOf: next.rootPersonId });
             return next;
         });
     }, [setFocal]);

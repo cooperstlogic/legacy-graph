@@ -37,7 +37,9 @@ import {
     computeGenerationLevels,
     computeFamilyClusterY,
     makeCenteringYForce,
+    nearestPerson,
 } from './layout';
+import { FOCAL_ZOOM } from '../dashboardState';
 import { GraphLegend } from './GraphLegend';
 
 /** How far a pointer may move between pressing and letting go of a person to be a click (px). */
@@ -107,7 +109,7 @@ export function FamilyGraphPanel() {
     // Tracks whether simulation is actively running (reheated and not yet stopped)
     const isSimulatingRef = useRef(false);
     // When set, onEngineStop will center the view on this node ID once simulation settles
-    const pendingFocalCenterRef = useRef<string | null>(null);
+    const pendingFocalCenterRef = useRef<string | null>(dsState.centerOnceLaidOut ? initialState.rootPersonId : null);
 
     // ── saveForceState — persist force-graph state via updateDs ────────────
     const saveForceState = useCallback((overrideRootId?: string | null) => {
@@ -218,7 +220,7 @@ export function FamilyGraphPanel() {
             const node = (gd.nodes as SimNode[]).find(n => n.id === pendingId);
             if (node && typeof node.x === 'number' && typeof node.y === 'number') {
                 fgRef.current.centerAt(node.x, node.y, 600);
-                fgRef.current.zoom(1.4, 600);
+                fgRef.current.zoom(FOCAL_ZOOM, 600);
             }
         }
 
@@ -443,10 +445,15 @@ export function FamilyGraphPanel() {
             const node = gd && (gd.nodes as SimNode[]).find(n => n.id === id);
             if (node && typeof node.x === 'number' && typeof node.y === 'number') {
                 fgRef.current.centerAt(node.x, node.y, 600);
-                fgRef.current.zoom(1.4, 600);
+                fgRef.current.zoom(FOCAL_ZOOM, 600);
             }
         }
     }, [saveForceState, updateDs]);
+
+    // Changed elsewhere while the graph is open (Undo after View on graph)
+    useEffect(() => {
+        if (dsState.rootPersonId !== rootPersonIdRef.current) handleSetRoot(dsState.rootPersonId);
+    }, [dsState.rootPersonId, handleSetRoot]);
 
     const focalPickerNodes = useMemo<FocalPickerNode[]>(() => {
         if (!stableGraphData) return [];
@@ -492,12 +499,19 @@ export function FamilyGraphPanel() {
         [],
     );
 
-    // ── Node hover ─────────────────────────────────────────────────────────
-    const handleNodeHover = useCallback((node: NodeObject | null) => {
-        const id = node ? String(node.id) : null;
+    // ── Who is under the pointer ───────────────────────────────────────────
+    // Found by distance, not by the library, which reads a colour from a hidden canvas: browsers
+    // that protect against fingerprinting (Brave) alter what is read, and then nobody is found.
+    const personAt = useCallback((clientX: number, clientY: number, byFinger: boolean): SimNode | null => {
+        const box = containerRef.current?.getBoundingClientRect();
+        const at = box && fgRef.current?.screen2GraphCoords(clientX - box.left, clientY - box.top);
+        if (!at) return null;
+        return nearestPerson((stableGraphDataRef.current?.nodes ?? []) as SimNode[], at, zoomLevelRef.current, byFinger);
+    }, []);
+    const hoverPerson = (id: string | null) => {
         hoveredNodeIdRef.current = id;
         setHoveredNodeId(id);
-    }, []);
+    };
 
     // ── Pre-compute routing maps ───────────────────────────────────────────
     const childParentsMapRef = useRef<Map<string, SimNode[]>>(new Map()); // childId -> parents
@@ -1046,8 +1060,7 @@ export function FamilyGraphPanel() {
         return isDark ? `rgba(148,163,184,${alpha})` : `rgba(71,85,105,${alpha})`;
     }, [matchingIds, genLevels, isDark]);
 
-    // A touch that moved, or was one of two fingers, was panning or pinching: the library calls
-    // it a click all the same when it ends on a person.
+    // One of two fingers was pinching, wherever it is lifted.
     const touchesRef = useRef({ down: 0, multiple: false });
     const countTouches = (e: React.TouchEvent) => {
         const down = e.touches.length;
@@ -1055,7 +1068,7 @@ export function FamilyGraphPanel() {
     };
     // With a preview open the graph is above its backdrop, so that it can be moved: a click
     // anywhere on it, moving aside, closes the preview, also one on another person.
-    const pressRef = useRef({ x: 0, y: 0, closed: false, onGraph: false });
+    const pressRef = useRef({ x: 0, y: 0, moved: false, onGraph: false });
     useEffect(() => {
         // Runs before handlePointerDown: a press elsewhere, as on the preview's text, is no click
         // on the graph when it ends there
@@ -1064,37 +1077,45 @@ export function FamilyGraphPanel() {
         return () => window.removeEventListener('pointerdown', pressed, true);
     }, []);
     const notePointer = (e: React.PointerEvent) => setByMouse(e.pointerType === 'mouse');
+    const handlePointerMove = (e: React.PointerEvent) => {
+        notePointer(e);
+        const press = pressRef.current;
+        if (press.onGraph && Math.hypot(e.clientX - press.x, e.clientY - press.y) > CLICK_DISTANCE) press.moved = true;
+        const hovered = e.pointerType === 'mouse' && e.buttons === 0 ? personAt(e.clientX, e.clientY, false) : null;
+        hoverPerson(hovered ? String(hovered.id) : null);
+    };
     const handlePointerDown = (e: React.PointerEvent) => {
         notePointer(e);
         if (e.pointerType !== 'touch') touchesRef.current.multiple = false;
-        pressRef.current = { x: e.clientX, y: e.clientY, closed: false, onGraph: true };
+        pressRef.current = { x: e.clientX, y: e.clientY, moved: false, onGraph: true };
     };
-    const handlePointerUp = (e: React.PointerEvent) => {
-        const press = pressRef.current;
-        if (e.button !== 0 || !press.onGraph || !clickedNodeRef.current || touchesRef.current.multiple) return;
-        if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > CLICK_DISTANCE) return;
-        press.closed = true;
-        closePreview();
-    };
-    const closePreview = () => { setClickedNode(null); hoveredNodeIdRef.current = null; setHoveredNodeId(null); };
-
     /** From the middle of the person to where they were clicked, in the graph's own units. */
     const clickOffsetRef = useRef({ x: 0, y: 0 });
-    const handleNodeClick = useCallback(
-        (node: NodeObject, up: MouseEvent, pressed?: MouseEvent) => {
-            if (touchesRef.current.multiple || pressRef.current.closed) return;
-            if (pressed && Math.hypot(up.clientX - pressed.clientX, up.clientY - pressed.clientY) > CLICK_DISTANCE) return;
+    // Not the library's onNodeClick: it takes a finger that trembles by a pixel for a drag.
+    const handlePointerUp = (e: React.PointerEvent) => {
+        const press = pressRef.current;
+        if (e.button !== 0 || !press.onGraph || press.moved || touchesRef.current.multiple) return;
+        press.onGraph = false;
+        if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > CLICK_DISTANCE) return;
+        if (clickedNodeRef.current) return closePreview();
+        const { clientX, clientY } = e;
+        const person = personAt(clientX, clientY, e.pointerType !== 'mouse');
+        if (!person) return;
+        // After this press's own click event, which would otherwise land on the card
+        setTimeout(() => {
+            const box = containerRef.current?.getBoundingClientRect();
+            if (!box) return;
             // Where the pointer is, so the click card appears at the same spot as the hover card,
             // making the transition look like an expansion.
-            const box = containerRef.current!.getBoundingClientRect();
-            const at = { x: up.clientX - box.left, y: up.clientY - box.top };
+            const at = { x: clientX - box.left, y: clientY - box.top };
             const inGraph = fgRef.current?.screen2GraphCoords(at.x, at.y);
-            clickOffsetRef.current = inGraph ? { x: inGraph.x - (node.x ?? 0), y: inGraph.y - (node.y ?? 0) } : { x: 0, y: 0 };
-            setClickedNode(node as SimNode);
+            clickOffsetRef.current = inGraph ? { x: inGraph.x - (person.x ?? 0), y: inGraph.y - (person.y ?? 0) } : { x: 0, y: 0 };
+            setClickedNode(person);
             setClickedNodeScreenPos(at);
-        },
-        [],
-    );
+        }, 30);
+    };
+    const closePreview = () => { setClickedNode(null); hoverPerson(null); };
+
     // The card follows its person when the graph is moved or zoomed, still settles, or its panel
     // changes size (a turned phone)
     const followNode = useCallback(() => {
@@ -1420,6 +1441,7 @@ export function FamilyGraphPanel() {
                                 visibility: dsState.vizMode === 'force' ? 'visible' : 'hidden',
                                 pointerEvents: dsState.vizMode === 'force' ? 'auto' : 'none',
                                 opacity: forceGraphReady ? 1 : 0,
+                                cursor: hoveredNodeId ? 'pointer' : undefined,
                                 // Between the open preview's backdrop (20) and its card (30)
                                 zIndex: clickedNode ? 25 : undefined,
                             }}
@@ -1427,7 +1449,8 @@ export function FamilyGraphPanel() {
                             onTouchStartCapture={countTouches}
                             onTouchEndCapture={countTouches}
                             onTouchCancelCapture={countTouches}
-                            onPointerMoveCapture={notePointer}
+                            onPointerMoveCapture={handlePointerMove}
+                            onPointerLeave={() => hoverPerson(null)}
                             onPointerDownCapture={handlePointerDown}
                             onPointerUpCapture={handlePointerUp}
                         >
@@ -1449,9 +1472,7 @@ export function FamilyGraphPanel() {
                                 linkDirectionalArrowColor={getParentChildArrowColor}
                                 linkCanvasObject={drawLink}
                                 linkCanvasObjectMode={(link: LinkObject) => ((link as SimLink).type === 'spouse' || (link as SimLink).type === 'parent_child') ? 'replace' : undefined}
-                                onNodeClick={handleNodeClick}
                                 onNodeDragEnd={handleNodeDragEnd}
-                                onNodeHover={handleNodeHover}
                                 onZoom={handleZoom}
                                 onRenderFramePre={drawBackground}
                                 onRenderFramePost={handleFrame}

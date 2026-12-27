@@ -1,3 +1,4 @@
+import { clearTrail } from '@/shared/lib/navTrail';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { throwApiError } from './errors';
 import { toastFailure } from '@/shared/lib/errorToast';
@@ -118,6 +119,7 @@ export function useLogout(failure = 'Failed to sign out. You are still signed in
             queryClient.setQueryData<Session>(SESSION_QUERY_KEY, { authEnabled: true, username: null, role: null });
             queryClient.removeQueries({ predicate: q => q.queryKey[0] !== SESSION_QUERY_KEY[0] });
             resetNotebookSaves();
+            clearTrail();
             // With guest access on, the app comes back as a guest's (on a fresh cache)
             void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
         },

@@ -780,7 +780,7 @@ test.describe('phone: one column with tabs', () => {
         await open(page, { width: 390, height: 400 });
         await page.getByRole('link', { name: seed.childName }).click();
         await expect(page.getByRole('heading', { level: 1, name: seed.childName })).toBeVisible();
-        await page.getByRole('link', { name: seed.parentName }).click();
+        await page.getByTestId('page-body').getByRole('link', { name: seed.parentName }).click();
         await expect(page.getByRole('heading', { level: 1, name: seed.parentName })).toBeVisible();
         await expect(page.getByTitle('Click to edit name')).toBeInViewport();
 

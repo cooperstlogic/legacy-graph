@@ -146,7 +146,8 @@ client/src/
     lib/         assets, avatarCrop, breakpoint (useBreakpoint), cn,
                  keyboardInset (on-screen keyboard's height),
                  scrollReveal (fields and dropdowns kept in view),
-                 names, navStatus, places, sexColors, useContentWidth,
+                 mapCamera, names, navStatus, navTrail (where back links
+                 lead), places, sexColors, useContentWidth,
                  virtualRows (virtualized lists whose layout changes
                  with the width)
     store/       uiStore (Zustand, app-wide UI state), notebookSaves

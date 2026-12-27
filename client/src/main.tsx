@@ -4,6 +4,7 @@ import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { routeTree } from './routeTree.gen'
 import './index.css'
+import { recordLocation, startTrail } from './shared/lib/navTrail'
 import { GIT_STATUS_QUERY_KEY, syncCachedVersions } from './shared/api/hooks'
 
 const queryClient: QueryClient = new QueryClient({
@@ -32,6 +33,10 @@ const queryClient: QueryClient = new QueryClient({
 syncCachedVersions(queryClient);
 
 const router = createRouter({ routeTree })
+
+// Where the back links lead (PageShell)
+startTrail(router.history.location)
+router.history.subscribe(({ location, action }) => recordLocation(location, action.type))
 
 declare module '@tanstack/react-router' {
   interface Register {
