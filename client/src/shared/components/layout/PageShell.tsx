@@ -1,7 +1,8 @@
-import { createContext, useContext, type CSSProperties, type ReactNode, type Ref } from 'react';
-import { Link } from '@tanstack/react-router';
+import { createContext, useContext, useEffect, type CSSProperties, type MouseEvent, type ReactNode, type Ref } from 'react';
+import { useLocation, useRouter } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
+import { nameLocation, previousPage } from '@/shared/lib/navTrail';
 import { actionKeys } from '@/shared/lib/returnFocus';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { Button } from '@/shared/ui/button';
@@ -15,6 +16,8 @@ export interface PageAction extends MenuAction {
     /** On phones, in a footer that stays visible instead of the top bar or its "⋯" menu
      *  (the story editor's Save and Discard). */
     footer?: boolean;
+    /** On tablets, in the "⋯" menu as on phones: for a page with more actions than fit there. */
+    menuOnTablet?: boolean;
 }
 
 /** The page body's width on wide screens: 720 px, 1400 px, or the whole width. */
@@ -42,11 +45,12 @@ export function PageColumn({ className, style, children }: { className?: string;
 interface PageShellProps {
     /** The top bar title: the page's one h1. */
     title: string;
-    /** A link back to the parent page, before the title (Story → Stories, Person → People). */
+    /** Shows a link back, before the title: to the page the user came from, as they left it, or to
+     *  this parent page when there is none (Story → Stories, Person → People). */
     back?: { label: string; to: '/stories' | '/people' };
     /** One button, always visible; icon-only on phones. */
     primaryAction?: PageAction;
-    /** Next to the primary action from md up; in a "⋯" menu on phones. */
+    /** Next to the primary action from md up (`menuOnTablet`: on desktop); in a "⋯" menu on phones. */
     secondaryActions?: PageAction[];
     /** The page's search field (or person pickers). In the top bar from md up; on phones full width in
      *  the toolbar row, sharing it when there are two. */
@@ -67,6 +71,33 @@ interface PageShellProps {
     overlays?: ReactNode;
 }
 
+/** The link back: one step (or a few, over states of this same page) in the tab's history, so the
+ *  page before comes back as it was. */
+function BackLink({ parent, index, pathname, iconOnly }: { parent: { label: string; to: string }; index: number; pathname: string; iconOnly: boolean }) {
+    const router = useRouter();
+    const previous = previousPage(index, pathname);
+    const label = previous?.title ?? parent.label;
+    const onClick = (e: MouseEvent) => {
+        // A new tab or window: the link's address
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        if (previous) router.history.go(-previous.steps);
+        else void router.navigate({ to: parent.to });
+    };
+    return (
+        <a
+            href={previous?.href ?? parent.to}
+            onClick={onClick}
+            aria-label={`Back to ${label}`}
+            title={iconOnly ? undefined : `Back to ${label}`}
+            className="-ml-1 inline-flex h-9 min-w-9 pointer-coarse:min-w-11 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+            <ArrowLeft className="h-4 w-4 shrink-0" />
+            {!iconOnly && <span className="max-w-20 truncate xl:max-w-32">{label}</span>}
+        </a>
+    );
+}
+
 /**
  * Every page's frame (SPECIFICATION.md §6.2.2 Page anatomy). It owns the page's part of the
  * top bar (back link, title, toolbar, primary and secondary actions), the phone's toolbar row
@@ -77,25 +108,21 @@ export function PageShell({
     title, back, primaryAction, secondaryActions = [], search, toolbar, maxWidth = 'full', ownScroller = false,
     bodyClassName, bodyRef, children, overlays,
 }: PageShellProps) {
-    const mobile = useBreakpoint() === 'mobile';
+    const breakpoint = useBreakpoint();
+    const mobile = breakpoint === 'mobile';
+    const { pathname, state: { __TSR_index: index } } = useLocation();
+    // What back links to this page call it
+    useEffect(() => nameLocation(index, pathname, title), [index, pathname, title]);
     // On phones some actions are in the footer; the rest stay in the top bar and its menu
     const barPrimary = mobile && primaryAction?.footer ? undefined : primaryAction;
     const barSecondary = mobile ? secondaryActions.filter(action => !action.footer) : secondaryActions;
+    const inMenu = barSecondary.filter(action => mobile || (breakpoint === 'tablet' && action.menuOnTablet));
     const footerActions = mobile ? [...secondaryActions, ...(primaryAction ? [primaryAction] : [])].filter(action => action.footer) : [];
 
     return (
         <div className="flex h-full min-h-0 flex-col overflow-clip">
             <TopBarSlotPortal>
-                {back && (
-                    <Link
-                        to={back.to}
-                        aria-label={`Back to ${back.label}`}
-                        className="-ml-1 inline-flex h-9 min-w-9 pointer-coarse:min-w-11 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                    >
-                        <ArrowLeft className="h-4 w-4" />
-                        {!mobile && back.label}
-                    </Link>
-                )}
+                {back && <BackLink parent={back} index={index} pathname={pathname} iconOnly={mobile} />}
                 <h1 className={TOP_BAR_TITLE_CLASS} title={title}>{title}</h1>
                 {!mobile && (
                     // Also the spacer that keeps the actions at the right end. Never narrower than its
@@ -105,7 +132,7 @@ export function PageShell({
                         {toolbar}
                     </div>
                 )}
-                {!mobile && barSecondary.map(action => (
+                {barSecondary.filter(action => !inMenu.includes(action)).map(action => (
                     <Button
                         key={action.label}
                         {...actionKeys(action.label)}
@@ -132,8 +159,8 @@ export function PageShell({
                         {!mobile && barPrimary.label}
                     </Button>
                 )}
-                {mobile && barSecondary.length > 0 && (
-                    <ActionMenu {...actionKeys(...barSecondary.map(a => a.label))} name="More actions" actions={barSecondary} className="shrink-0" />
+                {inMenu.length > 0 && (
+                    <ActionMenu {...actionKeys(...inMenu.map(a => a.label))} name="More actions" actions={inMenu} className="shrink-0" />
                 )}
             </TopBarSlotPortal>
 

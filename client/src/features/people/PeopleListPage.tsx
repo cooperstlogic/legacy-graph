@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, type MouseEvent } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
+import { useKeptState } from '@/shared/lib/keptState';
 import { usePeople, useSearch } from '@/shared/api/hooks';
 import type { SlimPersonSummary } from '@/shared/api/people';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
@@ -95,11 +96,11 @@ function LoadingRows({ grid }: { grid: string | null }) {
 }
 
 export function PeopleListPage() {
-    const [offset, setOffset] = useState(0);
-    const [sort, setSort] = useState<SortField>('last_modified');
-    const [order, setOrder] = useState<SortOrder>('desc');
-    const [filter, setFilter] = useState('');
-    const [debouncedFilter, setDebouncedFilter] = useState('');
+    const [offset, setOffset] = useKeptState('people.offset', 0);
+    const [sort, setSort] = useKeptState<SortField>('people.sort', 'last_modified');
+    const [order, setOrder] = useKeptState<SortOrder>('people.order', 'desc');
+    const [filter, setFilter] = useKeptState('people.filter', '');
+    const [debouncedFilter, setDebouncedFilter] = useState(filter);
     const [createOpen, setCreateOpen] = useState(false);
     const { canEdit } = usePermissions();
     const breakpoint = useBreakpoint();
@@ -115,7 +116,7 @@ export function PeopleListPage() {
             setOffset(0);
         }, 300);
         return () => clearTimeout(timer);
-    }, [filter, debouncedFilter]);
+    }, [filter, debouncedFilter, setOffset]);
 
     const isSearchMode = !!debouncedFilter;
 
@@ -142,6 +143,11 @@ export function PeopleListPage() {
         : 0;
 
     const totalCount = isSearchMode ? searchTotalCount : (peopleData?.totalCount ?? 0);
+
+    // Fewer people than when this page was left (a restore, an import): the last page there is
+    if (!isSearchMode && peopleData && offset > 0 && offset >= totalCount) {
+        setOffset(Math.max(0, Math.ceil(totalCount / PAGE_SIZE) - 1) * PAGE_SIZE);
+    }
 
     const [headingHeight] = useState(() => window.matchMedia('(pointer: coarse)').matches ? TOUCH_HEADING_HEIGHT : HEADING_HEIGHT);
     const rowsOffset = grid ? headingHeight : 0;

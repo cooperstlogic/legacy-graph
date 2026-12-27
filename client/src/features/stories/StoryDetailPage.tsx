@@ -193,8 +193,8 @@ export function StoryDetailPage({ id }: { id: string }) {
     );
     /** The story's text has arrived in `content`: only then is the editor shown. */
     const [contentReady, setContentReady] = useState(isNew);
-    // Pre-seeded content (from ?person=) counts as unsaved from the start
-    const [isDirty, setIsDirty] = useState(() => !!(isNew && routerSearch.person));
+    // Not for the mention a story from ?person= starts with: nobody typed it
+    const [isDirty, setIsDirty] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
 
     const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);

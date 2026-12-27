@@ -5,6 +5,10 @@ export const FOCAL_STORE_KEY = 'legacy-graph-focal-v1';
 
 interface FocalState {
     focalPersonId: string | null;
+    /** The Graph's next visit shows this person, wherever it was left. Not persisted. */
+    showOnGraph: string | null;
+    /** Makes them the focal person, whom the Graph then shows (View on graph, Open on Graph). */
+    requestOnGraph: (id: string) => void;
     setFocal: (id: string | null) => void;
     clearFocal: () => void;
 }
@@ -16,10 +20,12 @@ export const useFocalStore = create<FocalState>()(
     persist(
         (set) => ({
             focalPersonId: null,
+            showOnGraph: null,
+            requestOnGraph: (id) => set({ focalPersonId: id, showOnGraph: id }),
             setFocal: (id) => set({ focalPersonId: id }),
             clearFocal: () => set({ focalPersonId: null }),
         }),
-        { name: FOCAL_STORE_KEY, version: 1 },
+        { name: FOCAL_STORE_KEY, version: 1, partialize: ({ focalPersonId }) => ({ focalPersonId }) },
     ),
 );
 

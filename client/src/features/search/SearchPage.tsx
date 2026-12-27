@@ -14,6 +14,11 @@ export function SearchPage() {
     const initialQuery = routerSearch?.q ?? '';
     const [query, setQuery] = useState(initialQuery);
     const navigate = useNavigate();
+    // In the address too, which coming back (or a reload) reads
+    const changeQuery = (q: string) => {
+        setQuery(q);
+        void navigate({ to: '/search', search: q ? { q } : {}, replace: true });
+    };
 
     const { data, isLoading } = useSearch(query || initialQuery, { limit: 50 });
 
@@ -29,7 +34,7 @@ export function SearchPage() {
             search={
                 <SearchBar
                     value={query}
-                    onChange={setQuery}
+                    onChange={changeQuery}
                     placeholder="Search people, stories, places…"
                 />
             }

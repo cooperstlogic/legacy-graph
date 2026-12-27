@@ -156,6 +156,7 @@ export function BatchGeocodePanel() {
             queryClient.invalidateQueries({ queryKey: ['people'] });
             queryClient.invalidateQueries({ queryKey: ['person'] });
             queryClient.invalidateQueries({ queryKey: ['search'] });
+            queryClient.invalidateQueries({ queryKey: ['map/events'] });
         } catch (err) {
             if (!isForbidden(err)) toast.error(failureReason(err, 'Failed to apply geocoding'));
         } finally {

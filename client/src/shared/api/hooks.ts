@@ -155,15 +155,17 @@ export const useGraphData = () => {
     });
 };
 
+/** Someone was added or changed: the charts and the map are drawn from people too. */
+function peopleChanged(queryClient: QueryClient) {
+    for (const key of ['people', 'search', 'graphData', 'map/events']) queryClient.invalidateQueries({ queryKey: [key] });
+}
+
 export const useCreatePerson = () => {
     const queryClient = useQueryClient();
 
     return useMutation({
         mutationFn: (data: CreatePersonInput) => peopleApi.createPerson(data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['people'] });
-            queryClient.invalidateQueries({ queryKey: ['search'] });
-        },
+        onSuccess: () => peopleChanged(queryClient),
     });
 };
 
@@ -361,8 +363,7 @@ export const useUpdatePerson = () => {
         },
         onSettled: (_data, _error, variables) => {
             queryClient.invalidateQueries({ queryKey: ['person', variables.id] });
-            queryClient.invalidateQueries({ queryKey: ['people'] });
-            queryClient.invalidateQueries({ queryKey: ['search'] });
+            peopleChanged(queryClient);
         }
     });
 };

@@ -41,7 +41,7 @@ import { Input } from '@/shared/ui/input';
 import {
     Sunrise, Sunset, FileText, Plus, BookOpen, PanelRight,
     Pencil, X, Check, UserPlus, Star, Upload, Trash2, Crop, Link2,
-    Lock, LockOpen,
+    Lock, LockOpen, GitBranch, Globe,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -55,6 +55,9 @@ import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { PersonTimeline } from './components/PersonTimeline';
 import { PersonPanels, INITIAL_PERSON_VIEW, type PersonView } from './components/PersonPanels';
 import { OverlaySlot } from './components/OverlaySlot';
+import { yearsOnMap } from './yearsOnMap';
+import { useFocalStore } from '@/shared/store/focalStore';
+import { showPersonOnMap } from '@/features/map/showPersonOnMap';
 import { NotebookPane } from './components/NotebookPane';
 import { RelationshipSection } from './components/RelationshipSection';
 
@@ -978,6 +981,28 @@ export function PersonDetailPage({ id }: { id: string }) {
         />
     );
 
+    // ── View on graph / map (§6.5): makes this the focal person ──────────────
+    const announceFocal = (before: string | null, undo: () => void) => {
+        if (before === null || before === id) return;
+        toast(`${displayName} is now the focal person`, {
+            action: { label: 'Undo', onClick: undo },
+        });
+    };
+    const viewOnGraph = () => {
+        const { focalPersonId, requestOnGraph } = useFocalStore.getState();
+        requestOnGraph(id);
+        void navigate({ to: '/' });
+        announceFocal(focalPersonId, () => useFocalStore.getState().setFocal(focalPersonId));
+    };
+    const mapYears = yearsOnMap(person.events ?? []);
+    const viewOnMap = (years: { from: number; to: number }) => {
+        const { focalPersonId } = useFocalStore.getState();
+        const undo = showPersonOnMap(id, years);
+        // Not in the address, which the map would read after an Undo while it loads: it writes them there itself
+        void navigate({ to: '/map' });
+        announceFocal(focalPersonId, undo);
+    };
+
     const gedcomPane = person._gedcom ? (
             <pre className="text-xs font-mono bg-muted/50 p-4 rounded-lg overflow-auto whitespace-pre-wrap">
                 {JSON.stringify(person._gedcom, null, 2)}
@@ -991,11 +1016,16 @@ export function PersonDetailPage({ id }: { id: string }) {
             title={displayName}
             back={PEOPLE_BACK}
             primaryAction={canEdit ? { label: 'Add Event', icon: Plus, onClick: openAddEvent } : undefined}
-            secondaryActions={canEdit ? [{
-                label: 'Write a story',
-                icon: BookOpen,
-                onClick: () => navigate({ to: '/stories/$id', params: { id: 'new' }, search: { person: id } }),
-            }] : undefined}
+            secondaryActions={[
+                { label: 'View on graph', icon: GitBranch, menuOnTablet: true, onClick: viewOnGraph },
+                ...(mapYears ? [{ label: 'View on map', icon: Globe, menuOnTablet: true, onClick: () => viewOnMap(mapYears) }] : []),
+                ...(canEdit ? [{
+                    label: 'Write a story',
+                    icon: BookOpen,
+                    menuOnTablet: true,
+                    onClick: () => void navigate({ to: '/stories/$id', params: { id: 'new' }, search: { person: id } }),
+                }] : []),
+            ]}
             toolbar={breakpoint === 'tablet' ? (
                 <Button
                     ref={contextButtonRef}
