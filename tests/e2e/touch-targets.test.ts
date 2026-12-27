@@ -237,7 +237,9 @@ const STATES: Array<{ name: string; open: (page: Page) => Promise<void>; scope?:
         },
     },
     { name: 'Edit Event: place results', scope: openList, open: async (page) => { await openEvent(page); const place = dialog(page).getByPlaceholder('City, Country'); await place.fill('Millb'); await expect(dialog(page).getByText('Millbrook Falls')).toBeVisible(); } },
-    ...DIALOGS.map(({ name, open }) => ({ name: `Dialog: ${name}`, open })),
+    ...DIALOGS.map(({ name, open }) => ({
+        name: `Dialog: ${name}`, open: async (page: Page) => { await open(page); await expect(dialog(page)).toBeVisible(); },
+    })),
 ];
 
 test.describe('every control is at least 44 × 44 px where the pointer is coarse', () => {

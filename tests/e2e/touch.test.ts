@@ -1,7 +1,7 @@
 import { test, expect, type Browser, type CDPSession, type Locator, type Page } from '@playwright/test';
 import {
     ASSETS, MAIN, OTHER_PHOTO, PERSON_ID, PHONE, PHOTO, STORY,
-    button, dialog, editStory, fakePages, gotoMap, gotoPerson, openEvent, openTile, still,
+    button, dialog, editStory, fakePages, gotoMap, gotoPerson, menuReady, openEvent, openTile, still,
     type Role, type Size,
 } from './fakePages';
 
@@ -165,7 +165,7 @@ test.describe('Touch', () => {
             const menu = button(page, `Actions for ${subject}`);
             for (const ms of [0, 80, 250]) {
                 await menu.tap();
-                await expect(page.getByRole('menu')).toBeVisible();
+                await menuReady(page);
                 const url = page.url();
                 await press(page, page.locator(`img[src="/assets/${PHOTO}"]`).first(), ms);
                 await expect(page.getByRole('menu')).toHaveCount(0);
@@ -178,7 +178,7 @@ test.describe('Touch', () => {
             await press(page, page.locator(`img[src="/assets/${PHOTO}"]`).first(), 0);
             await expect(page.getByRole('menu')).toHaveCount(0);
             await menu.tap();
-            await expect(page.getByRole('menu')).toBeVisible();
+            await menuReady(page);
         });
     }
 
@@ -299,7 +299,7 @@ test.describe('Touch', () => {
         const timeline = page.locator('[role=tab]', { hasText: 'Timeline' });
         for (const ms of [0, 60, 200]) {
             await button(page, `Actions for ${OTHER_PHOTO}`).tap();
-            await expect(page.getByRole('menu')).toBeVisible();
+            await menuReady(page);
             await press(page, timeline, ms, { scroll: false });
             await expect(page.getByRole('menu')).toHaveCount(0);
             await page.waitForTimeout(300);
@@ -314,7 +314,7 @@ test.describe('Touch', () => {
         await gotoPerson(page, 'Media');
         const timeline = page.locator('[role=tab]', { hasText: 'Timeline' });
         await button(page, `Actions for ${OTHER_PHOTO}`).tap();
-        await expect(page.getByRole('menu')).toBeVisible();
+        await menuReady(page);
         const cdp = await page.context().newCDPSession(page);
         const b = (await page.getByRole('heading', { level: 1 }).or(page.locator('h1')).first().boundingBox())!;
         for (const type of ['mousePressed', 'mouseReleased'] as const) {

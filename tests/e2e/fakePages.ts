@@ -145,6 +145,14 @@ export async function still(page: Page) {
     });
 }
 
+/** Waits until an open menu closes on a press outside it: Radix starts listening for one in a
+ *  timer after the menu is on the page. */
+export async function menuReady(page: Page) {
+    await expect(page.getByRole('menu')).toBeVisible();
+    await still(page);
+    await page.evaluate(() => new Promise(r => setTimeout(r)));
+}
+
 export async function resize(page: Page, size: Size) {
     await page.setViewportSize(size);
     await still(page);
@@ -216,6 +224,8 @@ export const DIALOGS: Array<{ name: string; kind: 'full' | 'fit'; open: (page: P
             await editStory(page);
             await page.getByPlaceholder('Story title…').fill('Changed here');
             await button(page, 'Save').click();
+            // It opens once the server has answered
+            await expect(page.getByRole('dialog', { name: 'Someone else changed this story' })).toBeVisible();
         },
     },
     { name: 'Discard changes?', kind: 'fit', open: async (page) => { await editStory(page); await openDiscard(page); } },

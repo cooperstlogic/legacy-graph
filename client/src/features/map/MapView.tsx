@@ -360,7 +360,8 @@ export function MapView() {
 
     return (
         <PageShell title="Map" search={phone ? <MapFocalPicker /> : undefined} toolbar={<MapToolbar />} bodyClassName="relative overflow-clip">
-            <div ref={containerRef} className="h-full w-full" />
+            {/* isolate: the events are drawn in a layer of the map with a z-index, which would put them on the drawer */}
+            <div ref={containerRef} className="isolate h-full w-full" />
             <TimeSlider histogram={histogram} />
             {isLoading && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">

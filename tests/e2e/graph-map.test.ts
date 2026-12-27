@@ -1228,6 +1228,30 @@ test.describe('Map drawer and time slider', () => {
         }
     });
 
+    for (const size of [PHONE, { width: 820, height: 1180 }, { width: 1440, height: 900 }]) {
+        test(`the map's events are under the open drawer, not on it (${size.width})`, async ({ page }) => {
+            // Events all over the map, so that some are where the drawer is, in the years shown first
+            await fakeApi(page);
+            const events = Array.from({ length: 400 }, (_, i) => ({ id: `event-${i}`, person_id: id(1), person_name: 'Someone', type: 'birth', lat: 40 + (i % 20), lng: -20 + Math.floor(i / 20) * 2, sort_date: '1860-01-01', sort_end_date: null, has_assets: false, place_name: 'Springfield' }));
+            await page.route(url => url.pathname === '/api/map/events', route => route.fulfill({ json: { events, extent: { minDate: '1850-01-01', maxDate: '1980-01-01', bbox: [-20, 40, 18, 59] } } }));
+            await page.setViewportSize(size);
+            await gotoMap(page, '?event=event-3');
+            await expect(drawer(page)).toBeVisible();
+            await still(page);
+            // Hiding the events changes the page: they are drawn
+            const shown = (on: boolean) => page.evaluate(v => { document.querySelector<HTMLElement>('.maplibregl-control-container')!.style.visibility = v; }, on ? '' : 'hidden');
+            await expect.poll(async () => {
+                await shown(false);
+                const without = await page.screenshot();
+                await shown(true);
+                return without.equals(await page.screenshot());
+            }).toBe(false);
+            const withMap = await drawer(page).screenshot();
+            await page.addStyleTag({ content: '.maplibregl-map { visibility: hidden !important } .maplibregl-map * { visibility: hidden !important }' });
+            expect(withMap.equals(await drawer(page).screenshot())).toBe(true);
+        });
+    }
+
     test('swiping the handle down closes the drawer', async ({ page }) => {
         await fakeApi(page);
         await gotoMap(page, '?event=event-3');
