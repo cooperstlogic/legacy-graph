@@ -13,7 +13,8 @@ import path from 'node:path';
 const SCRIPT = path.resolve(__dirname, '../../backup/backup.sh');
 const ZSH = ['/bin/zsh', '/usr/bin/zsh'].find(p => existsSync(p));
 /** Keep the machine's git config (signing, hooks, default branch) out of these repositories. */
-const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+// XDG_CONFIG_HOME: git reads ~/.config/git/ignore even without a global config.
+const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: '/dev/null' };
 
 function git(dir: string, ...args: string[]): string {
     return execFileSync('git', ['-C', dir, ...args], {
