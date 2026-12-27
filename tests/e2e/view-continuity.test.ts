@@ -549,6 +549,72 @@ test.describe('Before the graph has settled', () => {
     });
 });
 
+for (const later of [true, false]) {
+    test(`View on graph has someone added since the graph was loaded in the middle (${later ? 'a minute later' : 'at once'})`, async ({ page }) => {
+        await fakePages(page);
+        const NEW = 'N_dlg-found-0';
+        const nodes = [1950, 1900, 1890, 1880].map((birthYear, i) => ({
+            id: i ? `N_dlg-row-${i}` : PERSON_ID, label: i ? `Person Number${i}` : NAME, sex: 'F', birthYear, deathYear: null, birthPlace: null, deathPlace: null, primaryAsset: null,
+        }));
+        const added = { ...nodes[0], id: NEW, label: 'Found Person0', birthYear: 1800 };
+        let shown = nodes;
+        await page.route(url => url.pathname === '/api/graph', async (route) => {
+            const json = { nodes: shown, edges: [] };
+            await new Promise(resolve => setTimeout(resolve, 400)); // after the graph shows whom it had
+            await route.fulfill({ json });
+        });
+        await page.route(url => url.pathname === '/api/people', route => route.request().method() === 'POST'
+            ? route.fulfill({ status: 201, json: person(NEW, 'Found', 'Person0') }) : route.fallback());
+        await page.setViewportSize(DESKTOP);
+        await openGraph(page);
+        await settled(page);
+        await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'People' }).click();
+        await title(page, 'People');
+        shown = [...nodes, added];
+        if (later) {
+            await page.locator('a[href^="/people/N_dlg"]').first().click();
+            await page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 60_000; });
+            await page.evaluate((id) => (window as unknown as { __TSR_ROUTER__: { navigate(o: object): void } }).__TSR_ROUTER__.navigate({ to: '/people/$id', params: { id } }), NEW);
+        } else {
+            await button(topBar(page), 'New Person').click();
+            const dialog = page.getByRole('dialog');
+            await dialog.getByPlaceholder('Given name').fill('Found');
+            await dialog.getByRole('button', { name: /^Create/ }).click();
+        }
+        await expect(page).toHaveURL(new RegExp(NEW));
+        await button(topBar(page), 'View on graph').click();
+        await title(page, 'Graph');
+        await expect.poll(async () => NEW in (await saved(page)).positions, { timeout: 10_000 }).toBe(true);
+        await expect(async () => {
+            const zoom = await settled(page);
+            const at = (await saved(page)).positions[NEW];
+            expect(Math.abs(zoom.cx - at.x)).toBeLessThan(2);
+            expect(Math.abs(zoom.cy - at.y)).toBeLessThan(2);
+        }).toPass({ timeout: 15_000 });
+    });
+}
+
+test('an import in the open app shows its people on the graph', async ({ page }) => {
+    await fakePages(page);
+    let birthYear = 1950;
+    await page.route(url => url.pathname === '/api/graph', route => route.fulfill({
+        json: { nodes: [{ id: PERSON_ID, label: birthYear === 1950 ? NAME : 'Ida Imported', sex: 'F', birthYear, deathYear: null, birthPlace: null, deathPlace: null, primaryAsset: null }], edges: [] },
+    }));
+    await page.route(url => url.pathname === '/api/import/gedcom', (route) => { birthYear = 1900; return route.fulfill({ json: { imported: 1 } }); });
+    await page.route(url => url.pathname === '/api/system/hydration/stream', route => route.fulfill({
+        contentType: 'text/event-stream', body: 'event: complete\ndata: {}\n\n',
+    }));
+    await page.setViewportSize(DESKTOP);
+    await openGraph(page);
+    await expect(page.getByPlaceholder('Focal person…')).toHaveValue(NAME);
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
+    await page.locator('#gedcom-upload').setInputFiles({ name: 'tree.ged', mimeType: 'text/plain', buffer: Buffer.from('0 HEAD') });
+    await page.getByRole('button', { name: 'Import File' }).click();
+    await page.getByRole('button', { name: 'Yes, Replace All' }).click();
+    await title(page, 'Graph');
+    await expect(page.getByPlaceholder('Focal person…')).toHaveValue('Ida Imported');
+});
+
 // The production build, whose map is loaded when it is first opened
 test('Undo while the map is still loading holds', async ({ page }) => {
     await fakePages(page);

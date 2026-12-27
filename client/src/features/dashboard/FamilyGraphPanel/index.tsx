@@ -121,7 +121,7 @@ export function FamilyGraphPanel() {
     // The person the camera was sent to, until the user moves the graph: it stays with them when
     // the people are loaded anew at other places (a birth year was corrected)
     const showingRef = useRef<string | null>(initialState.openOnFocal ? initialState.rootPersonId : null);
-    // The first layout has settled
+    // Everyone has a place: the first layout has settled, and so has that of people added since
     const settledRef = useRef(false);
     /** The user moves the graph: the camera is theirs, also when the layout settles later. */
     const leaveCameraToUser = useCallback(() => {
@@ -423,6 +423,9 @@ export function FamilyGraphPanel() {
         const y = node && savedPositionsRef.current[node.id as string]?.y;
         const center = fgRef.current?.centerAt();
         if (!center) return;
+        if (stableGraphData.nodes.some(n => !savedPositionsRef.current[n.id as string])) settledRef.current = false;
+        // Wasn't in the graph until now: once the layout has given them a place
+        if (node && y === undefined) pendingFocalCenterRef.current = showingRef.current;
         if (node && typeof node.x === 'number' && y !== undefined) fgRef.current?.centerAt(node.x, y, 0);
         else if (before.midYear !== yearBounds?.midYear) {
             const moved = shiftedZoom({ k: 1, cx: center.x, cy: center.y, midYear: before.midYear }, yearBounds?.midYear);
@@ -439,7 +442,9 @@ export function FamilyGraphPanel() {
             saveForceState();
             if (zoomSaveTimerRef.current) clearTimeout(zoomSaveTimerRef.current);
             // Left before the camera got to the person: the next visit does it
-            const unseen = pendingFocalCenterRef.current ?? (zoomRestoredRef.current ? null : showingRef.current);
+            const showing = showingRef.current;
+            const shown = zoomRestoredRef.current && stableGraphDataRef.current?.nodes.some(n => n.id === showing);
+            const unseen = pendingFocalCenterRef.current ?? (shown ? null : showing);
             if (unseen && vizModeRef.current === 'force') useFocalStore.setState({ showOnGraph: unseen });
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -766,7 +766,7 @@ The integrated feed of life events, stories, and gaps. **Virtualized** — only 
 - **Add Event**: the page's primary action (Section 6.2.2), editors only. Opens the Event Editor modal. **Write a story** (a new story mentioning this person, `/stories/new?person=<id>`) is a secondary action.
 - **View on graph** and **View on map**: secondary actions, for everyone. Opening a person's page never changes the focal person; these two do, because the charts and the map's scopes are drawn around that person. A toast says so and offers **Undo** when somebody else was the focal person before.
   - **View on graph** opens the Graph in the mode it was last in: the force graph with the person in the middle, the fan chart and pedigree from their start position. Also when they already were the focal person and the chart had been moved elsewhere. The map drawer's "Open on Graph" does the same.
-  - **View on map** opens the Map with the scope `Focal person` and the years from their first to their last event on the map and every event type, all of it in view. **Undo** also puts back the map's scope, years and event types. It shows only when the person has a dated event with a position.
+  - **View on map** opens the Map with the scope `Focal person` and the years from their first to their last event on the map and every event type, all of it in view. Both also show what was just added or changed (saving a person makes the graph's and the map's data out of date). **Undo** also puts back the map's scope, years and event types. It shows only when the person has a dated event with a position.
 - **Edit Event**: Click an `EventCard` to open the Event Editor modal pre-filled with that event's data.
 
 #### **6.5.4 Context Panel (Right)**
