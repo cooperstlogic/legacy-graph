@@ -1379,7 +1379,7 @@ The git history is surfaced as a first-class, actionable feature. Users can brow
 
 **`GET /api/system/git-status` implementation notes**:
 - `branch`: `git.currentBranch()` — returns `null` for detached HEAD (shown as `"HEAD"` in the UI).
-- `dirty`: `git.statusMatrix()` — any file with a tuple other than `[1,1,1]` (tracked+unchanged) sets `dirty: true`. The server's own cache files (`_meta/.<name>`: `.graph-cache.json`, `.search-index.json`, `.geocode-cache.json`, `.batch-geocode-results.json`) are skipped, untracked or not, so a data folder made with a plain `git init` (no `.gitignore`) is not dirty forever and polls don't hash multi-MB caches.
+- `dirty`: `git.statusMatrix()` — any file with a tuple other than `[1,1,1]` (tracked+unchanged) sets `dirty: true`. The server's own cache files (`_meta/.<name>`: `.graph-cache.json`, `.search-index.json`, `.geocode-cache.json`, `.batch-geocode-results.json`) are skipped, untracked or not, so a data folder made with a plain `git init` (no `.gitignore`) is not dirty forever and polls don't hash multi-MB caches. macOS `.DS_Store` files are skipped at any depth: Finder writes them into any folder it shows, and the app has nothing to commit for them.
 - `pendingFiles`: `txManager.getPendingLabels()` — labels of writes not yet committed.
 - `lastCommit.timestamp`: isomorphic-git uses Unix seconds (`commit.author.timestamp * 1000` for `Date`).
 - Non-git repo: returns `{ branch: null, dirty: false, pendingFiles: [], hasPending: false, lastCommit: null }` — not an error.

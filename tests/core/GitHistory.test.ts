@@ -105,6 +105,12 @@ describe('GitHistory', () => {
             expect((await gitStatus(dir)).dirty).toBe(false);
         });
 
+        it('is clean when only macOS .DS_Store files are untracked, at any depth', async () => {
+            fs.writeFileSync(path.join(dir, '.DS_Store'), 'x');
+            fs.writeFileSync(path.join(dir, 'people', '.DS_Store'), 'x');
+            expect((await gitStatus(dir)).dirty).toBe(false);
+        });
+
         it('is dirty for a changed or new data file, including other _meta files', async () => {
             fs.writeFileSync(path.join(dir, 'people', 'a.yaml'), 'a3');
             expect((await gitStatus(dir)).dirty).toBe(true);
