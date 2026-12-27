@@ -998,7 +998,8 @@ export function PersonDetailPage({ id }: { id: string }) {
     const viewOnMap = (years: { from: number; to: number }) => {
         const { focalPersonId } = useFocalStore.getState();
         const undo = showPersonOnMap(id, years);
-        void navigate({ to: '/map', search: { scope: 'focal', person: id, t: years.from, t_end: years.to } });
+        // Not in the address, which the map would read after an Undo while it loads: it writes them there itself
+        void navigate({ to: '/map' });
         announceFocal(focalPersonId, undo);
     };
 

@@ -144,6 +144,11 @@ export function PeopleListPage() {
 
     const totalCount = isSearchMode ? searchTotalCount : (peopleData?.totalCount ?? 0);
 
+    // Fewer people than when this page was left (a restore, an import): the last page there is
+    if (!isSearchMode && peopleData && offset > 0 && offset >= totalCount) {
+        setOffset(Math.max(0, Math.ceil(totalCount / PAGE_SIZE) - 1) * PAGE_SIZE);
+    }
+
     const [headingHeight] = useState(() => window.matchMedia('(pointer: coarse)').matches ? TOUCH_HEADING_HEIGHT : HEADING_HEIGHT);
     const rowsOffset = grid ? headingHeight : 0;
     const rowVirtualizer = useVirtualRows({

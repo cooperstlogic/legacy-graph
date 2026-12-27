@@ -39,6 +39,7 @@ import {
     makeCenteringYForce,
     nearestPerson,
 } from './layout';
+import { useFocalStore } from '@/shared/store/focalStore';
 import { FOCAL_ZOOM, type ForceZoom } from '../dashboardState';
 import { GraphLegend } from './GraphLegend';
 
@@ -120,6 +121,13 @@ export function FamilyGraphPanel() {
     // The person the camera was sent to, until the user moves the graph: it stays with them when
     // the people are loaded anew at other places (a birth year was corrected)
     const showingRef = useRef<string | null>(initialState.openOnFocal ? initialState.rootPersonId : null);
+    // The first layout has settled
+    const settledRef = useRef(false);
+    /** The user moves the graph: the camera is theirs, also when the layout settles later. */
+    const leaveCameraToUser = useCallback(() => {
+        showingRef.current = null;
+        pendingFocalCenterRef.current = null;
+    }, []);
 
     // ── saveForceState — persist force-graph state via updateDs ────────────
     const saveForceState = useCallback((overrideRootId?: string | null) => {
@@ -222,6 +230,7 @@ export function FamilyGraphPanel() {
         isSimulatingRef.current = false;
         const gd = stableGraphDataRef.current;
         if (!gd) return;
+        settledRef.current = true;
 
         // Center on pending focal node now that positions have settled
         const pendingId = pendingFocalCenterRef.current;
@@ -421,11 +430,17 @@ export function FamilyGraphPanel() {
         }
     }, [stableGraphData, yearBounds]);
 
+    const vizModeRef = useRef(dsState.vizMode);
+    useEffect(() => { vizModeRef.current = dsState.vizMode; }, [dsState.vizMode]);
+
     // ── Cleanup on unmount ─────────────────────────────────────────────────
     useEffect(() => {
         return () => {
             saveForceState();
             if (zoomSaveTimerRef.current) clearTimeout(zoomSaveTimerRef.current);
+            // Left before the camera got to the person: the next visit does it
+            const unseen = pendingFocalCenterRef.current ?? (zoomRestoredRef.current ? null : showingRef.current);
+            if (unseen && vizModeRef.current === 'force') useFocalStore.setState({ showOnGraph: unseen });
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -459,8 +474,8 @@ export function FamilyGraphPanel() {
         // and just update the visual highlighting and camera focus.
         const changed = id !== rootPersonIdRef.current;
         showingRef.current = id;
-        // Still waiting for the first layout to settle: now for this person
-        if (pendingFocalCenterRef.current && !isSimulatingRef.current) pendingFocalCenterRef.current = id;
+        // The first layout still moves people: to this person again once it has settled
+        if (!settledRef.current) pendingFocalCenterRef.current = id;
         rootPersonIdRef.current = id;
         setRootPersonId(id);
         saveForceState(id);
@@ -528,7 +543,7 @@ export function FamilyGraphPanel() {
     const focusNode = useCallback(
         (node: SimNode) => {
             if (!fgRef.current) return;
-            showingRef.current = null;
+            leaveCameraToUser();
             const live = (stableGraphDataRef.current?.nodes as SimNode[] | undefined)
                 ?.find((n) => n.id === node.id);
             if (live && typeof live.x === 'number' && typeof live.y === 'number') {
@@ -538,7 +553,7 @@ export function FamilyGraphPanel() {
             setSearchQuery('');
             setSearchFocused(false);
         },
-        [],
+        [leaveCameraToUser],
     );
 
     // ── Who is under the pointer ───────────────────────────────────────────
@@ -1130,7 +1145,7 @@ export function FamilyGraphPanel() {
         notePointer(e);
         if (e.pointerType !== 'touch') touchesRef.current.multiple = false;
         pressRef.current = { x: e.clientX, y: e.clientY, moved: false, onGraph: true };
-        showingRef.current = null;
+        leaveCameraToUser();
     };
     /** From the middle of the person to where they were clicked, in the graph's own units. */
     const clickOffsetRef = useRef({ x: 0, y: 0 });
@@ -1225,11 +1240,11 @@ export function FamilyGraphPanel() {
     }, [refetch, updateDs]);
 
     const handleUnifiedResetView = useCallback(() => {
-        showingRef.current = null;
+        leaveCameraToUser();
         if (dsState.vizMode === 'force') fgRef.current?.zoomToFit(400, 60);
         else if (dsState.vizMode === 'fan') fanRef.current?.resetView();
         else pedigreeRef.current?.resetView();
-    }, [dsState.vizMode]);
+    }, [dsState.vizMode, leaveCameraToUser]);
 
     // ── Render ─────────────────────────────────────────────────────────────
     const isEmpty = !isLoading && !isError && (stableGraphData?.nodes.length ?? 0) === 0;
@@ -1495,7 +1510,7 @@ export function FamilyGraphPanel() {
                             onTouchCancelCapture={countTouches}
                             onPointerMoveCapture={handlePointerMove}
                             onPointerLeave={() => hoverPerson(null)}
-                            onWheelCapture={() => { showingRef.current = null; }}
+                            onWheelCapture={leaveCameraToUser}
                             onPointerDownCapture={handlePointerDown}
                             onPointerUpCapture={handlePointerUp}
                         >

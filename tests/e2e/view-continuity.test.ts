@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { AUTH_BASE } from './authSession';
-import { DESKTOP, PERSON_ID, PHONE, button, fakePages, gotoMap, gotoPerson, person, topBar } from './fakePages';
+import { DESKTOP, PEOPLE, PERSON_ID, PHONE, button, fakePages, gotoMap, gotoPerson, person, topBar } from './fakePages';
 
 // Moving between the charts, the map and the pages of people without losing one's place
 // (SPECIFICATION.md §6.2.2 Back link, §6.5 View on graph/map, §6.7 and §6.11), with faked API
@@ -228,6 +228,19 @@ test.describe('Back link', () => {
         await title(page, NAME);
         await expect(back(page, 'People')).toBeVisible();
     });
+
+    test('leaving a story opened from a person asks nothing when nothing was typed', async ({ page }) => {
+        await fakePages(page);
+        await page.setViewportSize(DESKTOP);
+        await gotoPerson(page);
+        await button(topBar(page), 'Write a story').click();
+        await title(page, 'New Story');
+        await expect(page.locator('[contenteditable="true"] [data-mention-id]')).toBeVisible();
+        await page.waitForTimeout(500); // the editor reports changes after a delay
+        await back(page, NAME).click();
+        await title(page, NAME);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+    });
 });
 
 /** A person with one event on the map. */
@@ -343,6 +356,8 @@ test.describe('What changed meanwhile', () => {
             await title(page, 'Relative Number5');
             await withYears(page, { [PERSON_ID]: 1990 });
             if (reload) await page.reload();
+            // Later on, when the people it has are out of date
+            else await page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 3_600_000; });
             await button(topBar(page), 'View on graph').click();
             await title(page, 'Graph');
             await expectInMiddle(page, OTHER);
@@ -493,4 +508,89 @@ test('Back to a list or a search finds what was searched for', async ({ page }) 
     await back(page, 'Search').click();
     await title(page, 'Search');
     await expect(page.getByPlaceholder('Search people, stories, places…')).toHaveValue('Found');
+});
+
+test.describe('Before the graph has settled', () => {
+    const viewOnGraph = async (page: Page) => {
+        await fakePages(page);
+        await page.setViewportSize(DESKTOP);
+        await gotoPerson(page);
+        await button(topBar(page), 'View on graph').click();
+        await title(page, 'Graph');
+        await expect(page.locator('canvas').first()).toBeVisible();
+    };
+
+    test('who moves the graph keeps their view', async ({ page }) => {
+        await viewOnGraph(page);
+        await page.waitForTimeout(300);
+        const box = (await page.locator('canvas').first().boundingBox())!;
+        await page.mouse.move(box.x + 60, box.y + 60);
+        await page.mouse.down();
+        await page.mouse.move(box.x + 260, box.y + 160, { steps: 5 });
+        await page.mouse.up();
+        await page.waitForTimeout(500);
+        const { zoom } = await saved(page);
+        expect(zoom).not.toBeNull();
+        await page.waitForTimeout(5000); // past the end of the layout
+        const now = (await saved(page)).zoom!;
+        expect(now.k).toBeCloseTo(zoom!.k, 2);
+        expect(now.cx).toBeCloseTo(zoom!.cx, 0);
+        expect(now.cy).toBeCloseTo(zoom!.cy, 0);
+    });
+
+    test('who leaves finds the person in the middle on coming back', async ({ page }) => {
+        await viewOnGraph(page);
+        await page.waitForTimeout(700);
+        await page.goBack();
+        await title(page, NAME);
+        await page.goForward();
+        await title(page, 'Graph');
+        await expectInMiddle(page, PERSON_ID);
+    });
+});
+
+// The production build, whose map is loaded when it is first opened
+test('Undo while the map is still loading holds', async ({ page }) => {
+    await fakePages(page);
+    await withPlace(page);
+    await page.setViewportSize(DESKTOP);
+    await page.addInitScript((id) => {
+        if (!localStorage.getItem('legacy-graph-focal-v1')) localStorage.setItem('legacy-graph-focal-v1', JSON.stringify({ state: { focalPersonId: id }, version: 1 }));
+    }, OTHER);
+    let load = () => {};
+    const loading = new Promise<void>((resolve) => { load = resolve; });
+    await page.goto(`${AUTH_BASE}/people/${PERSON_ID}`);
+    await expect(button(topBar(page), 'View on map')).toBeVisible();
+    await page.route(/\/static\/.*\.js/, async (route) => { await loading; await route.continue(); });
+    await button(topBar(page), 'View on map').click();
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Map' })).toHaveCount(0);
+    load();
+    await title(page, 'Map');
+    await expect(page.getByPlaceholder('Focal person…')).toHaveValue('Person Number5');
+    await page.waitForTimeout(1000); // the map writes its address
+    expect(await focal(page)).toBe(OTHER);
+    await expect(page).not.toHaveURL(/scope=|t=1921/);
+});
+
+test('People left on a page that no longer exists opens on the last one', async ({ page }) => {
+    await fakePages(page);
+    let total = 60;
+    await page.route(url => url.pathname === '/api/people', (route) => {
+        const offset = Number(new URL(route.request().url()).searchParams.get('offset') ?? 0);
+        const people = Array.from({ length: total }, (_, i) => ({ ...PEOPLE[i % PEOPLE.length], id: `N_dlg-row-${i}` }));
+        return route.fulfill({ json: { people: people.slice(offset, offset + 50), totalCount: total } });
+    });
+    await page.setViewportSize(DESKTOP);
+    await page.goto('/people');
+    await page.getByRole('button', { name: 'Next' }).click();
+    await expect(page.getByText('Page 2 of 2')).toBeVisible();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
+    await title(page, 'Settings');
+    total = 40;
+    await page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 3_600_000; });
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'People' }).click();
+    await title(page, 'People');
+    await expect(page.getByText('40 people')).toBeVisible();
+    await expect(page.locator('a[href="/people/N_dlg-row-0"]')).toBeVisible();
 });
