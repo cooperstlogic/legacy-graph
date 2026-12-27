@@ -464,6 +464,40 @@ test('long text without a break stays inside the lightbox\'s parts', async ({ pa
 
 // ── Command Palette ───────────────────────────────────────────────────────
 
+test.describe('Batch geocoding results by touch', () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: PHONE });
+    test('long original, place and site names are shown in full, inside their card', async ({ page }) => {
+        const site = 'Saint Bartholomew Parish Church Cemetery and Memorial Garden';
+        const original = 'Old Mill Lane, behind the second bridge, Millbrook Falls, North Example County';
+        const texts = [[original, 'Millbrook', site], [`o${UNBROKEN}`, `p${UNBROKEN}`, `s${UNBROKEN}`], [`${original} 2`, 'Short', 'Mill']];
+        await fakeApi(page);
+        const results = texts.map(([locationString, name, siteName], i) => ({
+            locationString, occurrences: [{ personId: PERSON_ID, personName: 'Someone', eventId: `e${i}`, eventType: 'birth' }],
+            match: { place: { name, lat: 1.5, lng: 2.5 }, confidence: 'high', siteName },
+        }));
+        await page.route(url => url.pathname === '/api/geocoding/batch/results', route => route.fulfill({ json: {
+            version: 1, completedAt: '2020-01-01T00:00:00Z', results, stats: { total: 3, high: 3, medium: 0, low: 0, unmatched: 0, alreadyResolved: 0 }, selections: { checked: [], filter: 'all', searchQuery: '' },
+        } }));
+        for (const size of [{ width: 320, height: 568 }, PHONE, PHONE_TURNED, MD, DESKTOP]) {
+            await page.setViewportSize(size);
+            await openSettings(page);
+            await page.getByRole('button', { name: /Review Results/ }).click();
+            await expect(dialog(page).getByText(site)).toBeVisible();
+            await still(page);
+            for (const text of texts.flat()) {
+                const cut = await dialog(page).getByText(text, { exact: true }).evaluate((e) => {
+                    const range = document.createRange(); range.selectNodeContents(e);
+                    const t = range.getBoundingClientRect(), card = e.closest('label')!.getBoundingClientRect();
+                    const boxes = [card];
+                    for (let p: Element | null = e; p && p.tagName !== 'LABEL'; p = p.parentElement) if (getComputedStyle(p).overflow !== 'visible') boxes.push(p.getBoundingClientRect());
+                    return boxes.some(b => t.left < b.left - 1 || t.right > b.right + 1 || t.top < b.top - 3 || t.bottom > b.bottom + 3);
+                });
+                expect(cut, `${size.width}: ${text}`).toBe(false);
+            }
+        }
+    });
+});
+
 test('the palette is anchored to the top on phones and centered from 768', async ({ page }) => {
     await fakeApi(page);
     await page.setViewportSize(PHONE);
