@@ -21,7 +21,7 @@ import { MapFocalPicker, MapToolbar } from './MapToolbar';
 import { EventDrawer } from './EventDrawer';
 import { PageShell } from '@/shared/components/layout/PageShell';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
-import { savedMapCamera, saveMapCamera } from '@/shared/lib/mapCamera';
+import { forgetMapCamera, savedMapCamera, saveMapCamera } from '@/shared/lib/mapCamera';
 import type { MapEvent, MapSearch } from './types';
 import type { EventType } from './eventTypes';
 
@@ -94,6 +94,9 @@ export function MapView() {
     // this render's values are from before that.
     const cameraScope = useRef<string | null>(null);
     const restoredScope = useRef<string | null>(null);
+    // The area the camera was sent to while newer events were on their way: they may lie elsewhere.
+    // Not once the user has moved the map
+    const outdatedArea = useRef<string | null>(null);
 
     // Initialize MapLibre + deck.gl overlay on mount.
     useEffect(() => {
@@ -123,6 +126,7 @@ export function MapView() {
         map.on('zoom', onZoom);
         map.on('zoomend', onZoom);
         onZoom();
+        map.on('movestart', (e) => { if (e.originalEvent) outdatedArea.current = null; });
         map.on('moveend', () => {
             if (!cameraScope.current) return; // still where every map starts
             const { lng, lat } = map.getCenter();
@@ -144,6 +148,9 @@ export function MapView() {
             // The next map (React's double mount in development) starts over
             cameraScope.current = null;
             overlayRef.current = null;
+            // Left before those events came: the next visit shows the whole scope
+            if (outdatedArea.current) forgetMapCamera();
+            outdatedArea.current = null;
         };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -165,7 +172,12 @@ export function MapView() {
         if (!mapRef.current || !events.data) return;
         // Not the number of events: one added while away must not move the camera
         const key = `${scope}:${focalPersonId ?? '_'}`;
-        if (cameraScope.current === key) return;
+        const bbox = events.data.extent.bbox;
+        if (cameraScope.current === key) {
+            const outdated = outdatedArea.current;
+            if (!events.isFetching) outdatedArea.current = null;
+            if (!outdated || !bbox || outdated === String(bbox)) return;
+        }
         if (restoredScope.current) {
             // The stores are ahead of this render: wait for its events
             if (restoredScope.current === currentScopeKey() && restoredScope.current !== key) return;
@@ -176,12 +188,12 @@ export function MapView() {
                 return;
             }
         }
-        const bbox = events.data.extent.bbox;
         if (!bbox) return;
         const [w, s, e, n] = bbox;
         mapRef.current.fitBounds([[w, s], [e, n]], { padding: 60, duration: 400, maxZoom: BASEMAP_MAX_ZOOM });
         cameraScope.current = key;
-    }, [scope, focalPersonId, events.data]);
+        outdatedArea.current = events.isFetching ? String(bbox) : null;
+    }, [scope, focalPersonId, events.data, events.isFetching]);
 
     // Rebuild deck.gl layers whenever events / zoom / scope change. Time-window
     // changes do NOT rebuild data — they only swap the GPU filterRange uniform.

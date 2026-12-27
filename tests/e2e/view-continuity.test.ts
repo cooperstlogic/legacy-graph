@@ -594,6 +594,57 @@ for (const later of [true, false]) {
     });
 }
 
+// The production build: React's double mount in development takes another way through this
+for (const move of [false, true]) {
+    test(`View on map after adding an event elsewhere ${move ? 'leaves a map the user has moved alone' : 'has it in view'}`, async ({ page }) => {
+        await fakePages(page);
+        await withPlace(page);
+        let answer = () => {};
+        let wait = Promise.resolve();
+        let bbox = [-22, 64, -21, 65];
+        await page.route(url => url.pathname === '/api/map/events', async (route) => {
+            await wait;
+            await route.fulfill({ json: { events: [], extent: { minDate: '1921-01-01', maxDate: '1963-01-01', bbox } } });
+        });
+        await page.setViewportSize(DESKTOP);
+        await page.goto(`${AUTH_BASE}/people/${PERSON_ID}`);
+        await button(topBar(page), 'View on map').click();
+        await title(page, 'Map');
+        await expect.poll(async () => (await camera(page)).lat, { timeout: 30_000 }).toBeGreaterThan(64);
+        await page.waitForTimeout(600);
+        await page.goBack();
+        await title(page, NAME);
+        // Somebody added an event in Australia
+        bbox = [-22, -34, 151, 65];
+        wait = new Promise<void>((resolve) => { answer = resolve; });
+        await page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 60_000; });
+        const asked = page.waitForRequest(/\/api\/map\/events/);
+        await button(topBar(page), 'View on map').click();
+        await title(page, 'Map');
+        await asked;
+        await expect.poll(async () => (await camera(page)).lat).toBeGreaterThan(64);
+        await page.waitForTimeout(600);
+        if (move) {
+            const box = (await page.locator('.maplibregl-canvas').boundingBox())!;
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2, { steps: 5 });
+            await page.waitForTimeout(200); // no swing after letting go
+            await page.mouse.up();
+            await page.waitForTimeout(500);
+        }
+        const before = await camera(page);
+        answer();
+        if (!move) await expect.poll(async () => (await camera(page)).lng).toBeGreaterThan(50);
+        else {
+            await page.waitForTimeout(1200);
+            const now = await camera(page);
+            expect(now.zoom).toBeCloseTo(before.zoom, 2);
+            expect(now.lng).toBeCloseTo(before.lng, 2);
+        }
+    });
+}
+
 test('an import in the open app shows its people on the graph', async ({ page }) => {
     await fakePages(page);
     let birthYear = 1950;
