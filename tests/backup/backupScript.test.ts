@@ -86,6 +86,18 @@ describe.skipIf(!ZSH)('backup/backup.sh', () => {
         expect(remoteRefs()['refs/heads/main']).toBe(head);
     });
 
+    it('does not count Finder\'s .DS_Store files as uncommitted changes', () => {
+        commit('assets/.DS_Store', 'x', 'Commit a .DS_Store by mistake');
+        writeFileSync(path.join(data, 'assets', '.DS_Store'), 'changed');
+        writeFileSync(path.join(data, '.DS_Store'), 'x');
+        mkdirSync(path.join(data, 'stories'));
+        writeFileSync(path.join(data, 'stories', '.DS_Store'), 'x');
+        writeFileSync(path.join(data, 'people', 'b.yaml'), 'id: b\n');
+        const { status, output } = runBackup();
+        expect(status, output).toBe(0);
+        expect(output).toContain('1 uncommitted change(s) not included');
+    });
+
     it('fails with a clear message when the remote is missing', () => {
         git(data, 'remote', 'remove', 'backup');
         const { status, output } = runBackup();

@@ -111,6 +111,17 @@ describe('GitHistory', () => {
             expect((await gitStatus(dir)).dirty).toBe(false);
         });
 
+        it('is clean when a .DS_Store was committed by hand and has changed since', async () => {
+            await commitFile('people/.DS_Store', 'x', 'Commit a .DS_Store by mistake');
+            fs.writeFileSync(path.join(dir, 'people', '.DS_Store'), 'changed');
+            expect((await gitStatus(dir)).dirty).toBe(false);
+        });
+
+        it('is dirty for a file that only ends in .DS_Store', async () => {
+            fs.writeFileSync(path.join(dir, 'people', 'x.DS_Store'), 'x');
+            expect((await gitStatus(dir)).dirty).toBe(true);
+        });
+
         it('is dirty for a changed or new data file, including other _meta files', async () => {
             fs.writeFileSync(path.join(dir, 'people', 'a.yaml'), 'a3');
             expect((await gitStatus(dir)).dirty).toBe(true);
