@@ -18,7 +18,7 @@ import {
 import { PersonChip } from '@/shared/components/PersonChip';
 import { MilkdownEditor, type MilkdownEditorHandle } from '@/shared/components/MilkdownEditor';
 import { WrappingInput } from '@/shared/ui/wrapping-input';
-import { SmartDateInput, parseToISO } from '@/shared/components/SmartDateInput';
+import { SmartDateInput, dateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
 import { Skeleton } from '@/shared/ui/skeleton';
@@ -1178,6 +1178,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                                             value={fm.date}
                                             onChange={(display) => { setFm((p) => ({ ...p, date: display })); setIsDirty(true); }}
                                             placeholder="Date (e.g. 15 Jun 1944)"
+                                            problem={dateProblem(fm.date)}
                                         />
                                     </div>
                                 </div>

@@ -134,6 +134,30 @@ test('a place and a title stay one line of text', async ({ page }) => {
     }
 });
 
+test('lines pasted into the middle of a title or place leave the cursor after them', async ({ page }) => {
+    await fakeApi(page);
+    await page.setViewportSize(PHONE);
+    await editStory(page);
+    for (const field of [storyPlace(page), page.getByPlaceholder('Story title…')]) {
+        await field.fill('AB');
+        await field.press('Home');
+        await field.press('ArrowRight');
+        await page.keyboard.insertText('x\ny');
+        await page.keyboard.type('Z');
+        await expect(field).toHaveValue('Ax yZB');
+    }
+});
+
+test("a story's date that can't be read says so below it", async ({ page }) => {
+    await fakeApi(page);
+    await editStory(page);
+    await storyDate(page).fill('BET 1900 AND 1905');
+    await expect(page.getByText("This date can't be read", { exact: false })).toBeVisible();
+    await expect(storyDate(page)).toHaveAttribute('aria-invalid', 'true');
+    await storyDate(page).fill('1905');
+    await expect(page.getByText("This date can't be read", { exact: false })).toHaveCount(0);
+});
+
 test("the lightbox's date and place show all of what is typed and picked", async ({ page }) => {
     await fakeApi(page);
     await placesApi(page);
@@ -146,6 +170,17 @@ test("the lightbox's date and place show all of what is typed and picked", async
         await date.fill('27 September 1926');
         await expect(details.getByText('Sorted as 1926-09-27')).toBeVisible();
         await expectWhole(date, `date at ${size.width}`);
+
+        await page.reload();
+        await openPersonLightbox(page);
+        await details.getByRole('button', { name: /location/i }).first().click();
+        const place = details.getByPlaceholder('City, Country');
+        await place.fill('Millb');
+        await expect(list(page)).toBeVisible();
+        expect(await cutRows(list(page).getByRole('button'))).toEqual([]);
+        await list(page).getByRole('button').nth(1).click();
+        await expect(place).toHaveValue(PICKED);
+        await expectWhole(place, `place at ${size.width}`);
     }
 });
 
@@ -198,13 +233,13 @@ test.describe('after picking a person in the story text', () => {
     const mentions = (page: Page) => page.locator('[data-mention-list]');
 
     async function start(page: Page, content = '') {
-        const saved: string[] = [];
+        const saved: Array<{ content: string; people: string[] }> = [];
         await fakePages(page);
         await page.route(url => url.pathname === `/api/stories/${STORY.id}`, (route) => {
             const story = { ...STORY, content, metadata: { ...STORY.metadata, assets: [PHOTO] } };
             if (route.request().method() !== 'PUT') return route.fulfill({ json: story });
             const data = route.request().postDataJSON();
-            saved.push(data.content);
+            saved.push(data);
             return route.fulfill({ json: { ...story, content: data.content, _version: 'v2' } });
         });
         await page.goto(`/stories/${STORY.id}?mode=edit`);
@@ -217,10 +252,12 @@ test.describe('after picking a person in the story text', () => {
         await page.keyboard.press('Enter');
         await expect(mentions(page)).toHaveCount(0);
     }
-    async function save(page: Page, saved: string[]) {
+    /** What was saved, whose only people are those picked. */
+    async function save(page: Page, saved: Array<{ content: string; people: string[] }>) {
         await button(page, 'Save').click();
         await expect(button(page, 'Edit Story')).toBeVisible();
-        return saved.at(-1)!.replace(/\\_/g, '_').trim();
+        expect(saved.at(-1)!.people).toEqual([ID]);
+        return saved.at(-1)!.content.replace(/\\_/g, '_').trim();
     }
 
     for (const [name, typed, expected] of [
@@ -246,6 +283,61 @@ test.describe('after picking a person in the story text', () => {
         await page.keyboard.press('Enter');
         await page.keyboard.type('Then');
         expect(await save(page, saved)).toBe(`@${ID}\n\nThen`);
+    });
+
+    /** Pastes, or drops at the cursor. */
+    const paste = (page: Page, text: string) => editor(page).evaluate((e, text) => {
+        const data = new DataTransfer();
+        data.setData('text/plain', text);
+        e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, text);
+    const drop = (page: Page, text: string) => editor(page).evaluate((e, text) => {
+        const data = new DataTransfer();
+        data.setData('text/plain', text);
+        const at = e.querySelector('[data-mention-id]')!.getBoundingClientRect();
+        e.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: at.right + 40, clientY: at.top + at.height / 2, bubbles: true, cancelable: true }));
+    }, text);
+
+    // Text dropped from elsewhere becomes a paragraph of its own
+    for (const [how, put, text, expected] of [
+        ['a word pasted there gets its space', paste, 'went home', `@${ID} went home`],
+        ['a comma pasted there gets none', paste, ', and', `@${ID}, and`],
+        ['a word dropped there leaves the mention whole', drop, 'went home', `@${ID}\n\nwent home`],
+    ] as const) {
+        test(how, async ({ page }) => {
+            const saved = await start(page);
+            await pick(page);
+            await put(page, text);
+            expect(await save(page, saved)).toBe(expected);
+        });
+    }
+
+    test('undo takes the pasted text and its space together', async ({ page }) => {
+        const saved = await start(page);
+        await pick(page);
+        // Longer than edits count as one
+        await page.waitForTimeout(600);
+        await paste(page, 'went home');
+        await expect(editor(page)).toHaveText(`@${ID} went home`);
+        await page.keyboard.press('ControlOrMeta+z');
+        await expect(editor(page)).toHaveText(`@${ID}`);
+        expect(await save(page, saved)).toBe(`@${ID}`);
+    });
+
+    test('joining the next line, or deleting the space, keeps the mention whole', async ({ page }) => {
+        const saved = await start(page);
+        await pick(page);
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('went');
+        for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('Backspace');
+        await expect(editor(page)).toHaveText(`@${ID} went`);
+        // Backspace goes on to the mention itself, not to its space for ever
+        await page.keyboard.press('Backspace');
+        await expect(editor(page)).toHaveText('went');
+        await page.keyboard.press('ControlOrMeta+z');
+        await expect(editor(page)).toHaveText(`@${ID} went`);
+        expect(await save(page, saved)).toBe(`@${ID} went`);
     });
 
     test('another person can be mentioned right away', async ({ page }) => {

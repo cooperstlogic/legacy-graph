@@ -14,7 +14,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
 import { editorViewCtx, prosePluginsCtx } from "@milkdown/core";
 import { replaceAll } from "@milkdown/utils";
-import { Plugin, PluginKey, Selection, type EditorState } from "@milkdown/prose/state";
+import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from "@milkdown/prose/state";
 import type { EditorView } from "@milkdown/prose/view";
 import { Decoration, DecorationSet } from "@milkdown/prose/view";
 import { createPortal } from "react-dom";
@@ -274,7 +274,7 @@ function makeMentionBackspacePlugin(): Plugin {
 // ── Mention space plugin ─────────────────────────────────────────────────────
 // A letter typed straight after a mention would become part of the person's ID, and an "@" would
 // not start another: put a space before it. Picking a person adds none, so that a comma or a full
-// stop can follow directly.
+// stop can follow directly. The same for text that gets there in any other way (joinedMentions).
 
 /** What can't directly follow a mention. */
 const JOINS_MENTION = /^[a-zA-Z0-9_@-]/;
@@ -289,34 +289,65 @@ type IsPerson = (id: string) => boolean;
 type ComposedAfterRef = React.MutableRefObject<number | "starting" | null>;
 
 /** The end of the known mention right before `pos`, if there is one: `pos` itself, or null. */
-function mentionEndAt(state: EditorState, pos: number, isPerson: IsPerson): number | null {
-  const $pos = state.doc.resolve(pos);
+function mentionEndAt(doc: EditorState["doc"], pos: number, isPerson: IsPerson): number | null {
+  const $pos = doc.resolve(pos);
   if (!$pos.parent.isTextblock) return null;
   const before = $pos.parent.textBetween(Math.max(0, $pos.parentOffset - 200), $pos.parentOffset);
   const mention = /@(N_[a-zA-Z0-9_-]+)$/.exec(before);
   return mention && isPerson(mention[1]) ? pos : null;
 }
 
+/** Where text now directly follows a known mention that ended there before these changes, and would
+ *  become part of its ID: pasted or dropped text, the next line joined to it, its space deleted. */
+function joinedMentions(transactions: readonly Transaction[], doc: EditorState["doc"], isPerson: IsPerson): number[] {
+  const found = new Set<number>();
+  transactions.forEach((tr, t) => {
+    tr.mapping.maps.forEach((map, i) => {
+      map.forEach((start) => {
+        if (mentionEndAt(tr.docs[i], start, isPerson) === null) return;
+        let pos = tr.mapping.slice(i).map(start, -1);
+        for (const later of transactions.slice(t + 1)) pos = later.mapping.map(pos, -1);
+        const $pos = doc.resolve(pos);
+        if (!$pos.parent.isTextblock || $pos.parentOffset === $pos.parent.content.size) return;
+        // The mention may be gone too, or have changed
+        const before = $pos.parent.textBetween(0, $pos.parentOffset, undefined, " ");
+        if (/@N_[a-zA-Z0-9_-]+$/.test(before) && JOINS_MENTION.test(doc.textBetween(pos, pos + 1))) found.add(pos);
+      });
+    });
+  });
+  return [...found].sort((a, b) => b - a);
+}
+
 function makeMentionSpacePlugin(isPerson: IsPerson, composedAfterRef: ComposedAfterRef): Plugin {
   return new Plugin({
-    // The place moves with the text
-    appendTransaction(transactions, oldState) {
+    appendTransaction(transactions, oldState, newState) {
       const changes = transactions.filter((tr) => tr.docChanged);
       if (composedAfterRef.current === "starting" && changes.length > 0) {
         let start: number | null = null;
         changes[0].mapping.maps[0].forEach((from) => { start ??= from; });
-        composedAfterRef.current = start === null ? null : mentionEndAt(oldState, start, isPerson);
+        composedAfterRef.current = start === null ? null : mentionEndAt(oldState.doc, start, isPerson);
       }
+      // The place moves with the text
       for (const tr of changes) {
         if (typeof composedAfterRef.current === "number") composedAfterRef.current = tr.mapping.map(composedAfterRef.current, -1);
       }
-      return null;
+      // Text being composed is dealt with at its end; undo and redo bring back what was there
+      if (composedAfterRef.current !== null || changes.length === 0 || changes.some((tr) => tr.getMeta("history$"))) return null;
+      const joined = joinedMentions(changes, newState.doc, isPerson);
+      if (joined.length === 0) return null;
+      const { tr, selection } = newState;
+      for (const pos of joined) tr.insertText(" ", pos);
+      // A cursor right after the mention stays there, so Backspace goes on to the mention
+      if (selection.empty && joined.includes(selection.from)) {
+        tr.setSelection(Selection.near(tr.doc.resolve(tr.mapping.map(selection.from, -1)), -1));
+      }
+      return tr;
     },
     props: {
       handleTextInput(view, from, to, text) {
         // Changing the text during a composition (a phone's keyboard) garbles it: wait for its end
         if (view.composing || !JOINS_MENTION.test(text)) return false;
-        if (mentionEndAt(view.state, from, isPerson) === null) return false;
+        if (mentionEndAt(view.state.doc, from, isPerson) === null) return false;
         view.dispatch(view.state.tr.insertText(` ${text}`, from, to));
         return true;
       },
