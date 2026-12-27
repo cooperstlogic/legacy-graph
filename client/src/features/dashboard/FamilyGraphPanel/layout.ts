@@ -1,5 +1,5 @@
 import type { SimNode } from './types';
-import { GENERATION_GAP as GENERATION_GAP_PIXELS, CLUSTER_GAP } from './constants';
+import { NODE_R, GENERATION_GAP as GENERATION_GAP_PIXELS, CLUSTER_GAP } from './constants';
 
 // ─── computeEffectiveBirthYears ───────────────────────────────────────────────
 
@@ -284,4 +284,21 @@ export function makeCenteringYForce() {
     }
     (force as unknown as { initialize: (n: SimNode[]) => void }).initialize = (n: SimNode[]) => { nodes = n; };
     return force;
+}
+
+/** How far beside a person a finger may land (px): half the usual touch target. */
+const FINGER_REACH = 22;
+
+/** The person nearest to this point of the graph, if it is on them, or for a finger close by. */
+export function nearestPerson<T extends { x?: number; y?: number }>(people: T[], at: { x: number; y: number }, zoom: number, byFinger: boolean): T | null {
+    // People are drawn at least 2.5 px large; a mouse may be a pixel off
+    const drawn = Math.max(NODE_R, 2.5 / zoom) + 1 / zoom;
+    let reach = byFinger ? Math.max(drawn, FINGER_REACH / zoom) : drawn;
+    let nearest: T | null = null;
+    for (const person of people) {
+        if (typeof person.x !== 'number' || typeof person.y !== 'number') continue;
+        const distance = Math.hypot(person.x - at.x, person.y - at.y);
+        if (distance <= reach) { nearest = person; reach = distance; }
+    }
+    return nearest;
 }

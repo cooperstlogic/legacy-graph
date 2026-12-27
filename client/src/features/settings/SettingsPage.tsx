@@ -30,6 +30,7 @@ import { SettingsSection } from '@/features/settings/SettingsSection';
 import { formatDuration, heapUsage } from '@/shared/lib/gitFormat';
 import { cn } from '@/shared/lib/cn';
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
     RefreshCw, Loader2, Server, Database, Clock, Activity,
     Sun, Moon, Palette, Upload, Download, AlertTriangle, CheckCircle2,
@@ -59,6 +60,7 @@ export function SettingsPage() {
     }, [hash]);
 
     // Import state
+    const queryClient = useQueryClient();
     const [importFile, setImportFile] = useState<File | null>(null);
     const [importing, setImporting] = useState(false);
     const [importConfirmOpen, setImportConfirmOpen] = useState(false);
@@ -117,6 +119,8 @@ export function SettingsPage() {
                 evtSource.close();
                 evtSourceRef.current = null;
                 setImporting(false);
+                // Nothing loaded before is up to date: people, the graph, the map
+                void queryClient.invalidateQueries();
                 if (importMode === 'additive') {
                     setImportResult({ imported: result.imported, skipped: result.skipped });
                 } else {
@@ -135,7 +139,7 @@ export function SettingsPage() {
             // A 403 already shows the permission toast (AuthGate): don't repeat it inline
             if (!isForbidden(err)) setImportError(failureReason(err, 'Upload failed'));
         }
-    }, [importFile, importMode, navigate]);
+    }, [importFile, importMode, navigate, queryClient]);
 
     useEffect(() => {
         return () => { evtSourceRef.current?.close(); };

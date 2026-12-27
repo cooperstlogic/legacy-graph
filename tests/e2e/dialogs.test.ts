@@ -1801,6 +1801,8 @@ test.describe('story editor', () => {
         }
         expect((await reload(`${story}?mode=edit`, nothing)).asked, 'editing, nothing typed').toEqual([]);
         expect((await reload('/stories/new', nothing)).asked, 'a new story, nothing typed').toEqual([]);
+        const mentionShown = (editor: Locator) => expect(editor.locator('[data-mention-id]')).toBeVisible();
+        expect((await reload(`/stories/new?person=${RELATIVES[0]}`, mentionShown)).asked, 'a new story about a person, nothing typed').toEqual([]);
         expect((await reload(`${story}?mode=edit`, type)).asked, 'just typed').toEqual(['beforeunload']);
         expect((await reload('/stories/new', type)).asked, 'typed in a new story').toEqual(['beforeunload']);
         // Once it is saved, or discarded and only read again, no more
