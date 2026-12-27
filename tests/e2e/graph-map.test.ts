@@ -1036,7 +1036,9 @@ test('dragging by a person moves the chart and opens nothing', async ({ page }) 
 test.describe('Pedigree expand buttons', () => {
     // Every parent and grandparent of person 1 has a brother or sister, so each card has a siblings button
     const siblings = [2, 3, 4, 5, 6, 7].map(n => ({ ...NODES[n - 1], id: `N_sibling-${n}`, label: `Sibling Of${n}` }));
-    const nodes = [...NODES, ...siblings];
+    // Names about as wide as fit on a card, on one line and on two
+    const WIDE: Record<string, string> = { [id(3)]: 'Emma Hammersmith', [id(4)]: 'Gwen Wommack-Hamm', [id(5)]: 'Christopherson Montgomerywood' };
+    const nodes = [...NODES.map(n => ({ ...n, label: WIDE[n.id] ?? n.label, deathYear: 1999 })), ...siblings];
     const edges = [...EDGES, ...[2, 3, 4, 5, 6, 7].map(n => ({ source: `N_sibling-${n}`, target: id(2 * n), type: 'parent_child' }))];
 
     for (const size of [PHONE, { width: 1280, height: 800 }]) {
@@ -1070,6 +1072,15 @@ test.describe('Pedigree expand buttons', () => {
                     });
                 });
                 await expect.poll(covered).toEqual([]);
+
+                // Nor do they cover a card's text
+                expect(await chart(page, 'pedigree').evaluate((svg) => {
+                    const faces = [...svg.querySelectorAll('[data-button-face]')].map(e => e.getBoundingClientRect());
+                    return [...svg.querySelectorAll('[data-person-id] text')].filter((text) => {
+                        const t = text.getBoundingClientRect();
+                        return faces.some(f => f.left < t.right && f.right > t.left && f.top < t.bottom && f.bottom > t.top);
+                    }).map(text => text.textContent);
+                })).toEqual([]);
 
                 const sibling = chart(page, 'pedigree').locator('[data-person-id="N_sibling-2"]');
                 await expect(sibling).toHaveCount(0);

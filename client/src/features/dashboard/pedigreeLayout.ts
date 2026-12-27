@@ -612,7 +612,7 @@ export function expandButtonCenter(
     }
     if (kind === 'ancestors') return { x: cardW / 2, y: -outside };
     if (kind === 'descendants') return { x: cardW / 2, y: cardH + outside };
-    return { x: cardW, y: cardH / 2 };
+    return { x: cardW, y: cardH - 12 }; // below the name, beside the dates, which are short
 }
 
 /**
