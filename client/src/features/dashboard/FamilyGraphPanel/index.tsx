@@ -1227,7 +1227,7 @@ export function FamilyGraphPanel() {
                                 className="inline-block w-2 h-2 rounded-full shrink-0"
                                 style={{ background: sexColor(node.sex) }}
                             />
-                            <span className="flex-1 min-w-0 truncate">{node.label}</span>
+                            <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">{node.label}</span>
                             {node.birthYear && (
                                 <span className="font-mono shrink-0 opacity-60">b.&nbsp;{node.birthYear}</span>
                             )}

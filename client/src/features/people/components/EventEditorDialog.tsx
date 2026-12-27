@@ -1,20 +1,19 @@
 import { useState, useEffect, useEffectEvent, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useSearch, useUploadEventMedia, useAssets, useDeleteGalleryAsset } from '@/shared/api/hooks';
+import { useUploadEventMedia, useAssets, useDeleteGalleryAsset } from '@/shared/api/hooks';
 import { useSavePerson } from '../useSavePerson';
 import type { Place } from '@/shared/api/people';
-import { CustomAvatar } from '@/shared/components/CustomAvatar';
-import { yearOf } from '@/shared/lib/dates';
 import { SmartDateInput, dateProblem, goToDateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
 import type { PersonChipData } from '@/features/assets/components/AssetSearchBar';
 import { AssetLightbox } from '@/features/assets/components/AssetLightbox';
+import { PersonSearchCombobox } from '@/shared/components/PersonSearchCombobox';
 import { PlaceSearchCombobox } from '@/shared/components/PlaceSearchCombobox';
 import {
     Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter,
 } from '@/shared/ui/dialog';
 import { Button } from '@/shared/ui/button';
-import { useDropdownInDialog } from '@/shared/lib/scrollReveal';
+import { useDropdown } from '@/shared/lib/scrollReveal';
 import { Input } from '@/shared/ui/input';
 import {
     Sunrise, Sunset, Heart, MapPin, GraduationCap, Briefcase, Church, Ship,
@@ -70,80 +69,12 @@ interface EventEditorDialogProps {
     initialEventType?: EventType;
 }
 
-// Debounced person search combobox
-function PersonSearchCombobox({
-    onChange,
-    placeholder = 'Search people...',
-}: {
-    onChange: (id: string) => void;
-    placeholder?: string;
-}) {
-    const [query, setQuery] = useState('');
-    const [debouncedQuery, setDebouncedQuery] = useState('');
-    const [showDropdown, setShowDropdown] = useState(false);
-
-    useEffect(() => {
-        const t = setTimeout(() => setDebouncedQuery(query), 300);
-        return () => clearTimeout(t);
-    }, [query]);
-
-    const { data: searchResults } = useSearch(debouncedQuery, { limit: 8 });
-    const people = (searchResults?.people ?? []) as Array<{ id: string; names?: Array<{ first?: string; given?: string; last?: string; surname?: string }>; birthDate?: string; sex?: string }>;
-
-    const listOpen = showDropdown && !!debouncedQuery && people.length > 0;
-    const listRef = useDropdownInDialog<HTMLDivElement>(listOpen, people.length, () => setShowDropdown(false));
-
-    const handleSelect = (id: string, displayName?: string) => {
-        onChange(id);
-        setQuery(displayName ?? id);
-        setShowDropdown(false);
-    };
-
-    return (
-        <div className="relative">
-            <Input
-                placeholder={placeholder}
-                value={query}
-                onChange={(e) => { setQuery(e.target.value); setShowDropdown(true); }}
-                onFocus={() => setShowDropdown(true)}
-                onBlur={() => setTimeout(() => setShowDropdown(false), 150)}
-                className="md:h-8"
-            />
-            {listOpen && (
-                <div ref={listRef} data-dropdown className="absolute z-50 w-full mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
-                    {people.map((p) => {
-                        const primaryName = p.names?.[0];
-                        const first = primaryName?.first || primaryName?.given || '';
-                        const last = primaryName?.last || primaryName?.surname || '';
-                        const displayName = `${first} ${last}`.trim() || p.id;
-                        return (
-                            <button
-                                key={p.id}
-                                type="button"
-                                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted/50 text-left"
-                                onMouseDown={() => handleSelect(p.id, displayName)}
-                            >
-                                <CustomAvatar firstName={first} lastName={last} className="h-5 w-5 text-[9px]" sex={p.sex} />
-                                <span className="truncate flex-1">{displayName}</span>
-                                {yearOf(p.birthDate) && (
-                                    <span className="text-xs text-muted-foreground shrink-0">b. {yearOf(p.birthDate)}</span>
-                                )}
-                            </button>
-                        );
-                    })}
-                </div>
-            )}
-        </div>
-    );
-}
-
-
 // ── Event Type Selector ──────────────────────────────────────────────────────
 
 function EventTypeSelector({ value, onChange }: { value: EventType; onChange: (t: EventType) => void }) {
     const [open, setOpen] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
-    const listRef = useDropdownInDialog<HTMLDivElement>(open, null, () => setOpen(false));
+    const listRef = useDropdown<HTMLDivElement>(open, null, () => setOpen(false));
     const meta = EVENT_META[value];
     const Icon = meta.icon;
 
@@ -540,7 +471,11 @@ export function EventEditorDialog({
                             <label className="text-xs font-medium">
                                 Partner <span className="text-destructive">*</span>
                             </label>
-                            <PersonSearchCombobox onChange={setPartnerId} />
+                            <PersonSearchCombobox
+                                onSelect={setPartnerId}
+                                // Without a pick the event keeps the partner it has
+                                onClear={() => setPartnerId((existingEvent?.partner_id as string) ?? '')}
+                            />
                         </div>
                     )}
 

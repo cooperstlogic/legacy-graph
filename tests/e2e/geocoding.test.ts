@@ -65,7 +65,7 @@ test.describe('CUJ 5: Geocoding — Place Search & Reverse Geocoding', () => {
         await expect(page.getByRole('heading', { name: /Add Event|New Event|Event/i })).toBeVisible({ timeout: 5_000 });
 
         // Type "London" in the place search combobox
-        const placeInput = page.locator('input[placeholder="City, Country"]');
+        const placeInput = page.locator('[placeholder="City, Country"]');
         await expect(placeInput).toBeVisible();
         await placeInput.fill('London');
 

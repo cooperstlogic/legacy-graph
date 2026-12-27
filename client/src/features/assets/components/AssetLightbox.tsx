@@ -390,7 +390,6 @@ export function AssetLightbox({
                                         onChange={(q) => { setLocationQuery(q); setLocationPlace(null); }}
                                         onSelect={(p) => setLocationPlace(p)}
                                         initialPlace={locationPlace}
-                                        inputClassName="md:h-7 md:text-xs"
                                         size="sm"
                                         autoFocus
                                     />

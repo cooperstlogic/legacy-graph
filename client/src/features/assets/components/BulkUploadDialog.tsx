@@ -245,7 +245,6 @@ export function BulkUploadDialog({ open, onOpenChange, onSuccess }: BulkUploadDi
                                     value={locationQuery}
                                     onChange={(q) => { setLocationQuery(q); setLocationPlace(null); }}
                                     onSelect={(p) => setLocationPlace(p)}
-                                    inputClassName="md:h-7 md:text-xs"
                                     size="sm"
                                 />
                             </div>

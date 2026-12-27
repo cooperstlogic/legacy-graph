@@ -3,7 +3,10 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, type RefObject } fr
 /** Room left between what is shown and the edge of the part that scrolls. */
 const MARGIN = 4;
 
-/** What clips a list that drops down inside it: a dialog's body, the lightbox's details. */
+/** The least height a list is made to fit into: two rows. */
+const SMALLEST_LIST = 96;
+
+/** What clips a list that drops down inside it: a dialog's body, a page's body, the lightbox's details. */
 const CLIPPING = '[data-slot=dialog-body], [data-dropdown-scroller]';
 
 /** The nearest ancestor that scrolls up and down. */
@@ -14,13 +17,18 @@ export function nearestScroller(el: Element | null): HTMLElement | null {
     return null;
 }
 
-/** Scrolls `scroller`, and nothing else, just enough to show `bottom`, but never past `top`. */
-function reveal(scroller: HTMLElement, { top, bottom }: { top: number; bottom: number }): void {
-    const area = scroller.getBoundingClientRect();
+/** The top and bottom of the part of `scroller` that can be seen. */
+function visibleArea(scroller: HTMLElement): { top: number; end: number } {
+    const { top, bottom } = scroller.getBoundingClientRect();
     // From md up the page isn't made shorter for the keyboard, which then covers its end
     const viewport = window.visualViewport;
-    const end = Math.min(area.bottom, viewport ? viewport.offsetTop + viewport.height : Infinity);
-    const down = Math.min(bottom + MARGIN - end, top - MARGIN - area.top);
+    return { top, end: Math.min(bottom, viewport ? viewport.offsetTop + viewport.height : Infinity) };
+}
+
+/** Scrolls `scroller`, and nothing else, just enough to show `bottom`, but never past `top`. */
+function reveal(scroller: HTMLElement, { top, bottom }: { top: number; bottom: number }): void {
+    const area = visibleArea(scroller);
+    const down = Math.min(bottom + MARGIN - area.end, top - MARGIN - area.top);
     if (down > 0) scroller.scrollTop += down;
     else if (top < area.top) scroller.scrollTop -= area.top - top + MARGIN;
 }
@@ -39,13 +47,28 @@ export function revealFocused(): void {
     reveal(scroller, cursor ?? el.getBoundingClientRect());
 }
 
+/** Makes a list that scrolls no taller than the space there is below its field, then shows both. */
+function revealList(list: HTMLElement): void {
+    const scroller = nearestScroller(list);
+    if (!scroller) return;
+    const field = (list.parentElement ?? list).getBoundingClientRect();
+    list.style.maxHeight = '';
+    if (/auto|scroll/.test(getComputedStyle(list).overflowY)) {
+        const area = visibleArea(scroller);
+        const room = area.end - area.top - (list.getBoundingClientRect().top - field.top) - 2 * MARGIN;
+        if (list.offsetHeight > room) list.style.maxHeight = `${Math.max(room, SMALLEST_LIST)}px`;
+    }
+    reveal(scroller, { top: field.top, bottom: list.getBoundingClientRect().bottom });
+}
+
 /**
- * For a list that drops down from a field inside a dialog (or the asset lightbox): the part that
- * scrolls clips it, so it scrolls to show the list, keeping the field in view. Escape closes the
- * list first, and the dialog only when there is none. Give the ref to the list, which must be
- * inside the field's `relative` wrapper; `content` is what the list's height depends on.
+ * For a list that drops down from a field inside a dialog, a page's body or the asset lightbox:
+ * the part that scrolls clips it, so it scrolls to show the list, keeping the field in view, also
+ * once the on-screen keyboard has opened. Escape closes the list first, and the dialog only when
+ * there is none. Give the ref to the list, which must be inside the field's `relative` wrapper;
+ * `content` is what the list's height depends on.
  */
-export function useDropdownInDialog<T extends HTMLElement>(open: boolean, content: unknown, close: () => void): RefObject<T | null> {
+export function useDropdown<T extends HTMLElement>(open: boolean, content: unknown, close: () => void): RefObject<T | null> {
     const ref = useRef<T>(null);
     const onEscape = useEffectEvent((event: KeyboardEvent) => {
         if (event.key !== 'Escape' || !ref.current?.closest(`[data-slot=dialog-content], ${CLIPPING}`)) return;
@@ -63,7 +86,10 @@ export function useDropdownInDialog<T extends HTMLElement>(open: boolean, conten
     useLayoutEffect(() => {
         const list = ref.current;
         if (!open || !list?.closest(CLIPPING)) return;
-        reveal(nearestScroller(list)!, { top: (list.parentElement ?? list).getBoundingClientRect().top, bottom: list.getBoundingClientRect().bottom });
+        const show = () => revealList(list);
+        show();
+        window.visualViewport?.addEventListener('resize', show);
+        return () => window.visualViewport?.removeEventListener('resize', show);
     }, [open, content]);
     return ref;
 }

@@ -609,7 +609,6 @@ const GeocodeResultRow = memo(function GeocodeResultRow({
                                 size="sm"
                                 autoFocus
                                 placeholder="Search for a place..."
-                                inputClassName="md:h-7 md:text-xs"
                             />
                         </div>
                     )}

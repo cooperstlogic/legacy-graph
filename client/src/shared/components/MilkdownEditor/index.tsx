@@ -170,6 +170,7 @@ const MENTION_KEY = new PluginKey<MentionPluginState>("legacy_mention");
 function makeMentionPlugin(
   onUpdate: React.MutableRefObject<(state: MentionUIState) => void>,
   onKeyDown: React.MutableRefObject<(key: string) => boolean>,
+  isPerson: IsPerson,
 ): Plugin {
   return new Plugin<MentionPluginState>({
     key: MENTION_KEY,
@@ -196,7 +197,9 @@ function makeMentionPlugin(
         // Allow spaces within the query so multi-word names like "Alma Beatrix Fenwick" work.
         // Require at least one non-space char after @ to avoid triggering on "@ ".
         const m = /(?<![a-zA-Z0-9])@([a-zA-Z0-9_-][a-zA-Z0-9_\- ]*)$/.exec(textBefore);
-        if (m) {
+        // Text after a person already picked is not a search for another
+        const picked = m && /^N_[a-zA-Z0-9_-]+/.exec(m[1]);
+        if (m && !(picked && isPerson(picked[0]))) {
           return {
             active: true,
             query: m[1],
@@ -269,8 +272,12 @@ function makeMentionBackspacePlugin(): Plugin {
 }
 
 // ── Mention space plugin ─────────────────────────────────────────────────────
-// A letter typed straight after a mention would become part of the person's ID (Markdown
-// drops the space at a line's end, so there often is none): put a space before it.
+// A letter typed straight after a mention would become part of the person's ID, and an "@" would
+// not start another: put a space before it. Picking a person adds none, so that a comma or a full
+// stop can follow directly.
+
+/** What can't directly follow a mention. */
+const JOINS_MENTION = /^[a-zA-Z0-9_@-]/;
 
 const mentionIdsIn = (markdown: string) =>
   new Set(Array.from(markdown.replace(/\\_/g, "_").matchAll(/@(N_[a-zA-Z0-9_-]+)/g), (m) => m[1]));
@@ -308,7 +315,7 @@ function makeMentionSpacePlugin(isPerson: IsPerson, composedAfterRef: ComposedAf
     props: {
       handleTextInput(view, from, to, text) {
         // Changing the text during a composition (a phone's keyboard) garbles it: wait for its end
-        if (view.composing || !/^[a-zA-Z0-9_-]/.test(text)) return false;
+        if (view.composing || !JOINS_MENTION.test(text)) return false;
         if (mentionEndAt(view.state, from, isPerson) === null) return false;
         view.dispatch(view.state.tr.insertText(` ${text}`, from, to));
         return true;
@@ -340,7 +347,7 @@ function separateComposedText(view: EditorView, composedAfterRef: ComposedAfterR
   if (pos >= doc.content.size) return;
   const $pos = doc.resolve(pos);
   if (!$pos.parent.isTextblock || $pos.parentOffset === $pos.parent.content.size) return;
-  if (!/^[a-zA-Z0-9_-]/.test(doc.textBetween(pos, pos + 1))) return;
+  if (!JOINS_MENTION.test(doc.textBetween(pos, pos + 1))) return;
   // "Appended": undone together with the text before it, or undo would join them again
   view.dispatch(view.state.tr.insertText(" ", pos).setMeta("appendedTransaction", view.state.tr));
 }
@@ -445,7 +452,7 @@ export function MilkdownEditor({
 }: MilkdownEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const crepeRef = useRef<Crepe | null>(null);
-  /** People mentioned in the text the editor was given (others are in nameCacheRef). */
+  /** People mentioned in the text the editor was given, and those picked since. */
   const loadedMentionsRef = useRef<Set<string>>(new Set());
   const isPersonRef = useRef<IsPerson>((id) => nameCacheRef.current.has(id) || loadedMentionsRef.current.has(id));
   /** Set until separateComposedText has checked the text composed there. */
@@ -564,7 +571,7 @@ export function MilkdownEditor({
       makeMentionSpacePlugin(isPersonRef.current, composedAfterRef),
       makeMentionDecorPlugin(nameCacheRef),
     ];
-    if (enableMentions) afterPlugins.push(makeMentionPlugin(setMentionUIRef, mentionKeyDownRef));
+    if (enableMentions) afterPlugins.push(makeMentionPlugin(setMentionUIRef, mentionKeyDownRef, isPersonRef.current));
 
     crepe.editor.config((ctx) => {
       ctx.update(prosePluginsCtx, (prev) => [imageDropPlugin, ...prev, ...afterPlugins]);
@@ -717,6 +724,7 @@ export function MilkdownEditor({
     (person: SlimPersonSummary) => {
       const { from, to } = mentionUI;
       const name = getDisplayName(person);
+      loadedMentionsRef.current.add(person.id);
       if (name) {
         nameCacheRef.current.set(person.id, name);
         setNameCacheVersion((v) => v + 1);
@@ -726,8 +734,9 @@ export function MilkdownEditor({
         crepeRef.current.editor.action((ctx) => {
           const view = ctx.get(editorViewCtx);
           const { tr, schema } = view.state;
+          const next = view.state.doc.textBetween(to, Math.min(to + 1, view.state.doc.resolve(to).end()));
           view.dispatch(
-            tr.replaceWith(from, to, schema.text(`@${person.id} `)),
+            tr.replaceWith(from, to, schema.text(`@${person.id}${JOINS_MENTION.test(next) ? " " : ""}`)),
           );
           view.focus();
         });

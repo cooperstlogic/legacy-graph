@@ -487,10 +487,10 @@ test.describe('People', () => {
             await button(topBar(page), 'Add Event').click();
             await page.getByRole('dialog').getByRole('button', { name: 'Birth', exact: true }).click();
             await page.getByRole('option', { name: 'Marriage' }).click();
-            await expectWholeName(page.getByPlaceholder('Search people...'));
+            await expectWholeName(page.getByPlaceholder('Search people…'));
             await page.goto('/people/N_list-7');
             await button(page, 'Manage Relationships').click();
-            await expectWholeName(page.getByPlaceholder('Search people...'));
+            await expectWholeName(page.getByPlaceholder('Search people…'));
         });
 
         test(`empty and failed lists say so (${name})`, async ({ page }) => {

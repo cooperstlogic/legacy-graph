@@ -17,6 +17,7 @@ import {
 } from '@/shared/ui/dialog';
 import { PersonChip } from '@/shared/components/PersonChip';
 import { MilkdownEditor, type MilkdownEditorHandle } from '@/shared/components/MilkdownEditor';
+import { WrappingInput } from '@/shared/ui/wrapping-input';
 import { SmartDateInput, parseToISO } from '@/shared/components/SmartDateInput';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
@@ -29,9 +30,8 @@ import { toast } from 'sonner';
 import { toastFailure } from '@/shared/lib/errorToast';
 import { ApiError, mayHaveArrived } from '@/shared/api/errors';
 import type { CreateStoryInput, UpdateStoryInput, FullStory } from '@/shared/api/stories';
-import type { Place } from '@/shared/api/people';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
-import { PlaceSearchCombobox as PlaceSearchComboboxBase } from '@/shared/components/PlaceSearchCombobox';
+import { PlaceSearchCombobox } from '@/shared/components/PlaceSearchCombobox';
 import { CardMenu } from '@/shared/components/CardActions';
 import { PageShell, type PageAction } from '@/shared/components/layout/PageShell';
 import { frontmatterOf, isCreatedFrom, isSaveOf, sameText, type FrontmatterState } from './storyText';
@@ -66,25 +66,8 @@ function extractMentionIds(content: string): string[] {
     return Array.from(ids);
 }
 
-// Story-specific wrapper: adds MapPin icon layout
-function PlaceSearchCombobox({ value, onChange, onSelect, initialPlace }: { value: string; onChange: (name: string) => void; onSelect?: (place: Place) => void; initialPlace?: Place | null }) {
-    return (
-        <div className="flex items-center gap-1.5">
-            <MapPin className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-            <PlaceSearchComboboxBase
-                value={value}
-                onChange={onChange}
-                onSelect={onSelect}
-                initialPlace={initialPlace}
-                debounceMs={200}
-                placeholder="Place (city, country…)"
-                inputClassName="w-60 border-muted md:h-7 md:w-56"
-                dropdownClassName="w-64"
-                size="sm"
-            />
-        </div>
-    );
-}
+/** In the middle of the first line of the field after it, whatever the field's height. */
+const FIELD_ICON = 'h-9 w-3.5 shrink-0 text-muted-foreground md:h-8 pointer-coarse:h-11';
 
 // ── Main page ────────────────────────────────────────────────────────────────
 
@@ -1165,12 +1148,12 @@ export function StoryDetailPage({ id }: { id: string }) {
             <div className="px-6 py-8">
                     {/* Title — same visual styles in both modes */}
                     {isEditMode ? (
-                        <input
-                            type="text"
+                        <WrappingInput
+                            plain
                             placeholder="Story title…"
                             value={fm.title}
-                            onChange={(e) => { setFm((p) => ({ ...p, title: e.target.value })); setIsDirty(true); }}
-                            className="w-full mb-3 bg-transparent border-none outline-none text-3xl font-bold text-foreground placeholder:text-muted-foreground/50"
+                            onChange={(title) => { setFm((p) => ({ ...p, title })); setIsDirty(true); }}
+                            className="w-full mb-3 p-0 bg-transparent border-none outline-none text-3xl font-bold text-foreground placeholder:text-muted-foreground/50"
                             style={{ fontFamily: '"Merriweather Variable", Georgia, serif', lineHeight: '1.3', fontSize: '1.875rem' }}
                         />
                     ) : (
@@ -1187,29 +1170,36 @@ export function StoryDetailPage({ id }: { id: string }) {
                     <div className="flex flex-wrap items-start gap-x-4 gap-y-2 mb-4">
                         {isEditMode ? (
                             <>
-                                {/* Date */}
-                                <div className="flex items-center gap-1.5">
-                                    <CalendarDays className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                                    <SmartDateInput
-                                        value={fm.date}
-                                        onChange={(display) => { setFm((p) => ({ ...p, date: display })); setIsDirty(true); }}
-                                        placeholder="Date (e.g. 15 Jun 1944)"
-                                        className="w-60 border-muted md:h-7 md:w-52"
-                                    />
+                                {/* Side by side where both fit, each on a row of its own where not */}
+                                <div className="flex min-w-0 flex-1 basis-56 items-start gap-2">
+                                    <CalendarDays className={FIELD_ICON} />
+                                    <div className="min-w-0 flex-1">
+                                        <SmartDateInput
+                                            value={fm.date}
+                                            onChange={(display) => { setFm((p) => ({ ...p, date: display })); setIsDirty(true); }}
+                                            placeholder="Date (e.g. 15 Jun 1944)"
+                                        />
+                                    </div>
                                 </div>
 
-                                {/* Place */}
-                                <PlaceSearchCombobox
-                                    value={formatPlaceDisplay(fm.place)}
-                                    onChange={(text) => { setFm((p) => ({ ...p, place: text ? { name: text } : undefined })); setIsDirty(true); }}
-                                    onSelect={(place) => { setFm((p) => ({ ...p, place })); setIsDirty(true); }}
-                                    initialPlace={fm.place}
-                                />
+                                <div className="flex min-w-0 flex-[8] basis-72 items-start gap-2">
+                                    <MapPin className={FIELD_ICON} />
+                                    <div className="min-w-0 flex-1">
+                                        <PlaceSearchCombobox
+                                            value={formatPlaceDisplay(fm.place)}
+                                            onChange={(text) => { setFm((p) => ({ ...p, place: text ? { name: text } : undefined })); setIsDirty(true); }}
+                                            onSelect={(place) => { setFm((p) => ({ ...p, place })); setIsDirty(true); }}
+                                            initialPlace={fm.place}
+                                            debounceMs={200}
+                                            placeholder="Place (city, country…)"
+                                        />
+                                    </div>
+                                </div>
 
                                 {/* Private toggle */}
                                 <button
                                     onClick={() => { setFm((p) => ({ ...p, isPrivate: !p.isPrivate })); setIsDirty(true); }}
-                                    className={`flex items-center gap-1 text-xs px-2 py-1 rounded-md transition-colors ${
+                                    className={`flex h-9 items-center gap-1 rounded-md px-2 text-xs transition-colors max-md:-ml-2 md:h-8 ${
                                         fm.isPrivate
                                             ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
                                             : 'text-muted-foreground hover:bg-muted'

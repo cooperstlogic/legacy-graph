@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import type React from 'react';
+import { cn } from '@/shared/lib/cn';
 import { Input } from '@/shared/ui/input';
 
 const MONTHS: Record<string, number> = {
@@ -92,41 +93,31 @@ interface SmartDateInputProps {
 }
 
 /**
- * A single date input that parses the value into ISO format on-the-fly.
- * Shows the derived ISO date as a dim overlay when it differs from the input.
+ * A single date input that parses the value into ISO format on-the-fly. Below it: the date it is
+ * sorted as, when that isn't what was typed, or why it keeps the form from being saved.
  */
 export function SmartDateInput({ value, onChange, placeholder, className, autoFocus, onKeyDown, problem }: SmartDateInputProps) {
-    const problemId = useId();
+    const noteId = useId();
     const iso = parseToISO(value);
-    // Show ISO hint when we successfully parse something that isn't already ISO
-    const showHint = !!value && !!iso && iso !== value.trim();
+    const sortedAs = iso && iso !== value.trim() ? `Sorted as ${iso}` : '';
     // Warn (yellow border) only when the user has typed something we can't parse
     const unparseable = !!value && !iso;
 
-    const field = (
-        <div className="relative">
+    return (
+        <div className="space-y-1">
             <Input
                 aria-invalid={!!problem || undefined}
-                aria-describedby={problem ? problemId : undefined}
+                aria-describedby={problem || sortedAs ? noteId : undefined}
                 value={value}
                 onChange={(e) => onChange(e.target.value, parseToISO(e.target.value))}
                 placeholder={placeholder ?? 'e.g. 15 Jun 1950'}
-                className={`${className ?? 'md:h-8'} ${showHint ? 'pr-24' : ''} ${unparseable ? 'border-yellow-500/70' : ''}`}
+                className={cn(className ?? 'md:h-8', unparseable && 'border-yellow-500/70')}
                 autoFocus={autoFocus}
                 onKeyDown={onKeyDown}
             />
-            {showHint && (
-                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-muted-foreground pointer-events-none select-none">
-                    {iso}
-                </span>
-            )}
-        </div>
-    );
-    if (problem === undefined) return field;
-    return (
-        <div className="space-y-1">
-            {field}
-            {problem && <p id={problemId} className="text-xs text-destructive">{problem}</p>}
+            {problem
+                ? <p id={noteId} className="text-xs text-destructive">{problem}</p>
+                : sortedAs && <p id={noteId} className="text-xs text-muted-foreground">{sortedAs}</p>}
         </div>
     );
 }

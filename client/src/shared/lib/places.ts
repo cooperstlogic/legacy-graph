@@ -22,3 +22,8 @@ export function formatCoordinates(place: Place | undefined | null): string | nul
     const lng = `${Math.abs(place.lng).toFixed(2)}°${place.lng >= 0 ? 'E' : 'W'}`;
     return `${lat}, ${lng}`;
 }
+
+/** What `formatPlaceDisplay` puts after the place's name: "Orange County, New York, US". */
+export function placeRegion(place: Place): string {
+    return formatPlaceDisplay(place).slice(place.name.length).replace(/^, /, '');
+}
