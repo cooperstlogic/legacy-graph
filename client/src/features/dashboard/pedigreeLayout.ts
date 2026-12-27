@@ -585,6 +585,36 @@ const TREE_NODE_GAP = 12;
 /** Extra gap appended after a node's sibling group to visually separate branches. */
 const SIBLING_GROUP_EXTRA_GAP = 20;
 
+/** Radius of the round buttons that show and hide a card's relatives. */
+export const EXPAND_BUTTON_R = 9;
+/** Radius of the area around them that takes a click or tap. A siblings button's ends where the
+ *  next card, TREE_NODE_GAP away, begins; the others have the wide gap between generations. */
+export const EXPAND_HIT_R = { ancestors: 18, descendants: 18, siblings: TREE_NODE_GAP } as const;
+
+export type ExpandKind = keyof typeof EXPAND_HIT_R;
+
+/**
+ * Centre of a card's expand button, relative to the card's top-left corner. Ancestors and
+ * descendants: in the gap towards their generation. Siblings: on the card's edge, half inside it,
+ * as the gap to the next card is narrower than a button.
+ */
+export function expandButtonCenter(
+    kind: ExpandKind,
+    orientation: 'horizontal' | 'vertical',
+    cardW: number,
+    cardH: number,
+): { x: number; y: number } {
+    const outside = EXPAND_BUTTON_R + 3;
+    if (orientation === 'horizontal') {
+        if (kind === 'ancestors') return { x: cardW + outside, y: cardH / 2 };
+        if (kind === 'descendants') return { x: -outside, y: cardH / 2 };
+        return { x: cardW - 18, y: cardH }; // near the corner, clear of the dates
+    }
+    if (kind === 'ancestors') return { x: cardW / 2, y: -outside };
+    if (kind === 'descendants') return { x: cardW / 2, y: cardH + outside };
+    return { x: cardW, y: cardH / 2 };
+}
+
 /**
  * Compute positions for all nodes in a bidirectional family tree.
  * Uses a simplified tidy-tree algorithm that adapts spacing to actual subtree sizes.

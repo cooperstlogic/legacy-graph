@@ -1,10 +1,14 @@
 import { useRef, useState, useMemo, useCallback, useEffect, useLayoutEffect, forwardRef, useImperativeHandle } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowRight, ArrowUp, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Network } from 'lucide-react';
+import { ArrowRight, ArrowUp, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Network, type LucideIcon } from 'lucide-react';
 import type { GraphNodeData, GraphLinkData } from '@/shared/api/hooks';
 import {
     buildFamilyTree,
     computeAdaptiveTreeLayout,
+    expandButtonCenter,
+    EXPAND_BUTTON_R,
+    EXPAND_HIT_R,
+    type ExpandKind,
 } from '@/features/dashboard/pedigreeLayout';
 import { sexColor as sexStroke } from '@/shared/lib/sexColors';
 import { abbreviateName } from '@/shared/lib/names';
@@ -64,6 +68,44 @@ function getInitials(label: string): string {
     const parts = abbreviateName(label).trim().split(/\s+/);
     if (parts.length === 1) return (parts[0][0] ?? '?').toUpperCase();
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+// ─── Expand button ────────────────────────────────────────────────────────────
+
+interface ExpandButtonProps {
+    kind: ExpandKind;
+    expanded: boolean;
+    personId: string;
+    x: number;
+    y: number;
+    Icon: LucideIcon;
+    onClick: (personId: string) => void;
+}
+
+/** The round button that shows or hides a person's relatives of one kind, centred on (x, y). */
+function ExpandButton({ kind, expanded, personId, x, y, Icon, onClick }: ExpandButtonProps) {
+    return (
+        <g
+            transform={`translate(${x}, ${y})`}
+            onClick={(e) => {
+                e.stopPropagation();
+                onClick(personId);
+            }}
+            className="cursor-pointer"
+            data-testid={`${expanded ? 'collapse' : 'expand'}-${kind}`}
+            data-expands={personId}
+        >
+            <circle r={EXPAND_HIT_R[kind]} fill="transparent" />
+            <circle
+                data-button-face
+                r={EXPAND_BUTTON_R}
+                fill={expanded ? 'var(--muted)' : 'var(--card)'}
+                stroke="var(--muted-foreground)"
+                strokeWidth={1.5}
+            />
+            <Icon x={-6} y={-6} width={12} height={12} strokeWidth={2.5} className="text-foreground" />
+        </g>
+    );
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -559,177 +601,42 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
                                         );
                                     }
                                 })()}
-
-                                {/* Expand/collapse ancestors button — right of card (horizontal) or above card (vertical) */}
-                                {n.node.hasHiddenAncestors && (
-                                    <g
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleExpandAncestors(n.node.id!);
-                                        }}
-                                        className="cursor-pointer"
-                                        data-testid="expand-ancestors"
-                                    >
-                                        <circle
-                                            cx={orientation === 'horizontal' ? CARD_W + 12 : CARD_W / 2}
-                                            cy={orientation === 'horizontal' ? CARD_H / 2 : -12}
-                                            r={9}
-                                            fill="var(--card)"
-                                            stroke="var(--muted-foreground)"
-                                            strokeWidth={1.5}
-                                            opacity={0.85}
-                                        />
-                                        <ExpandAncestorIcon
-                                            x={(orientation === 'horizontal' ? CARD_W + 12 : CARD_W / 2) - 5}
-                                            y={(orientation === 'horizontal' ? CARD_H / 2 : -12) - 5}
-                                            width={10}
-                                            height={10}
-                                            className="text-foreground"
-                                        />
-                                    </g>
-                                )}
-                                {!n.node.hasHiddenAncestors && expandedUp.has(n.node.id!) && (
-                                    <g
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleCollapseAncestors(n.node.id!);
-                                        }}
-                                        className="cursor-pointer"
-                                        data-testid="collapse-ancestors"
-                                    >
-                                        <circle
-                                            cx={orientation === 'horizontal' ? CARD_W + 12 : CARD_W / 2}
-                                            cy={orientation === 'horizontal' ? CARD_H / 2 : -12}
-                                            r={9}
-                                            fill="var(--muted)"
-                                            stroke="var(--muted-foreground)"
-                                            strokeWidth={1.5}
-                                            opacity={0.85}
-                                        />
-                                        <CollapseAncestorIcon
-                                            x={(orientation === 'horizontal' ? CARD_W + 12 : CARD_W / 2) - 5}
-                                            y={(orientation === 'horizontal' ? CARD_H / 2 : -12) - 5}
-                                            width={10}
-                                            height={10}
-                                            className="text-foreground"
-                                        />
-                                    </g>
-                                )}
-
-                                {/* Expand/collapse descendants button — left of card (horizontal) or below card (vertical) */}
-                                {n.node.hasHiddenDescendants && (
-                                    <g
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleExpandDescendants(n.node.id!);
-                                        }}
-                                        className="cursor-pointer"
-                                        data-testid="expand-descendants"
-                                    >
-                                        <circle
-                                            cx={orientation === 'horizontal' ? -12 : CARD_W / 2}
-                                            cy={orientation === 'horizontal' ? CARD_H / 2 : CARD_H + 12}
-                                            r={9}
-                                            fill="var(--card)"
-                                            stroke="var(--muted-foreground)"
-                                            strokeWidth={1.5}
-                                            opacity={0.85}
-                                        />
-                                        <ExpandDescendantIcon
-                                            x={(orientation === 'horizontal' ? -12 : CARD_W / 2) - 5}
-                                            y={(orientation === 'horizontal' ? CARD_H / 2 : CARD_H + 12) - 5}
-                                            width={10}
-                                            height={10}
-                                            className="text-foreground"
-                                        />
-                                    </g>
-                                )}
-                                {!n.node.hasHiddenDescendants && expandedDown.has(n.node.id!) && (
-                                    <g
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleCollapseDescendants(n.node.id!);
-                                        }}
-                                        className="cursor-pointer"
-                                        data-testid="collapse-descendants"
-                                    >
-                                        <circle
-                                            cx={orientation === 'horizontal' ? -12 : CARD_W / 2}
-                                            cy={orientation === 'horizontal' ? CARD_H / 2 : CARD_H + 12}
-                                            r={9}
-                                            fill="var(--muted)"
-                                            stroke="var(--muted-foreground)"
-                                            strokeWidth={1.5}
-                                            opacity={0.85}
-                                        />
-                                        <CollapseDescendantIcon
-                                            x={(orientation === 'horizontal' ? -12 : CARD_W / 2) - 5}
-                                            y={(orientation === 'horizontal' ? CARD_H / 2 : CARD_H + 12) - 5}
-                                            width={10}
-                                            height={10}
-                                            className="text-foreground"
-                                        />
-                                    </g>
-                                )}
-
-                                {/* Expand/collapse siblings button — hidden when all siblings are
-                                    already visible in the direct ancestor/descendant line */}
-                                {n.node.hasHiddenSiblings && !allSiblingsInDirectLine(n.node.id!) && (
-                                    <g
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleExpandSiblings(n.node.id!);
-                                        }}
-                                        className="cursor-pointer"
-                                        data-testid="expand-siblings"
-                                    >
-                                        <circle
-                                            cx={orientation === 'horizontal' ? CARD_W / 2 : CARD_W + 12}
-                                            cy={orientation === 'horizontal' ? CARD_H + 12 : CARD_H / 2}
-                                            r={9}
-                                            fill="var(--card)"
-                                            stroke="var(--muted-foreground)"
-                                            strokeWidth={1.5}
-                                            opacity={0.85}
-                                        />
-                                        <ExpandSiblingIcon
-                                            x={(orientation === 'horizontal' ? CARD_W / 2 : CARD_W + 12) - 5}
-                                            y={(orientation === 'horizontal' ? CARD_H + 12 : CARD_H / 2) - 5}
-                                            width={10}
-                                            height={10}
-                                            className="text-foreground"
-                                        />
-                                    </g>
-                                )}
-                                {!n.node.hasHiddenSiblings && expandedSiblings.has(n.node.id!) && !allSiblingsInDirectLine(n.node.id!) && (
-                                    <g
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleCollapseSiblings(n.node.id!);
-                                        }}
-                                        className="cursor-pointer"
-                                        data-testid="collapse-siblings"
-                                    >
-                                        <circle
-                                            cx={orientation === 'horizontal' ? CARD_W / 2 : CARD_W + 12}
-                                            cy={orientation === 'horizontal' ? CARD_H + 12 : CARD_H / 2}
-                                            r={9}
-                                            fill="var(--muted)"
-                                            stroke="var(--muted-foreground)"
-                                            strokeWidth={1.5}
-                                            opacity={0.85}
-                                        />
-                                        <CollapseSiblingIcon
-                                            x={(orientation === 'horizontal' ? CARD_W / 2 : CARD_W + 12) - 5}
-                                            y={(orientation === 'horizontal' ? CARD_H + 12 : CARD_H / 2) - 5}
-                                            width={10}
-                                            height={10}
-                                            className="text-foreground"
-                                        />
-                                    </g>
-                                )}
                             </g>
                         );
+                    })}
+
+                    {/* Expand and collapse buttons, after all the cards so that none covers them */}
+                    {treeNodes.map(({ node, x, y }) => {
+                        const id = node.id;
+                        if (!id) return null;
+                        const button = (kind: ExpandKind, expanded: boolean, Icon: LucideIcon, onClick: (id: string) => void) => {
+                            const at = expandButtonCenter(kind, orientation, CARD_W, CARD_H);
+                            return (
+                                <ExpandButton
+                                    key={`${id}-${kind}`}
+                                    kind={kind}
+                                    expanded={expanded}
+                                    personId={id}
+                                    x={x + at.x}
+                                    y={y + at.y}
+                                    Icon={Icon}
+                                    onClick={onClick}
+                                />
+                            );
+                        };
+                        // Not when all siblings are already in the direct ancestor/descendant line
+                        const siblings = (node.hasHiddenSiblings || expandedSiblings.has(id)) && !allSiblingsInDirectLine(id);
+                        return [
+                            node.hasHiddenAncestors
+                                ? button('ancestors', false, ExpandAncestorIcon, handleExpandAncestors)
+                                : expandedUp.has(id) && button('ancestors', true, CollapseAncestorIcon, handleCollapseAncestors),
+                            node.hasHiddenDescendants
+                                ? button('descendants', false, ExpandDescendantIcon, handleExpandDescendants)
+                                : expandedDown.has(id) && button('descendants', true, CollapseDescendantIcon, handleCollapseDescendants),
+                            siblings && (node.hasHiddenSiblings
+                                ? button('siblings', false, ExpandSiblingIcon, handleExpandSiblings)
+                                : button('siblings', true, CollapseSiblingIcon, handleCollapseSiblings)),
+                        ];
                     })}
                 </g>
             </svg>

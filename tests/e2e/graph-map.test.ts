@@ -1033,6 +1033,56 @@ test('dragging by a person moves the chart and opens nothing', async ({ page }) 
     await expect(preview(page)).toBeVisible();
 });
 
+test.describe('Pedigree expand buttons', () => {
+    // Every parent and grandparent of person 1 has a brother or sister, so each card has a siblings button
+    const siblings = [2, 3, 4, 5, 6, 7].map(n => ({ ...NODES[n - 1], id: `N_sibling-${n}`, label: `Sibling Of${n}` }));
+    const nodes = [...NODES, ...siblings];
+    const edges = [...EDGES, ...[2, 3, 4, 5, 6, 7].map(n => ({ source: `N_sibling-${n}`, target: id(2 * n), type: 'parent_child' }))];
+
+    for (const size of [PHONE, { width: 1280, height: 800 }]) {
+        for (const layout of ['Vertical', 'Horizontal']) {
+            test(`${layout} at ${size.width}: no card covers them, and they work`, async ({ page }) => {
+                await fakeApi(page, { nodes, edges });
+                await openGraph(page, size, 'pedigree');
+                await page.getByTitle(`${layout} layout`).click();
+                await expect(card(page, 7)).toBeVisible();
+                // Zoomed out until the parents are on screen on a phone too
+                await page.mouse.move(size.width / 2, size.height / 2);
+                await expect(async () => {
+                    await page.mouse.wheel(0, 100);
+                    await expect(card(page, 2)).toBeInViewport({ ratio: 1, timeout: 200 });
+                    await expect(card(page, 3)).toBeInViewport({ ratio: 1, timeout: 200 });
+                }).toPass({ timeout: 10_000, intervals: [50] });
+                await view(page, 'pedigree');
+                const buttons = chart(page, 'pedigree').locator('[data-testid^="expand-"]');
+                expect(await buttons.count()).toBeGreaterThanOrEqual(6);
+                // Wherever a button is on screen, it is what a tap there reaches: its middle and its edges
+                const covered = () => buttons.evaluateAll((els) => {
+                    const svg = els[0].closest('svg')!.getBoundingClientRect();
+                    return els.flatMap((el) => {
+                        const r = el.querySelector('[data-button-face]')!.getBoundingClientRect();
+                        const [cx, cy, d] = [r.x + r.width / 2, r.y + r.height / 2, r.width / 2 - 1.5];
+                        return [[0, 0], [-d, 0], [d, 0], [0, -d], [0, d]]
+                            .map(([dx, dy]) => ({ x: cx + dx, y: cy + dy }))
+                            .filter(p => p.x > svg.left && p.x < svg.right && p.y > svg.top + 60 && p.y < svg.bottom)
+                            .filter(p => !el.contains(document.elementFromPoint(p.x, p.y)))
+                            .map(() => `${el.getAttribute('data-testid')} of ${el.getAttribute('data-expands')}`);
+                    });
+                });
+                await expect.poll(covered).toEqual([]);
+
+                const sibling = chart(page, 'pedigree').locator('[data-person-id="N_sibling-2"]');
+                await expect(sibling).toHaveCount(0);
+                await chart(page, 'pedigree').locator(`[data-testid="expand-siblings"][data-expands="${id(2)}"]`).click();
+                await expect(sibling).toHaveCount(1);
+                await expect(preview(page)).toHaveCount(0);
+                await chart(page, 'pedigree').locator(`[data-testid="collapse-siblings"][data-expands="${id(2)}"]`).click();
+                await expect(sibling).toHaveCount(0);
+            });
+        }
+    }
+});
+
 test.describe('Turning the phone', () => {
     test('pedigree: the person in the middle stays there, and turning back restores the view', async ({ page }) => {
         await fakeApi(page);
