@@ -352,7 +352,7 @@ Conventions:
 
 **Pedigree chart**
 - [ ] Click to add a person.
-- [ ] "Contract siblings" buttons are badly placed.
+- [x] Sibling expand/contract buttons were half hidden under the next card: they are now on the card's edge, and all expand buttons are drawn above the cards (`expandButtonCenter`).
 - [ ] "Reset view" should fit all cards; add a button to zoom to the focal person.
 - [ ] Flipped orientation positions the tree oddly.
 - [ ] Expand all / contract all; expanding an ancestor's siblings also expands their hidden parents.

@@ -4,6 +4,8 @@ import {
     buildFamilyTree,
     computeFanArcLayout,
     computeAdaptiveTreeLayout,
+    expandButtonCenter,
+    EXPAND_BUTTON_R,
     FAN_START_ANGLE,
     normalizeFanAngle,
     type AncestorSlot,
@@ -711,4 +713,44 @@ describe('normalizeFanAngle', () => {
         const result = normalizeFanAngle(Math.PI / 2);
         expect(result).toBeGreaterThan(2.25 * Math.PI);
     });
+});
+
+// ─── expandButtonCenter ───────────────────────────────────────────────────────
+
+describe('expandButtonCenter', () => {
+    // The panel's card sizes: [orientation, width, height], compact and not
+    const CARDS = [
+        ['vertical', 96, 68], ['vertical', 120, 88],
+        ['horizontal', 140, 44], ['horizontal', 172, 56],
+    ] as const;
+    const KINDS = ['ancestors', 'descendants', 'siblings'] as const;
+
+    // Two parents and four grandparents, side by side at the smallest gap
+    const people = ['R', 'P1', 'P2', 'G1', 'G2', 'G3', 'G4'].map((id, i) => ({ id, label: id, sex: i % 2 ? 'M' : 'F' }));
+    const links = [['R', 'P1'], ['R', 'P2'], ['P1', 'G1'], ['P1', 'G2'], ['P2', 'G3'], ['P2', 'G4']]
+        .map(([source, target]) => ({ source, target, type: 'parent_child' }));
+
+    for (const [orientation, w, h] of CARDS) {
+        it(`keeps every button clear of the other cards and buttons (${orientation}, ${w}×${h})`, () => {
+            const tree = buildFamilyTree(people, links, 'R', 2, 0, new Set(), new Set(), new Set());
+            const { nodes } = computeAdaptiveTreeLayout(tree, orientation, w, h);
+            const buttons = nodes.flatMap(n => KINDS.map(kind => {
+                const c = expandButtonCenter(kind, orientation, w, h);
+                return { owner: n.node.id, kind, x: n.x + c.x, y: n.y + c.y };
+            }));
+            for (const b of buttons) {
+                for (const n of nodes) {
+                    if (n.node.id === b.owner) continue;
+                    const dx = Math.max(n.x - b.x, 0, b.x - n.x - w);
+                    const dy = Math.max(n.y - b.y, 0, b.y - n.y - h);
+                    expect(Math.hypot(dx, dy), `${b.kind} of ${b.owner} / card ${n.node.id}`).toBeGreaterThan(EXPAND_BUTTON_R);
+                }
+                for (const other of buttons) {
+                    if (other === b) continue;
+                    expect(Math.hypot(other.x - b.x, other.y - b.y), `${b.kind} of ${b.owner} / ${other.kind} of ${other.owner}`)
+                        .toBeGreaterThan(2 * EXPAND_BUTTON_R);
+                }
+            }
+        });
+    }
 });
