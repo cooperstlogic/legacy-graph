@@ -87,7 +87,7 @@ export function PersonTimeline({
                                     </div>
                                     <p className="text-xs text-muted-foreground mt-0.5">Mentioned in this story</p>
                                 </div>
-                                <ChevronRight className="h-4 w-4 text-muted-foreground self-center opacity-0 group-hover:opacity-100 transition-opacity" />
+                                <ChevronRight className="h-4 w-4 text-muted-foreground self-center reveal-on-hover" />
                             </Link>
                         ) : (
                             <EventRow item={item} onEdit={onEditEvent && (() => onEditEvent(item))} />
@@ -146,7 +146,7 @@ function EventRow({ item, onEdit }: { item: TimelineEventItem; onEdit?: () => vo
                     <p className="text-sm text-muted-foreground mt-1 line-clamp-2">{description}</p>
                 )}
             </div>
-            <ChevronRight className="h-4 w-4 text-muted-foreground self-center opacity-0 group-hover:opacity-100 transition-opacity" />
+            {onEdit && <ChevronRight className="h-4 w-4 text-muted-foreground self-center reveal-on-hover" />}
         </button>
     );
 }

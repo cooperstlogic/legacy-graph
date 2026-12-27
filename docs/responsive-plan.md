@@ -1,6 +1,6 @@
 # Responsive & consistent-navigation plan
 
-Status: accepted (2026-12-20), revised after an independent review; §5 decided the same day (step 1). Findings come from a doc
+Status: **all seven steps are done** (2026-12-26; what each one did is in `PROGRESS.md`). Accepted 2026-12-20, revised after an independent review; §5 decided the same day (step 1). Findings come from a doc
 audit plus hands-on passes with synthetic data (`generate:synthetic-data --count 150
 --stories 12`) at 390×844 (phone), 820×1180 (tablet) and 1920×1080 (wide desktop).
 

@@ -87,7 +87,7 @@ function CommitRow({ commit, open, onToggle }: { commit: GitCommitSummary; open:
                 className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-muted/50"
             >
                 <span className="font-mono text-xs text-muted-foreground shrink-0">{commit.hash}</span>{' '}
-                <span className="min-w-0 flex-1 truncate" title={commit.message}>{commit.message}</span>{' '}
+                <span className={cn('min-w-0 flex-1', open ? 'break-words' : 'truncate')} title={commit.message}>{commit.message}</span>{' '}
                 <span className="hidden md:block max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">
                     {commit.author} · {relativeTime(commit.timestamp)}
                     {files !== null && ` · ${files} ${files === 1 ? 'file' : 'files'}`}
@@ -134,7 +134,7 @@ function CommitFiles({ commit }: { commit: GitCommitSummary }) {
                                             {s.mark}
                                         </span>
                                         <span className="sr-only">{s.label}: </span>
-                                        <span className="truncate" title={file.path}>{file.path}</span>
+                                        <span className="min-w-0 break-all">{file.path}</span>
                                     </li>
                                 );
                             })}

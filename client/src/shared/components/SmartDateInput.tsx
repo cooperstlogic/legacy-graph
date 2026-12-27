@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type React from 'react';
 import { Input } from '@/shared/ui/input';
 
@@ -66,7 +67,22 @@ export function parseToISO(input: string): string | null {
     return null;
 }
 
+/** Why a date typed in keeps its form from being saved; empty when it can be read. */
+export const dateProblem = (input: string) =>
+    input.trim() && parseToISO(input) === null ? "This date can't be read. Write it like 15 Jun 1920, Jun 1920, 1920 or abt 1920." : '';
+
+/** Puts the cursor in the date that keeps a form from being saved (`problem`), which also scrolls
+ *  to it and its message. `from` is the form's Save button. */
+export function goToDateProblem(from: Element) {
+    for (let around = from.parentElement; around; around = around.parentElement) {
+        const field = around.querySelector<HTMLInputElement>('input[aria-invalid=true]');
+        if (field) { field.focus(); return; }
+    }
+}
+
 interface SmartDateInputProps {
+    /** Why this date keeps its form from being saved (`dateProblem`), shown under the field. */
+    problem?: string;
     value: string;
     onChange: (displayDate: string, isoDate: string | null) => void;
     placeholder?: string;
@@ -79,16 +95,19 @@ interface SmartDateInputProps {
  * A single date input that parses the value into ISO format on-the-fly.
  * Shows the derived ISO date as a dim overlay when it differs from the input.
  */
-export function SmartDateInput({ value, onChange, placeholder, className, autoFocus, onKeyDown }: SmartDateInputProps) {
+export function SmartDateInput({ value, onChange, placeholder, className, autoFocus, onKeyDown, problem }: SmartDateInputProps) {
+    const problemId = useId();
     const iso = parseToISO(value);
     // Show ISO hint when we successfully parse something that isn't already ISO
     const showHint = !!value && !!iso && iso !== value.trim();
     // Warn (yellow border) only when the user has typed something we can't parse
     const unparseable = !!value && !iso;
 
-    return (
+    const field = (
         <div className="relative">
             <Input
+                aria-invalid={!!problem || undefined}
+                aria-describedby={problem ? problemId : undefined}
                 value={value}
                 onChange={(e) => onChange(e.target.value, parseToISO(e.target.value))}
                 placeholder={placeholder ?? 'e.g. 15 Jun 1950'}
@@ -101,6 +120,13 @@ export function SmartDateInput({ value, onChange, placeholder, className, autoFo
                     {iso}
                 </span>
             )}
+        </div>
+    );
+    if (problem === undefined) return field;
+    return (
+        <div className="space-y-1">
+            {field}
+            {problem && <p id={problemId} className="text-xs text-destructive">{problem}</p>}
         </div>
     );
 }

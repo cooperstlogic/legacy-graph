@@ -119,7 +119,7 @@ export const TimeSlider = memo(function TimeSlider({ histogram }: TimeSliderProp
         <TooltipProvider delayDuration={300}>
             {/* The app frame pads for the safe areas, so the bottom edge is already clear of them */}
             <div data-testid="time-slider" className="absolute left-4 right-4 bottom-4 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[640px] rounded-lg border border-border bg-card/90 backdrop-blur-sm shadow-lg p-3 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 pointer-coarse:gap-1">
                     <Button variant="ghost" size="icon" onClick={() => setPlaying(!isPlaying)} aria-label={isPlaying ? 'Pause' : 'Play'}>
                         {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                     </Button>
@@ -213,7 +213,7 @@ export const TimeSlider = memo(function TimeSlider({ histogram }: TimeSliderProp
                             ))}
                         </div>
                         <SliderPrimitive.Root
-                            className="relative flex touch-none select-none items-center h-5"
+                            className="relative flex touch-none select-none items-center h-5 pointer-coarse:-my-3 pointer-coarse:h-11"
                             min={extentStart}
                             max={extentEnd}
                             step={1}
@@ -228,11 +228,13 @@ export const TimeSlider = memo(function TimeSlider({ histogram }: TimeSliderProp
                                 <SliderPrimitive.Range className="absolute h-full bg-primary" />
                             </SliderPrimitive.Track>
                             <SliderPrimitive.Thumb
-                                className="block h-4 w-4 rounded-full border-2 border-primary bg-background shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                                // A finger's larger area is to the left of this thumb and to the right of the
+                                // other, so they don't overlap when the window is short
+                                className="relative block h-4 w-4 pointer-coarse:after:absolute pointer-coarse:after:-top-4 pointer-coarse:after:h-11 pointer-coarse:after:w-11 pointer-coarse:after:content-[''] pointer-coarse:after:-right-0.5 rounded-full border-2 border-primary bg-background shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                                 aria-label="Window start year"
                             />
                             <SliderPrimitive.Thumb
-                                className="block h-4 w-4 rounded-full border-2 border-primary bg-background shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                                className="relative block h-4 w-4 pointer-coarse:after:absolute pointer-coarse:after:-top-4 pointer-coarse:after:h-11 pointer-coarse:after:w-11 pointer-coarse:after:content-[''] pointer-coarse:after:-left-0.5 rounded-full border-2 border-primary bg-background shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                                 aria-label="Window end year"
                             />
                         </SliderPrimitive.Root>

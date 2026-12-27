@@ -309,7 +309,10 @@ const PedigreePanel = forwardRef<PedigreePanelHandle, PedigreePanelProps>(functi
     }, [navigate]);
 
     // Dismiss preview on background click
-    const handleBackgroundClick = useCallback(() => {
+    const handleBackgroundClick = useCallback((e: React.MouseEvent) => {
+        // Pressed in the preview and let go outside it (selecting its text): the browser calls that
+        // a click on what holds them both
+        if (e.target === e.currentTarget) return;
         if (selectedNodeId) setSelectedNodeId(null);
     }, [selectedNodeId]);
 

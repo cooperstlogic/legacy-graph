@@ -276,7 +276,10 @@ const FanChartPanel = forwardRef<FanChartPanelHandle, FanChartPanelProps>(functi
         void navigate({ to: '/people/$id', params: { id } });
     }, [navigate]);
 
-    const handleBackgroundClick = useCallback(() => {
+    const handleBackgroundClick = useCallback((e: React.MouseEvent) => {
+        // Pressed in the preview and let go outside it (selecting its text): the browser calls that
+        // a click on what holds them both
+        if (e.target === e.currentTarget) return;
         if (selectedArc) setSelectedArc(null);
     }, [selectedArc]);
 

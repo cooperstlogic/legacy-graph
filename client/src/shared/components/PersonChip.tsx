@@ -51,7 +51,8 @@ export function PersonChip({ id, name, photoFilename, className }: PersonChipPro
 
     return (
         <HoverCard open={open} onOpenChange={setOpen}>
-            <HoverCardTrigger asChild>
+            {/* For a mouse and the keyboard: the focus a tap gives doesn't open the card */}
+            <HoverCardTrigger asChild onFocus={(e) => { if (!e.currentTarget.matches(':focus-visible')) e.preventDefault(); }}>
                 <Link
                     to="/people/$id"
                     params={{ id }}

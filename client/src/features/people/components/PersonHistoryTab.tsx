@@ -49,7 +49,7 @@ export function PersonHistoryTab({ personId, onRestore }: { personId: string; on
                         </div>
                         <div className="mt-1 flex items-center justify-between gap-2">
                             <span className="text-muted-foreground">
-                                {commit.author} · <time dateTime={new Date(commit.timestamp).toISOString()} title={new Date(commit.timestamp).toLocaleString()}>{relativeTime(commit.timestamp)}</time>
+                                {commit.author} · <time dateTime={new Date(commit.timestamp).toISOString()} title={new Date(commit.timestamp).toLocaleString()}>{relativeTime(commit.timestamp)}<span className="mouse:hidden"> ({new Date(commit.timestamp).toLocaleString()})</span></time>
                                 {offset === 0 && i === 0 && ' · latest'}
                             </span>
                             {isAdmin && (

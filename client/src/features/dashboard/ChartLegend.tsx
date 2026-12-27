@@ -5,16 +5,18 @@ interface ChartLegendProps {
     title: string;
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    /** Above a chart that an open preview has put above the page (the force graph). */
+    raised?: boolean;
     children: ReactNode;
 }
 
 /** A chart's legend, in its bottom right corner: a button that shows and hides the entries,
  *  through which the chart can still be moved and zoomed. */
-export function ChartLegend({ title, open, onOpenChange, children }: ChartLegendProps) {
+export function ChartLegend({ title, open, onOpenChange, raised, children }: ChartLegendProps) {
     const id = useId();
     const Chevron = open ? ChevronDown : ChevronUp;
     return (
-        <div className="pointer-events-none absolute bottom-3 right-3 z-10 rounded-lg border border-border bg-card/90 text-xs backdrop-blur-sm">
+        <div className={`pointer-events-none absolute bottom-3 right-3 ${raised ? 'z-[26]' : 'z-10'} rounded-lg border border-border bg-card/90 text-xs backdrop-blur-sm`}>
             <button
                 type="button"
                 aria-expanded={open}

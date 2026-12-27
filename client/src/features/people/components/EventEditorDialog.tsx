@@ -5,7 +5,7 @@ import { useSavePerson } from '../useSavePerson';
 import type { Place } from '@/shared/api/people';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { yearOf } from '@/shared/lib/dates';
-import { SmartDateInput, parseToISO } from '@/shared/components/SmartDateInput';
+import { SmartDateInput, dateProblem, goToDateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
 import type { PersonChipData } from '@/features/assets/components/AssetSearchBar';
 import { AssetLightbox } from '@/features/assets/components/AssetLightbox';
@@ -339,12 +339,12 @@ export function EventEditorDialog({
         if (existingEvent?.id) base.id = existingEvent.id;
         if (date) {
             base.date = date;
-            const iso = parseToISO(date);
+            const iso = parseToISO(date) ?? (date === existingEvent?.date ? existingEvent.sort_date : null);
             if (iso) base.sort_date = iso;
         }
         if (isRange && endDate) {
             base.end_date = endDate;
-            const isoEnd = parseToISO(endDate);
+            const isoEnd = parseToISO(endDate) ?? (endDate === existingEvent?.end_date ? existingEvent.sort_end_date : null);
             if (isoEnd) base.sort_end_date = isoEnd;
         }
         if (locationPlace) {
@@ -406,6 +406,11 @@ export function EventEditorDialog({
             },
         });
     };
+
+    // One the event already has (an import's "BET 1900 AND 1905") doesn't stop other changes to it
+    const startDateProblem = date !== existingEvent?.date ? dateProblem(date) : '';
+    const endDateProblem = isRange && endDate !== existingEvent?.end_date ? dateProblem(endDate) : '';
+    const cannotSave = !!startDateProblem || !!endDateProblem;
 
     const handleSave = () => {
         const required = getRequiredFields(eventType);
@@ -480,6 +485,7 @@ export function EventEditorDialog({
                             value={date}
                             onChange={(val) => setDate(val)}
                             placeholder="e.g. 15 Jun 1920 or 1920 or abt 1920"
+                            problem={startDateProblem}
                         />
                     </div>
                     {isRange && (
@@ -489,6 +495,7 @@ export function EventEditorDialog({
                                 value={endDate}
                                 onChange={(val) => setEndDate(val)}
                                 placeholder="e.g. 1925 or 15 Jun 1925"
+                                problem={endDateProblem}
                             />
                         </div>
                     )}
@@ -671,11 +678,11 @@ export function EventEditorDialog({
                                 {visibleEventAssets.map((fn) => {
                                     const isImg = assetType(fn) === 'image';
                                     return (
-                                        <div key={fn} className="relative group aspect-square">
+                                        <div key={fn} className="relative group">
                                             <button
                                                 type="button"
                                                 onClick={() => setLightboxFile(fn)}
-                                                className="w-full h-full rounded-md border border-border bg-muted overflow-hidden hover:border-primary/60 transition-colors"
+                                                className="block w-full aspect-square rounded-md border border-border bg-muted overflow-hidden hover:border-primary/60 transition-colors"
                                             >
                                                 {isImg ? (
                                                     <img
@@ -694,9 +701,11 @@ export function EventEditorDialog({
                                             <button
                                                 type="button"
                                                 onClick={() => setEventAssets((prev) => prev.filter((a) => a !== fn))}
-                                                className="absolute top-0.5 right-0.5 rounded-full bg-black/60 p-0.5 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80"
+                                                aria-label="Remove photo from event"
+                                                // Over the photo for a mouse, below it on a touch screen
+                                                className="reveal-on-hover mouse:absolute mouse:top-0.5 mouse:right-0.5 mouse:rounded-full mouse:bg-black/60 mouse:p-0.5 mouse:hover:bg-black/80 touch:flex touch:w-full touch:justify-center touch:p-1"
                                             >
-                                                <X className="h-3 w-3 text-white" />
+                                                <X className="h-3 w-3 mouse:text-white touch:h-4 touch:w-4" />
                                             </button>
                                         </div>
                                     );
@@ -787,12 +796,11 @@ export function EventEditorDialog({
                     )}
                     <Button variant="outline" onClick={onClose} size="sm">Cancel</Button>
                     <Button
-                        onClick={handleSave}
+                        onClick={(e) => { if (cannotSave) goToDateProblem(e.currentTarget); else handleSave(); }}
                         size="sm"
-                        disabled={savingPerson || uploading || (!!date.trim() && parseToISO(date) === null)}
-                        title={uploading
-                            ? 'Wait for the upload to finish'
-                            : !!date.trim() && parseToISO(date) === null ? 'Fix the date before saving' : undefined}
+                        disabled={savingPerson || uploading}
+                        aria-disabled={cannotSave}
+                        title={uploading ? 'Wait for the upload to finish' : undefined}
                     >
                         {savingPerson ? 'Saving…' : isEdit ? 'Update' : 'Add Event'}
                     </Button>

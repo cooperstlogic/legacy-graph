@@ -6,6 +6,7 @@ import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { FocalPersonPicker, type FocalPickerNode } from '@/shared/components/FocalPersonPicker';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/shared/ui/tooltip';
+import { toast } from 'sonner';
 import { useMapPrefsStore } from './prefsStore';
 import { EVENT_TYPES, TYPE_COLORS, type EventType } from './eventTypes';
 import type { MapScope } from './types';
@@ -50,7 +51,11 @@ export function MapToolbar() {
     const hasFocal = !!focalPersonId;
 
     function chooseScope(next: MapScope) {
-        if ((next === 'focal' || next === 'lineage') && !hasFocal) return;
+        if ((next === 'focal' || next === 'lineage') && !hasFocal) {
+            // The tooltip says so to a mouse; a finger has none
+            toast.info('Choose a focal person first.', { id: 'map-scope' });
+            return;
+        }
         setScope(next);
     }
 
@@ -134,7 +139,7 @@ export function MapToolbar() {
                         )}
                     </button>
                 </PopoverTrigger>
-                <PopoverContent align="end" className="w-56 p-2">
+                <PopoverContent align="end" className="flex max-h-(--radix-popover-content-available-height) w-56 flex-col p-2">
                     <div className="flex gap-1 mb-2">
                         <button
                             type="button"
@@ -151,7 +156,7 @@ export function MapToolbar() {
                             None
                         </button>
                     </div>
-                    <ul className="space-y-1 max-h-[60vh] overflow-y-auto">
+                    <ul className="space-y-1 min-h-0 max-h-[60vh] overflow-y-auto">
                         {EVENT_TYPES.map((t) => {
                             const visible = isVisible(t);
                             return (

@@ -244,15 +244,15 @@ export function SettingsPage() {
                                 value={importMode}
                                 onValueChange={(v) => { if (v === 'replace' || v === 'additive') setImportMode(v); }}
                                 aria-labelledby="import-mode-label"
-                                className="space-y-2"
+                                className="space-y-2 pointer-coarse:space-y-0"
                             >
-                                <div className="flex items-center space-x-2">
+                                <div className="flex items-center space-x-2 pointer-coarse:min-h-11">
                                     <RadioGroupItem value="replace" id="mode-replace" disabled={!isAdmin} />
                                     <Label htmlFor="mode-replace" className={isAdmin ? 'cursor-pointer' : 'opacity-50'}>
                                         Replace existing people{!isAdmin && ' (admins only)'}
                                     </Label>
                                 </div>
-                                <div className="flex items-center space-x-2">
+                                <div className="flex items-center space-x-2 pointer-coarse:min-h-11">
                                     <RadioGroupItem value="additive" id="mode-additive" />
                                     <Label htmlFor="mode-additive" className="cursor-pointer">Add to existing people</Label>
                                 </div>

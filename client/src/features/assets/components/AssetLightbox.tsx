@@ -9,7 +9,7 @@ import { assetType } from '@/shared/lib/assets';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
 import { PersonChip } from '@/shared/components/PersonChip';
 import { PersonSearchCombobox } from '@/shared/components/PersonSearchCombobox';
-import { SmartDateInput, parseToISO } from '@/shared/components/SmartDateInput';
+import { SmartDateInput, dateProblem, goToDateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
@@ -327,7 +327,7 @@ export function AssetLightbox({
                                 <button type="button" disabled={!canEdit} onClick={() => setEditingName(true)}
                                     className="group w-full flex items-center gap-1 text-left">
                                     <span className="text-sm font-medium flex-1 truncate">{displayName}</span>
-                                    <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                                    {canEdit && <Pencil className="h-3 w-3 text-muted-foreground reveal-on-hover shrink-0" />}
                                 </button>
                             )}
                             <p className="text-[9px] text-muted-foreground font-mono mt-0.5 break-all">{filename}</p>
@@ -342,6 +342,7 @@ export function AssetLightbox({
                                         value={dateVal}
                                         onChange={(val) => setDateVal(val)}
                                         placeholder="e.g. Jun 1950"
+                                        problem={dateProblem(dateVal)}
                                         className="md:h-7 md:text-xs"
                                         autoFocus
                                         onKeyDown={(e) => {
@@ -353,8 +354,8 @@ export function AssetLightbox({
                                         <Button
                                             size="sm"
                                             className="h-6 text-xs px-2"
-                                            onClick={saveDate}
-                                            disabled={!!dateVal.trim() && !parseToISO(dateVal)}
+                                            onClick={(e) => { if (dateProblem(dateVal)) goToDateProblem(e.currentTarget); else saveDate(); }}
+                                            aria-disabled={!!dateProblem(dateVal)}
                                         >
                                             Save
                                         </Button>
@@ -374,7 +375,7 @@ export function AssetLightbox({
                                     <span className="text-xs flex-1 truncate">
                                         {dateVal || <span className="text-muted-foreground italic">Add date…</span>}
                                     </span>
-                                    <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                                    {canEdit && <Pencil className="h-3 w-3 text-muted-foreground reveal-on-hover shrink-0" />}
                                 </button>
                             )}
                         </div>
@@ -423,7 +424,7 @@ export function AssetLightbox({
                                             </span>
                                         )}
                                     </div>
-                                    <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0 mt-0.5" />
+                                    {canEdit && <Pencil className="h-3 w-3 text-muted-foreground reveal-on-hover shrink-0 mt-0.5" />}
                                 </button>
                             )}
                         </div>

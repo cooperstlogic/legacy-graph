@@ -1,4 +1,5 @@
 import { test, expect, type CDPSession, type Locator, type Page } from '@playwright/test';
+import { gotoMap, still } from './fakePages';
 
 // The Graph and Map pages by width and by touch (SPECIFICATION.md §6.2.2, §6.7 and §6.11,
 // docs/responsive-plan.md step 6). API responses are faked, so the tree is the same on every
@@ -158,7 +159,8 @@ test.describe('Toolbar on phones', () => {
                 await expect(find).toHaveCount(mode === 'force' ? 1 : 0);
                 const row = (await toolbar(page).boundingBox())!;
                 const first = (await picker(page).boundingBox())!;
-                expect(first.width, 'the picker uses the width').toBeGreaterThan(row.width * (mode === 'force' ? 0.2 : 0.7));
+                // (beside the button that clears it, 44 px wide on a touch screen)
+                expect(first.width, 'the picker uses the width').toBeGreaterThan(row.width * (mode === 'force' ? 0.2 : 0.65));
                 for (const m of ['force', 'fan', 'pedigree'] as const) {
                     await expect(modeButton(page, m)).toHaveText('');
                     await expect(modeButton(page, m)).toHaveAttribute('aria-pressed', String(m === mode));
@@ -180,7 +182,7 @@ test.describe('Toolbar on phones', () => {
 
     test('Map: the focal person is above the chips, and both work', async ({ page }) => {
         await fakeApi(page);
-        await page.goto('/map');
+        await gotoMap(page);
         await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
         await expect(chips(page).getByRole('textbox')).toHaveCount(0);
         expect((await picker(page).boundingBox())!.width).toBeGreaterThan(PHONE.width * 0.7);
@@ -312,6 +314,41 @@ test.describe('Touch', () => {
         });
     }
 
+    for (const mode of ['fan', 'pedigree'] as const) {
+        test(`${mode}: a pen that sends no touches pans, opens and closes the preview, also after a pinch`, async ({ page }) => {
+            await fakeApi(page);
+            await openGraph(page, PHONE, mode);
+            const target = mode === 'fan' ? chart(page, 'fan').locator('[data-arc-id="1:1"]') : card(page, 1);
+            await expect(target).toBeVisible();
+            const touch = await fingers(page);
+            const cdp = await page.context().newCDPSession(page);
+            const pen = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', p: Point) =>
+                cdp.send('Input.dispatchMouseEvent', { type, ...p, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'pen' });
+            for (let i = 0; i < 2; i++) {
+                await touch.pinch({ x: 200, y: 450 }, 80, 80);
+                const start = await view(page, mode);
+                const on = await centreOf(target);
+                await pen('mousePressed', on);
+                for (let n = 1; n <= 8; n++) await pen('mouseMoved', { x: on.x + n * 5, y: on.y });
+                await pen('mouseReleased', { x: on.x + 40, y: on.y });
+                expect((await view(page, mode)).x - start.x).toBeCloseTo(40, 0);
+                await expect(preview(page)).toHaveCount(0);
+
+                await touch.pinch({ x: 200, y: 450 }, 80, 80);
+                const at = await centreOf(target);
+                await pen('mousePressed', at);
+                await pen('mouseReleased', at);
+                await expect(page.getByTestId('person-preview-sheet')).toBeVisible();
+                await still(page);
+                await touch.pinch({ x: 200, y: 250 }, 80, 80);
+                await expect(preview(page)).toBeVisible();
+                await pen('mousePressed', { x: 30, y: 200 });
+                await pen('mouseReleased', { x: 30, y: 200 });
+                await expect(preview(page)).toHaveCount(0);
+            }
+        });
+    }
+
     test('force: fingers on a person pan and pinch, a tap opens the preview, which follows a turn', async ({ page }) => {
         await fakeApi(page);
         await openGraph(page, PHONE, 'force');
@@ -345,6 +382,28 @@ test.describe('Touch', () => {
         await expect(preview(page)).toHaveCount(0);
         await touch.tap(at);
         await expect(page.getByTestId('person-preview-sheet')).toContainText('Number5');
+
+        // Fingers move and zoom the graph with the preview open; only a tap closes it
+        const sheet = page.getByTestId('person-preview-sheet');
+        const open = await forceStill(page);
+        await touch.drag({ x: at.x - 60, y: at.y - 120 }, { x: 0, y: 70 });
+        const dragged = await forceStill(page);
+        expect((open.cy - dragged.cy) * open.k).toBeCloseTo(70, -1);
+        await touch.drag({ x: at.x, y: at.y + 70 }, { x: 0, y: -70 });
+        expect((await forceStill(page)).cy).toBeCloseTo(open.cy, 0);
+        await touch.pinch({ x: at.x, y: at.y - 100 }, 60, 120);
+        expect((await forceStill(page)).k / open.k).toBeCloseTo(2, 1);
+        await touch.pinch({ x: at.x, y: at.y - 100 }, 120, 60);
+        await forceStill(page);
+        await touch.twoFingerTap({ x: at.x - 120, y: at.y - 150 }, at);
+        await page.waitForTimeout(300);
+        await expect(sheet).toContainText('Number5');
+        await touch.tap({ x: at.x - 120, y: at.y - 150 });
+        await expect(sheet).toHaveCount(0);
+        await bringToMiddle(page);
+        await touch.tap(at);
+        await expect(sheet).toContainText('Number5');
+
         await page.setViewportSize(PHONE_TURNED);
         const popover = page.getByTestId('person-preview-popover');
         await expect(popover).toBeInViewport({ ratio: 1 });
@@ -473,7 +532,7 @@ test('fan: the whole fan is in view the first time, also when the person was pic
     await openGraph(page, PHONE, 'force', null);
     // Long enough for the page to have saved everything it saves by itself
     await page.waitForTimeout(1000);
-    await page.goto('/map');
+    await gotoMap(page);
     await picker(page).click();
     await toolbar(page).getByRole('button', { name: 'Person Number1 ' }).click();
     await page.getByRole('button', { name: 'Open navigation' }).click();
@@ -638,6 +697,327 @@ for (const mode of ['fan', 'pedigree'] as const) {
     });
 }
 
+/** Where the open preview is, once the last move has been drawn. */
+const previewAt = async (page: Page) => {
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    // Not its bounding box, which grows while the preview opens
+    return page.getByTestId('person-preview-popover').evaluate((e: HTMLElement) => ({ x: e.offsetLeft, y: e.offsetTop }));
+};
+
+test('force: with a preview open, a drag and the wheel move the graph and the preview with it; a click closes it', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, { width: 1280, height: 800 }, 'force');
+    const start = await bringToMiddle(page);
+    const box = (await chart(page, 'force').boundingBox())!;
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x, at.y + 4);
+    await expect(page.getByTestId('person-hover-card')).toBeVisible();
+    await page.mouse.click(at.x, at.y + 4);
+    await expect(preview(page)).toContainText('Number5');
+    const opened = await previewAt(page);
+
+    // From beside the person, and from the person, who must not be what moves
+    let moved = { x: 0, y: 0 };
+    for (const from of [{ x: at.x - 200, y: at.y + 150 }, null]) {
+        const { x, y } = from ?? { x: at.x + moved.x, y: at.y + moved.y };
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        for (let i = 1; i <= 5; i++) {
+            await page.mouse.move(x - 12 * i, y - 8 * i);
+            const now = await previewAt(page);
+            expect(now.x - opened.x, `move ${i}`).toBeCloseTo(moved.x - 12 * i, -0.5);
+            expect(now.y - opened.y, `move ${i}`).toBeCloseTo(moved.y - 8 * i, -0.5);
+        }
+        await page.mouse.up();
+        moved = { x: moved.x - 60, y: moved.y - 40 };
+        const now = await forceStill(page);
+        expect((start.cx - now.cx) * start.k).toBeCloseTo(moved.x, -0.5);
+        expect((start.cy - now.cy) * start.k).toBeCloseTo(moved.y, -0.5);
+        await expect(preview(page)).toContainText('Number5');
+    }
+
+    // Zooming in around a point left of the person moves them, and the preview, to the right
+    const before = await previewAt(page);
+    await page.mouse.move(at.x + moved.x - 100, at.y + moved.y);
+    await page.mouse.wheel(0, -100);
+    await expect.poll(async () => (await forceZoom(page))!.k).toBeGreaterThan(start.k * 1.05);
+    const { k } = await forceStill(page);
+    expect((await previewAt(page)).x - before.x).toBeCloseTo(100 * (k / start.k - 1), -0.7);
+
+    // The legend stays on top of the graph
+    const legend = page.getByRole('button', { name: 'Legend' }).filter({ visible: true });
+    expect(await legend.evaluate((e) => {
+        const b = e.getBoundingClientRect();
+        e.style.pointerEvents = 'auto'; // or it can't be hit at all
+        const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+        e.style.pointerEvents = '';
+        return e.contains(top);
+    })).toBe(true);
+
+    // The other mouse buttons leave it open
+    await page.mouse.click(at.x - 300, at.y + 200, { button: 'right' });
+    await page.waitForTimeout(200);
+    await expect(preview(page)).toBeVisible();
+
+    // A click closes it, also one on a person, which opens no other preview
+    const person = { x: at.x + moved.x + 100 * (k / start.k - 1), y: at.y + moved.y };
+    await page.mouse.click(person.x, person.y);
+    await expect(preview(page)).toHaveCount(0);
+    await page.waitForTimeout(200);
+    await expect(preview(page)).toHaveCount(0);
+    await page.mouse.click(person.x, person.y);
+    await expect(preview(page)).toBeVisible();
+    await page.mouse.click(at.x - 300, at.y + 200);
+    await expect(preview(page)).toHaveCount(0);
+
+    // One on the legend too, and does nothing else until there is no preview
+    const open = await legend.getAttribute('aria-expanded');
+    await page.mouse.click(person.x, person.y);
+    await expect(preview(page)).toBeVisible();
+    const l = (await legend.boundingBox())!;
+    await page.mouse.click(l.x + l.width / 2, l.y + l.height / 2);
+    await expect(preview(page)).toHaveCount(0);
+    await expect(legend).toHaveAttribute('aria-expanded', open!);
+    await legend.click();
+    await expect(legend).not.toHaveAttribute('aria-expanded', open!);
+});
+
+for (const mode of ['force', 'fan', 'pedigree'] as const) {
+    for (const size of [PHONE, { width: 1280, height: 800 }]) {
+        test(`${mode} at ${size.width}: a click on a preview's text doesn't close it, one beside it does`, async ({ page }) => {
+            await fakeApi(page);
+            await openGraph(page, size, mode);
+            let opened: { x: number; y: number } | undefined;
+            if (mode === 'force') {
+                await bringToMiddle(page);
+                const box = (await chart(page, 'force').boundingBox())!;
+                opened = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+                await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+                await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+            } else await (mode === 'fan' ? chart(page, 'fan').locator('[data-arc-id="1:0"]') : card(page, 1)).click();
+            await expect(preview(page)).toBeVisible();
+            await still(page);
+            await preview(page).locator('p').first().click();
+            await preview(page).click({ position: { x: 4, y: 20 } });
+            await page.waitForTimeout(200);
+            await expect(preview(page)).toBeVisible();
+            // Selecting its text, and letting go outside it, also where the person was clicked
+            const text = (await preview(page).locator('p').first().boundingBox())!;
+            const around = (await chart(page, mode).boundingBox())!;
+            for (const end of [{ x: text.x - 30, y: text.y + 5 }, opened ?? { x: around.x + 8, y: text.y }]) {
+                await page.mouse.move(text.x + text.width / 2, text.y + text.height / 2);
+                await page.mouse.down();
+                await page.mouse.move(text.x + 4, text.y + 6, { steps: 3 });
+                await page.mouse.move(Math.max(end.x, around.x + 2), end.y, { steps: 3 });
+                await page.mouse.up();
+                await page.waitForTimeout(200);
+                await expect(preview(page)).toBeVisible();
+            }
+            const box = (await chart(page, mode).boundingBox())!;
+            await page.mouse.click(box.x + 8, box.y + box.height / 3);
+            await expect(preview(page)).toHaveCount(0);
+        });
+    }
+}
+
+// Chromium's flags: 2 coarse, 4 fine, 6 both
+for (const [device, primary] of [['a laptop with a touch screen', 4], ['a tablet with a mouse', 2]] as const) {
+    test(`force on ${device}: the mouse gets the hover card, a finger doesn't`, async ({ browser, baseURL }) => {
+        const own = await browser.browserType().launch({ args: [`--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=${primary},availablePointerTypes=6`] });
+        try {
+            const page = await own.newPage({ baseURL, viewport: { width: 1280, height: 800 } });
+            await fakeApi(page);
+            await openGraph(page, { width: 1280, height: 800 }, 'force');
+            await bringToMiddle(page);
+            const box = (await chart(page, 'force').boundingBox())!;
+            const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+            const hoverCard = page.getByTestId('person-hover-card');
+            const cdp = await page.context().newCDPSession(page);
+            await page.mouse.move(at.x - 300, at.y + 200);
+            for (let i = 0; i < 2; i++) {
+                await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+                for (let t = 0; t < 5; t++) {
+                    await page.waitForTimeout(100);
+                    await expect(hoverCard, 'while the finger is down').toHaveCount(0);
+                }
+                await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+                await expect(preview(page)).toContainText('Number5');
+                await page.mouse.click(at.x - 300, at.y + 200);
+                await expect(preview(page)).toHaveCount(0);
+                await page.mouse.move(at.x, at.y + 2, { steps: 3 });
+                await expect(hoverCard).toBeVisible();
+                await page.mouse.move(at.x - 300, at.y + 200, { steps: 3 });
+                await expect(hoverCard).toHaveCount(0);
+            }
+        } finally {
+            await own.close();
+        }
+    });
+}
+
+for (const [device, primary] of [['a laptop with a touch screen', 4], ['a tablet with a mouse and a pen', 2]] as const) {
+    test(`force on ${device}: fingers and a pen move the graph from a person, a mouse moves the person`, async ({ browser, baseURL }) => {
+        const own = await browser.browserType().launch({ args: [`--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=${primary},availablePointerTypes=6`] });
+        try {
+            const page = await own.newPage({ baseURL, viewport: { width: 1280, height: 800 } });
+            // The charts' libraries listen for touches only where the device says it has them
+            await page.addInitScript(() => Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 10 }));
+            await fakeApi(page);
+            await openGraph(page, { width: 1280, height: 800 }, 'force');
+            expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(primary === 2);
+            const hoverCard = page.getByTestId('person-hover-card');
+            const touch = await fingers(page);
+            const cdp = await page.context().newCDPSession(page);
+            // A pen that sends no touches, as on Windows
+            const pen = async (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', p: Point) => {
+                await cdp.send('Input.dispatchMouseEvent', { type, ...p, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'pen' });
+            };
+            const penTap = async (p: Point) => { await pen('mousePressed', p); await pen('mouseReleased', p); };
+            const middle = async () => {
+                const view = await bringToMiddle(page);
+                const box = (await chart(page, 'force').boundingBox())!;
+                return { view, at: { x: box.x + box.width / 2, y: box.y + box.height / 2 } };
+            };
+            const byMouse = async (at: Point, dx: number) => {
+                await page.mouse.move(at.x, at.y);
+                await page.mouse.down();
+                await page.mouse.move(at.x + dx, at.y, { steps: 8 });
+                await page.mouse.up();
+            };
+
+            for (let i = 0; i < 2; i++) {
+                const { view, at } = await middle();
+                await touch.drag(at, { x: 100, y: 0 });
+                expect((view.cx - (await forceStill(page)).cx) * view.k, 'a finger pans').toBeCloseTo(100, -1);
+                await touch.drag({ x: at.x + 100, y: at.y }, { x: -100, y: 0 });
+                await touch.pinch({ x: at.x + 30, y: at.y }, 60, 120);
+                expect((await forceStill(page)).k / view.k, 'two fingers pinch').toBeCloseTo(2, 1);
+                await expect(preview(page)).toHaveCount(0);
+
+                // The pen, first right after the pinch
+                const again = await middle();
+                await touch.pinch({ x: again.at.x, y: again.at.y + 200 }, 100, 100);
+                await penTap(again.at);
+                await expect(preview(page)).toContainText('Number5');
+                await touch.pinch({ x: again.at.x, y: again.at.y + 200 }, 100, 100);
+                await expect(preview(page)).toBeVisible();
+                await penTap({ x: again.at.x - 300, y: again.at.y + 200 });
+                await expect(preview(page)).toHaveCount(0);
+                const before = await forceStill(page);
+                await pen('mousePressed', again.at);
+                for (let n = 1; n <= 8; n++) await pen('mouseMoved', { x: again.at.x + n * 10, y: again.at.y });
+                await pen('mouseReleased', { x: again.at.x + 80, y: again.at.y });
+                expect((before.cx - (await forceStill(page)).cx) * before.k, 'a pen pans').toBeCloseTo(80, -1);
+                await expect(hoverCard).toHaveCount(0);
+                await expect(preview(page)).toHaveCount(0);
+
+                // The mouse moves the person, who springs back, and not the graph
+                const last = await middle();
+                await byMouse(last.at, 100);
+                expect((last.view.cx - (await forceStill(page)).cx) * last.view.k, 'a mouse on a person').toBeCloseTo(0, -1);
+            }
+        } finally {
+            await own.close();
+        }
+    });
+}
+
+test('Find person opens its list again after a pick or Escape: by typing, a click or an arrow key', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, { width: 1280, height: 800 }, 'force');
+    const find = page.getByPlaceholder('Find person…');
+    const results = page.getByTestId('find-person-results');
+    await find.click();
+    await page.keyboard.type('Number5');
+    // A pick empties the field, so there is something to list once a name is typed
+    const pick = () => results.getByRole('button').first().click();
+    const escape = () => page.keyboard.press('Escape');
+    const type = () => page.keyboard.type('Number6');
+    for (const [close, open] of [[pick, type], [escape, () => page.keyboard.press('Backspace')], [escape, () => find.click()], [escape, () => page.keyboard.press('ArrowDown')]]) {
+        await expect(results).toBeVisible();
+        await close();
+        await expect(results).toHaveCount(0);
+        await expect(find).toBeFocused();
+        await open();
+        await expect(results).toBeVisible();
+        await find.fill('Number5');
+    }
+    // Enter picks from a list opened again
+    await page.keyboard.press('Escape');
+    await find.fill('Number6');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(results).toHaveCount(0);
+    await expect(find).toHaveValue('');
+});
+
+test.describe('Legend by touch', () => {
+    test.use({ hasTouch: true, isMobile: true });
+    for (const size of [{ width: 820, height: 1180 }, { width: 844, height: 390 }]) {
+        for (const mode of ['force', 'fan'] as const) {
+            test(`${mode} at ${size.width}: a tap on the legend with a preview open only closes the preview`, async ({ page }) => {
+                await fakeApi(page);
+                await openGraph(page, size, mode);
+                const legend = page.getByRole('button', { name: mode === 'force' ? 'Legend' : 'Lineage' }).filter({ visible: true });
+                const open = await legend.getAttribute('aria-expanded');
+                const cdp = await page.context().newCDPSession(page);
+                for (const ms of [0, 80]) {
+                    if (mode === 'force') {
+                        await bringToMiddle(page);
+                        const box = (await chart(page, 'force').boundingBox())!;
+                        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+                    } else await chart(page, 'fan').locator('[data-arc-id="1:0"]').tap();
+                    await expect(preview(page)).toBeVisible();
+                    const b = (await legend.boundingBox())!;
+                    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }] });
+                    await page.waitForTimeout(ms);
+                    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+                    await expect(preview(page)).toHaveCount(0);
+                    await page.waitForTimeout(300);
+                    await expect(legend, `${ms} ms`).toHaveAttribute('aria-expanded', open!);
+                }
+                await legend.tap();
+                await expect(legend).not.toHaveAttribute('aria-expanded', open!);
+            });
+        }
+    }
+});
+
+test('the focal person picker opens again right after a pick: by a click, an arrow key or typing', async ({ page }) => {
+    await fakeApi(page);
+    for (const path of ['/', '/map']) {
+        await openGraph(page, { width: 1280, height: 800 }, 'fan');
+        await page.goto(path);
+        /** The rows of the open list. */
+        const list = picker(page).locator('xpath=../..').getByRole('button', { name: /b\.\s\d{4}/ });
+        await picker(page).click();
+        await list.filter({ hasText: 'Number3' }).click();
+        await expect(list).toHaveCount(0);
+        await expect(picker(page)).toHaveValue('Person Number3');
+
+        await picker(page).click();
+        await list.filter({ hasText: 'Number4' }).click();
+        await expect(list).toHaveCount(0);
+        await page.mouse.move(700, 500); // off the list, where it would choose a row
+        await page.keyboard.press('ArrowDown');
+        await expect(list).toHaveCount(8);
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('Enter');
+        await expect(picker(page)).toHaveValue('Person Number1');
+        await expect(list).toHaveCount(0);
+        // Typing replaces the name
+        await page.keyboard.type('Number6');
+        await expect(list).toHaveCount(1);
+        await page.keyboard.press('Escape');
+        await expect(list).toHaveCount(0);
+        await expect(picker(page)).toHaveValue('Person Number1');
+        await picker(page).click();
+        await expect(list).toHaveCount(8);
+        await page.mouse.click(700, 500);
+        await expect(list).toHaveCount(0);
+    }
+});
+
 test('dragging by a person moves the chart and opens nothing', async ({ page }) => {
     await fakeApi(page);
     await openGraph(page, { width: 1280, height: 800 }, 'pedigree');
@@ -712,7 +1092,7 @@ test.describe('Turning the phone', () => {
         }
         // And when the page was left in between
         await page.waitForTimeout(600); // saved
-        await page.goto('/map');
+        await gotoMap(page);
         await page.setViewportSize(PHONE);
         await page.goto('/');
         const { shown, reset } = await fan();
@@ -801,14 +1181,14 @@ test.describe('Map drawer and time slider', () => {
         await fakeApi(page);
         const cdp = await page.context().newCDPSession(page);
         await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34, left: 0, right: 0 } });
-        await page.goto('/map');
+        await gotoMap(page);
         await expect(slider(page)).toBeVisible();
         const usable = PHONE.height - 34;
         const time = (await page.getByTestId('time-slider').boundingBox())!;
         expect(time.y + time.height).toBeLessThanOrEqual(usable);
         // Not twice the inset
         expect(time.y + time.height).toBeGreaterThan(usable - 24);
-        await page.goto('/map?event=event-3');
+        await gotoMap(page, '?event=event-3');
         const box = (await drawer(page).boundingBox())!;
         expect(box.y + box.height).toBeCloseTo(usable, 0);
         expect(box.height).toBeCloseTo(PHONE.height * 0.4, 0);
@@ -817,7 +1197,7 @@ test.describe('Map drawer and time slider', () => {
 
     test('the slider holds its controls, and an empty map\'s message is clear of it', async ({ page }) => {
         await fakeApi(page, { events: [] });
-        await page.goto('/map');
+        await gotoMap(page);
         const message = page.getByText('No events with coordinates yet').locator('..');
         const time = page.getByTestId('time-slider');
         await expect(message).toBeVisible();
@@ -837,7 +1217,7 @@ test.describe('Map drawer and time slider', () => {
 
     test('the open drawer, the window and the scope are kept through a turn', async ({ page }) => {
         await fakeApi(page);
-        await page.goto('/map?t=1880&t_end=1910&event=event-3');
+        await gotoMap(page, '?t=1880&t_end=1910&event=event-3');
         await expect(drawer(page)).toContainText(label(4));
         for (const size of [PHONE_TURNED, PHONE]) {
             await page.setViewportSize(size);
@@ -848,9 +1228,33 @@ test.describe('Map drawer and time slider', () => {
         }
     });
 
+    for (const size of [PHONE, { width: 820, height: 1180 }, { width: 1440, height: 900 }]) {
+        test(`the map's events are under the open drawer, not on it (${size.width})`, async ({ page }) => {
+            // Events all over the map, so that some are where the drawer is, in the years shown first
+            await fakeApi(page);
+            const events = Array.from({ length: 400 }, (_, i) => ({ id: `event-${i}`, person_id: id(1), person_name: 'Someone', type: 'birth', lat: 40 + (i % 20), lng: -20 + Math.floor(i / 20) * 2, sort_date: '1860-01-01', sort_end_date: null, has_assets: false, place_name: 'Springfield' }));
+            await page.route(url => url.pathname === '/api/map/events', route => route.fulfill({ json: { events, extent: { minDate: '1850-01-01', maxDate: '1980-01-01', bbox: [-20, 40, 18, 59] } } }));
+            await page.setViewportSize(size);
+            await gotoMap(page, '?event=event-3');
+            await expect(drawer(page)).toBeVisible();
+            await still(page);
+            // Hiding the events changes the page: they are drawn
+            const shown = (on: boolean) => page.evaluate(v => { document.querySelector<HTMLElement>('.maplibregl-control-container')!.style.visibility = v; }, on ? '' : 'hidden');
+            await expect.poll(async () => {
+                await shown(false);
+                const without = await page.screenshot();
+                await shown(true);
+                return without.equals(await page.screenshot());
+            }).toBe(false);
+            const withMap = await drawer(page).screenshot();
+            await page.addStyleTag({ content: '.maplibregl-map { visibility: hidden !important } .maplibregl-map * { visibility: hidden !important }' });
+            expect(withMap.equals(await drawer(page).screenshot())).toBe(true);
+        });
+    }
+
     test('swiping the handle down closes the drawer', async ({ page }) => {
         await fakeApi(page);
-        await page.goto('/map?event=event-3');
+        await gotoMap(page, '?event=event-3');
         const handle = page.getByRole('button', { name: 'Drag to dismiss' });
         const touch = await fingers(page);
         await touch.drag(await centreOf(handle), { x: 0, y: 40 });

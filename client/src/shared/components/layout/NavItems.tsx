@@ -1,5 +1,5 @@
-import { forwardRef, type ComponentProps, type ReactNode } from 'react';
-import { Link } from '@tanstack/react-router';
+import { forwardRef, useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import { Link, useLocation } from '@tanstack/react-router';
 import {
     Network, Users, BookOpen, Image, Settings, Search, Globe, LogOut, LogIn, type LucideIcon,
 } from 'lucide-react';
@@ -64,11 +64,22 @@ const NavButton = forwardRef<HTMLButtonElement, ComponentProps<'button'> & { for
 
 /** Graph, Map, People, Stories, Assets. */
 export function NavLinks({ form, onNavigate }: { form: NavForm; onNavigate?: () => void }) {
+    // On a very low screen the rail scrolls: the open page's item is kept in view
+    const pathname = useLocation({ select: l => l.pathname });
+    const currentRef = useRef<HTMLAnchorElement>(null);
+    const current = NAV_ITEMS.find(i => i.to === (`/${pathname.split('/')[1]}`))?.to;
+    useEffect(() => {
+        const show = () => currentRef.current?.scrollIntoView({ block: 'nearest' });
+        show();
+        window.addEventListener('resize', show);
+        return () => window.removeEventListener('resize', show);
+    }, [current]);
     return (
         <>
             {NAV_ITEMS.map(item => (
                 <WithTooltip key={item.to} form={form} tip={item.label}>
                     <Link
+                        ref={item.to === current ? currentRef : undefined}
                         to={item.to}
                         activeOptions={{ exact: item.to === '/' }}
                         onClick={onNavigate}
@@ -162,6 +173,8 @@ export function NavFooterItems({ form, onSearch, onNavigate }: {
                         onClick={() => { onNavigate?.(); logout.mutate(); }}
                         disabled={logout.isPending}
                         aria-label="Sign out"
+                        // No room for it on a phone turned sideways: Settings → Account has it too
+                        className={form === 'icons' ? 'short-touch:hidden' : undefined}
                     >
                         <LogOut className="h-5 w-5 shrink-0" />
                         <RowLabel form={form}>Sign out</RowLabel>
@@ -194,7 +207,7 @@ export function NavStatus({ form }: { form: NavForm }) {
         return (
             <Tooltip>
                 <TooltipTrigger asChild>
-                    <div role="status" tabIndex={0} aria-label={name} className="flex h-9 w-9 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <div role="status" tabIndex={0} aria-label={name} className="flex h-9 w-9 short-touch:h-5 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         <StatusDot state={state} />
                         {/* A live region announces its text, not its name */}
                         <span className="sr-only">{name}</span>

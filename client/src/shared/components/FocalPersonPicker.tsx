@@ -22,6 +22,9 @@ interface FocalPersonPickerProps {
     limit?: number;
 }
 
+/** Keeps the row chosen with the arrow keys in view, where the list has to scroll. */
+const showRow = (row: HTMLElement | null) => row?.scrollIntoView({ block: 'nearest' });
+
 /** Inline search-and-pick combobox for the focal person. Shared between the
  *  Graph dashboard and the Map view so the picker UX (and selection state, via
  *  focalStore) is identical across pages. */
@@ -36,6 +39,7 @@ export function FocalPersonPicker({
     const [focused, setFocused] = useState(false);
     const [activeIndex, setActiveIndex] = useState(-1);
     const containerRef = useRef<HTMLDivElement>(null);
+    const inputRef = useRef<HTMLInputElement>(null);
 
     const selectedLabel = useMemo(() => {
         if (!value) return '';
@@ -67,6 +71,19 @@ export function FocalPersonPicker({
         return () => document.removeEventListener('mousedown', onMouseDown);
     }, []);
 
+    // The field keeps the focus after a pick, with the name selected: a click, an arrow key or
+    // typing another name opens the list again
+    useEffect(() => {
+        if (!focused && document.activeElement === inputRef.current) inputRef.current?.select();
+    }, [focused, selectedLabel]);
+
+    function openList() {
+        if (focused) return;
+        setFocused(true);
+        setQuery('');
+        setActiveIndex(-1);
+    }
+
     function handleSelect(id: string | null) {
         onChange(id);
         setQuery('');
@@ -76,15 +93,20 @@ export function FocalPersonPicker({
 
     return (
         <div ref={containerRef} className="relative">
-            <div className="flex items-center gap-1 h-8 rounded-md border border-input bg-background px-2 ring-offset-background focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
+            <div className="flex items-center gap-1 h-8 pointer-coarse:h-auto rounded-md border border-input bg-background px-2 ring-offset-background focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
                 <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                 <input
+                    ref={inputRef}
                     type="text"
                     value={focused ? query : selectedLabel}
-                    onChange={(e) => { setQuery(e.target.value); setActiveIndex(-1); }}
-                    onFocus={() => { setFocused(true); setQuery(''); setActiveIndex(-1); }}
+                    onChange={(e) => { setFocused(true); setQuery(e.target.value); setActiveIndex(-1); }}
+                    onFocus={openList}
+                    onClick={openList}
                     onKeyDown={(e) => {
-                        if (e.key === 'ArrowDown') {
+                        if (!focused && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                            e.preventDefault();
+                            openList();
+                        } else if (e.key === 'ArrowDown') {
                             e.preventDefault();
                             setActiveIndex((i) => Math.min(i + 1, dropdownNodes.length - 1));
                         } else if (e.key === 'ArrowUp') {
@@ -105,7 +127,7 @@ export function FocalPersonPicker({
                     <button
                         type="button"
                         onClick={() => handleSelect(null)}
-                        className="text-muted-foreground hover:text-foreground"
+                        className="text-muted-foreground hover:text-foreground pointer-coarse:-mr-2"
                         aria-label="Clear focal person"
                     >
                         <X className="h-3 w-3" />
@@ -113,10 +135,11 @@ export function FocalPersonPicker({
                 )}
             </div>
             {focused && dropdownNodes.length > 0 && (
-                <div className="absolute left-0 top-full mt-1.5 w-56 max-md:w-[calc(100vw-1.5rem)] z-50 rounded-lg border border-border bg-card shadow-xl overflow-hidden">
+                <div data-testid="focal-person-list" className="absolute left-0 top-full mt-1.5 w-56 max-md:w-[calc(100vw-1.5rem)] z-50 rounded-lg border border-border bg-card shadow-xl max-h-[calc(100dvh-8rem)] overflow-y-auto">
                     {dropdownNodes.map((node, i) => (
                         <button
                             key={node.id}
+                            ref={i === activeIndex ? showRow : undefined}
                             type="button"
                             onMouseDown={(e) => { e.preventDefault(); handleSelect(node.id); }}
                             onMouseEnter={() => setActiveIndex(i)}

@@ -57,7 +57,9 @@ export function FamilyGraphPanel() {
     const panelRef = useRef<HTMLDivElement>(null);
     const [dims, setDims] = useState({ width: 800, height: 600 });
     const [isFullscreen, setIsFullscreen] = useState(false);
-    const [coarsePointer] = useState(() => window.matchMedia('(pointer: coarse)').matches);
+    // The pointer in use, not the device's main one: a laptop can have a touch screen, a tablet a mouse.
+    // Only a mouse gets the hover card and drags people; a finger and a pen move the graph.
+    const [byMouse, setByMouse] = useState(true);
 
     // ── Search state ───────────────────────────────────────────────────────
     const [searchQuery, setSearchQuery] = useState('');
@@ -1051,25 +1053,58 @@ export function FamilyGraphPanel() {
         const down = e.touches.length;
         touchesRef.current = { down, multiple: down > 1 || (touchesRef.current.multiple && touchesRef.current.down > 0) };
     };
+    // With a preview open the graph is above its backdrop, so that it can be moved: a click
+    // anywhere on it, moving aside, closes the preview, also one on another person.
+    const pressRef = useRef({ x: 0, y: 0, closed: false, onGraph: false });
+    useEffect(() => {
+        // Runs before handlePointerDown: a press elsewhere, as on the preview's text, is no click
+        // on the graph when it ends there
+        const pressed = () => { pressRef.current.onGraph = false; };
+        window.addEventListener('pointerdown', pressed, true);
+        return () => window.removeEventListener('pointerdown', pressed, true);
+    }, []);
+    const notePointer = (e: React.PointerEvent) => setByMouse(e.pointerType === 'mouse');
+    const handlePointerDown = (e: React.PointerEvent) => {
+        notePointer(e);
+        if (e.pointerType !== 'touch') touchesRef.current.multiple = false;
+        pressRef.current = { x: e.clientX, y: e.clientY, closed: false, onGraph: true };
+    };
+    const handlePointerUp = (e: React.PointerEvent) => {
+        const press = pressRef.current;
+        if (e.button !== 0 || !press.onGraph || !clickedNodeRef.current || touchesRef.current.multiple) return;
+        if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > CLICK_DISTANCE) return;
+        press.closed = true;
+        closePreview();
+    };
+    const closePreview = () => { setClickedNode(null); hoveredNodeIdRef.current = null; setHoveredNodeId(null); };
+
+    /** From the middle of the person to where they were clicked, in the graph's own units. */
+    const clickOffsetRef = useRef({ x: 0, y: 0 });
     const handleNodeClick = useCallback(
         (node: NodeObject, up: MouseEvent, pressed?: MouseEvent) => {
-            if (touchesRef.current.multiple) return;
+            if (touchesRef.current.multiple || pressRef.current.closed) return;
             if (pressed && Math.hypot(up.clientX - pressed.clientX, up.clientY - pressed.clientY) > CLICK_DISTANCE) return;
             // Where the pointer is, so the click card appears at the same spot as the hover card,
             // making the transition look like an expansion.
             const box = containerRef.current!.getBoundingClientRect();
+            const at = { x: up.clientX - box.left, y: up.clientY - box.top };
+            const inGraph = fgRef.current?.screen2GraphCoords(at.x, at.y);
+            clickOffsetRef.current = inGraph ? { x: inGraph.x - (node.x ?? 0), y: inGraph.y - (node.y ?? 0) } : { x: 0, y: 0 };
             setClickedNode(node as SimNode);
-            setClickedNodeScreenPos({ x: up.clientX - box.left, y: up.clientY - box.top });
+            setClickedNodeScreenPos(at);
         },
         [],
     );
-    // The panel changed size (a turned phone): the card follows its person
-    useEffect(() => {
-        if (!clickedNodeRef.current) return;
-        const { x, y } = clickedNodeRef.current;
-        const at = typeof x === 'number' && typeof y === 'number' && fgRef.current?.graph2ScreenCoords(x, y);
-        if (at) setClickedNodeScreenPos(at);
-    }, [dims]);
+    // The card follows its person when the graph is moved or zoomed, still settles, or its panel
+    // changes size (a turned phone)
+    const followNode = useCallback(() => {
+        const node = clickedNodeRef.current;
+        if (typeof node?.x !== 'number' || typeof node.y !== 'number') return;
+        const at = fgRef.current?.graph2ScreenCoords(node.x + clickOffsetRef.current.x, node.y + clickOffsetRef.current.y);
+        if (at) setClickedNodeScreenPos(prev => prev && Math.hypot(prev.x - at.x, prev.y - at.y) < 0.5 ? prev : at);
+    }, []);
+    useEffect(followNode, [dims, followNode]);
+    const handleFrame = useCallback((ctx: CanvasRenderingContext2D) => { handleRenderFramePost(ctx); followNode(); }, [handleRenderFramePost, followNode]);
 
     // ── Fullscreen ─────────────────────────────────────────────────────────
     useEffect(() => {
@@ -1147,17 +1182,20 @@ export function FamilyGraphPanel() {
     const setLegendOpen = (open: boolean) => updateDs({ legendOpen: open });
     const findPerson = dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 ? (
         <div ref={searchRef} className="relative">
-            <div className="flex items-center gap-1 h-8 rounded-md border border-input bg-background px-2 ring-offset-background focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
+            <div className="flex items-center gap-1 h-8 pointer-coarse:h-auto rounded-md border border-input bg-background px-2 ring-offset-background focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
                 <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                 <input
                     type="text"
                     value={searchQuery}
-                    onChange={(e) => { setSearchQuery(e.target.value); setSearchActiveIndex(-1); }}
+                    onChange={(e) => { setSearchFocused(true); setSearchQuery(e.target.value); setSearchActiveIndex(-1); }}
                     onFocus={() => setSearchFocused(true)}
+                    // It keeps the focus after a pick or Escape
+                    onClick={() => setSearchFocused(true)}
                     onKeyDown={(e) => {
+                        if (!searchFocused && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setSearchFocused(true); return; }
                         if (e.key === 'ArrowDown') { e.preventDefault(); setSearchActiveIndex(i => Math.min(i + 1, dropdownNodes.length - 1)); }
                         else if (e.key === 'ArrowUp') { e.preventDefault(); setSearchActiveIndex(i => Math.max(i - 1, 0)); }
-                        else if (e.key === 'Enter' && searchActiveIndex >= 0) { e.preventDefault(); focusNode(dropdownNodes[searchActiveIndex]); }
+                        else if (e.key === 'Enter' && searchFocused && dropdownNodes[searchActiveIndex]) { e.preventDefault(); focusNode(dropdownNodes[searchActiveIndex]); }
                         else if (e.key === 'Escape') { setSearchFocused(false); setSearchActiveIndex(-1); }
                     }}
                     placeholder="Find person…"
@@ -1169,14 +1207,15 @@ export function FamilyGraphPanel() {
                             <span className="text-[10px] font-mono text-muted-foreground">{matchCount}</span>
                         )}
                         <button onClick={() => { setSearchQuery(''); setSearchFocused(false); setSearchActiveIndex(-1); }}
-                            className="text-muted-foreground hover:text-foreground">
+                            aria-label="Clear search"
+                            className="text-muted-foreground hover:text-foreground pointer-coarse:-mr-2">
                             <X className="h-3 w-3" />
                         </button>
                     </>
                 )}
             </div>
             {searchFocused && dropdownNodes.length > 0 && (
-                <div data-testid="find-person-results" className="absolute right-0 top-full mt-1.5 w-56 max-md:w-[calc(100vw-1.5rem)] z-50 rounded-lg border border-border bg-card shadow-xl overflow-hidden">
+                <div data-testid="find-person-results" className="absolute right-0 top-full mt-1.5 w-56 max-md:w-[calc(100vw-1.5rem)] z-50 rounded-lg border border-border bg-card shadow-xl max-h-[calc(100dvh-8rem)] overflow-y-auto">
                     {dropdownNodes.map((node, i) => (
                         <button
                             key={node.id as string}
@@ -1381,12 +1420,16 @@ export function FamilyGraphPanel() {
                                 visibility: dsState.vizMode === 'force' ? 'visible' : 'hidden',
                                 pointerEvents: dsState.vizMode === 'force' ? 'auto' : 'none',
                                 opacity: forceGraphReady ? 1 : 0,
+                                // Between the open preview's backdrop (20) and its card (30)
+                                zIndex: clickedNode ? 25 : undefined,
                             }}
                             // Capture: the library stops these events on the canvas
                             onTouchStartCapture={countTouches}
                             onTouchEndCapture={countTouches}
                             onTouchCancelCapture={countTouches}
-                            onPointerDownCapture={(e) => { if (e.pointerType === 'mouse') touchesRef.current.multiple = false; }}
+                            onPointerMoveCapture={notePointer}
+                            onPointerDownCapture={handlePointerDown}
+                            onPointerUpCapture={handlePointerUp}
                         >
                             <ForceGraph2D
                                 ref={fgRef as React.RefObject<ForceGraphMethods>}
@@ -1411,23 +1454,23 @@ export function FamilyGraphPanel() {
                                 onNodeHover={handleNodeHover}
                                 onZoom={handleZoom}
                                 onRenderFramePre={drawBackground}
-                                onRenderFramePost={handleRenderFramePost as (ctx: CanvasRenderingContext2D, globalScale: number) => void}
+                                onRenderFramePost={handleFrame}
                                 onEngineStop={handleEngineStop}
                                 cooldownTicks={150}
                                 d3AlphaDecay={0.022}
                                 d3VelocityDecay={0.3}
                                 minZoom={0.1}
                                 maxZoom={10}
-                                // A finger pans and pinches also when it starts on a person
-                                enableNodeDrag={!coarsePointer}
+                                // (with a preview open, a mouse moves the graph too)
+                                enableNodeDrag={byMouse && !clickedNode}
                                 enableZoomInteraction
                                 enablePanInteraction
                             />
                         </div>
                     )}
 
-                    {/* Hover tooltip — force mode only, hidden when click card is open; a finger doesn't hover */}
-                    {dsState.vizMode === 'force' && !coarsePointer && hoveredNodeId && !clickedNode && (
+                    {/* Hover tooltip — force mode only, hidden when click card is open */}
+                    {dsState.vizMode === 'force' && byMouse && hoveredNodeId && !clickedNode && (
                         <div
                             data-testid="person-hover-card"
                             className="pointer-events-none absolute z-50"
@@ -1458,7 +1501,7 @@ export function FamilyGraphPanel() {
                             containerWidth={dims.width}
                             containerHeight={dims.height}
                             isMobile={compact}
-                            onClose={() => { setClickedNode(null); hoveredNodeIdRef.current = null; setHoveredNodeId(null); }}
+                            onClose={closePreview}
                             onMakeFocal={(id) => { handleSetRoot(id); setClickedNode(null); }}
                             onViewProfile={(id) => navigate({ to: '/people/$id', params: { id } })}
                         />
@@ -1466,7 +1509,7 @@ export function FamilyGraphPanel() {
 
                     {/* Legend — force mode only */}
                     {dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 && (
-                        <GraphLegend open={legendOpen} onOpenChange={setLegendOpen} />
+                        <GraphLegend open={legendOpen} onOpenChange={clickedNode ? closePreview : setLegendOpen} raised={!!clickedNode} />
                     )}
                 </div>
             </div>

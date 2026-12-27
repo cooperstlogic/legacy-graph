@@ -15,7 +15,6 @@ import {
     DialogDescription,
     DialogFooter,
 } from '@/shared/ui/dialog';
-import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/shared/ui/tooltip';
 import { PlaceSearchCombobox } from '@/shared/components/PlaceSearchCombobox';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
 import { useState, useCallback, useEffect, useMemo, memo } from 'react';
@@ -531,7 +530,7 @@ const GeocodeResultRow = memo(function GeocodeResultRow({
                 <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-[10px] uppercase tracking-wide text-muted-foreground font-medium">Original</span>
-                        <span className="text-sm font-medium truncate" title={result.locationString}>
+                        <span className="text-sm font-medium truncate touch:whitespace-normal touch:wrap-anywhere" title={result.locationString}>
                             {result.locationString}
                         </span>
                         <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0">
@@ -543,7 +542,7 @@ const GeocodeResultRow = memo(function GeocodeResultRow({
                         <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
                             <ArrowRight className="h-3 w-3 shrink-0 text-primary/60" />
                             <span className="text-[10px] uppercase tracking-wide text-muted-foreground font-medium">Matched to</span>
-                            <span className="font-medium text-foreground">
+                            <span className="min-w-0 font-medium text-foreground wrap-anywhere">
                                 {formatPlaceDisplay(effectivePlace)}
                             </span>
                             {effectivePlace.lat != null && effectivePlace.lng != null && (
@@ -562,23 +561,17 @@ const GeocodeResultRow = memo(function GeocodeResultRow({
                                 </Badge>
                             )}
                             {effectiveSiteName && (
-                                <TooltipProvider delayDuration={300}>
-                                    <Tooltip>
-                                        <TooltipTrigger asChild>
-                                            <Badge variant="secondary" className="text-[10px] px-1.5 py-0 gap-1">
-                                                <Landmark className="h-2.5 w-2.5" />
-                                                {effectiveSiteName}
-                                            </Badge>
-                                        </TooltipTrigger>
-                                        <TooltipContent side="top" className="max-w-xs text-xs">
-                                            Specific location extracted from the original string (e.g. a cemetery, church, or hospital). Will be saved as the event&apos;s site name.
-                                        </TooltipContent>
-                                    </Tooltip>
-                                </TooltipProvider>
+                                <span className="inline-flex min-w-0 items-center gap-1">
+                                    <span className="shrink-0 text-[10px] uppercase tracking-wide font-medium">Site name</span>
+                                    <Badge variant="secondary" className="min-w-0 shrink rounded-xl whitespace-normal text-[10px] px-1.5 py-0 gap-1">
+                                        <Landmark className="h-2.5 w-2.5 shrink-0" />
+                                        <span className="min-w-0 wrap-anywhere">{effectiveSiteName}</span>
+                                    </Badge>
+                                </span>
                             )}
                             <button
                                 onClick={handleEdit}
-                                className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors"
+                                className="inline-flex items-center justify-center gap-1 text-muted-foreground hover:text-foreground transition-colors"
                                 title={editing ? 'Close editor' : 'Edit matched place'}
                             >
                                 {editing ? <X className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
@@ -586,7 +579,7 @@ const GeocodeResultRow = memo(function GeocodeResultRow({
                             {override && (
                                 <button
                                     onClick={handleReset}
-                                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors"
+                                    className="inline-flex items-center justify-center gap-1 text-muted-foreground hover:text-foreground transition-colors"
                                     title="Reset to original match"
                                 >
                                     <RotateCcw className="h-3 w-3" />

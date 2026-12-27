@@ -32,6 +32,7 @@ import type { CreateStoryInput, UpdateStoryInput, FullStory } from '@/shared/api
 import type { Place } from '@/shared/api/people';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
 import { PlaceSearchCombobox as PlaceSearchComboboxBase } from '@/shared/components/PlaceSearchCombobox';
+import { CardMenu } from '@/shared/components/CardActions';
 import { PageShell, type PageAction } from '@/shared/components/layout/PageShell';
 import { frontmatterOf, isCreatedFrom, isSaveOf, sameText, type FrontmatterState } from './storyText';
 
@@ -860,7 +861,7 @@ export function StoryDetailPage({ id }: { id: string }) {
     const gone = error instanceof ApiError && error.status === 404 && !isEditMode;
     if ((isNew && !canEdit) || (!isNew && (gone || !story))) {
         return (
-            <PageShell title="Story not found" back={STORIES_BACK}>
+            <PageShell title="Story not found" back={STORIES_BACK} maxWidth="reading">
                 <div className="p-8 text-center text-muted-foreground">
                     Story not found.{' '}
                     <Button variant="link" onClick={() => navigate({ to: '/stories' })}>
@@ -918,7 +919,8 @@ export function StoryDetailPage({ id }: { id: string }) {
                 {assets.map((asset, i) => {
                     const isCover = i === 0;
                     return (
-                        <div key={asset} className="relative shrink-0 group/thumb">
+                        <div key={asset} className="shrink-0">
+                            <div className="group relative">
                             <button
                                 onClick={() => setLightboxAsset(asset)}
                                 className={`w-24 h-24 rounded-md overflow-hidden border transition-colors ${
@@ -940,7 +942,7 @@ export function StoryDetailPage({ id }: { id: string }) {
                             )}
                             {/* Edit mode overlays */}
                             {isEditMode && (
-                                <div className="absolute inset-0 opacity-0 group-hover/thumb:opacity-100 transition-opacity rounded-md overflow-hidden">
+                                <div className="absolute inset-0 reveal-on-hover touch:hidden rounded-md overflow-hidden">
                                     {/* Dim */}
                                     <div className="absolute inset-0 bg-black/40" />
                                     {/* Delete — top-right */}
@@ -962,6 +964,15 @@ export function StoryDetailPage({ id }: { id: string }) {
                                     )}
                                 </div>
                             )}
+                            </div>
+                            {isEditMode && <CardMenu
+                                subject={`photo ${i + 1}`}
+                                className="w-full"
+                                actions={[
+                                    ...(isCover ? [] : [{ label: 'Set cover', icon: Star, onClick: () => handleSetCover(asset) }]),
+                                    { label: 'Remove photo', icon: Trash2, destructive: true, onClick: () => setDeleteAssetTarget(asset) },
+                                ]}
+                            />}
                         </div>
                     );
                 })}
