@@ -127,6 +127,8 @@ export function MapView() {
         map.on('zoomend', onZoom);
         onZoom();
         map.on('movestart', (e) => { if (e.originalEvent) outdatedArea.current = null; });
+        // MapLibre doesn't say that a wheel's zoom is the user's when it starts with a single notch
+        map.on('wheel', () => { outdatedArea.current = null; });
         map.on('moveend', () => {
             if (!cameraScope.current) return; // still where every map starts
             const { lng, lat } = map.getCenter();

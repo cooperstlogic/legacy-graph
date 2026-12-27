@@ -595,8 +595,8 @@ for (const later of [true, false]) {
 }
 
 // The production build: React's double mount in development takes another way through this
-for (const move of [false, true]) {
-    test(`View on map after adding an event elsewhere ${move ? 'leaves a map the user has moved alone' : 'has it in view'}`, async ({ page }) => {
+for (const move of [null, 'dragged', 'zoomed with the wheel'] as const) {
+    test(`View on map after adding an event elsewhere ${move ? `leaves a map the user has ${move} alone` : 'has it in view'}`, async ({ page }) => {
         await fakePages(page);
         await withPlace(page);
         let answer = () => {};
@@ -627,10 +627,12 @@ for (const move of [false, true]) {
         if (move) {
             const box = (await page.locator('.maplibregl-canvas').boundingBox())!;
             await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-            await page.mouse.down();
-            await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2, { steps: 5 });
-            await page.waitForTimeout(200); // no swing after letting go
-            await page.mouse.up();
+            if (move === 'dragged') {
+                await page.mouse.down();
+                await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2, { steps: 5 });
+                await page.waitForTimeout(200); // no swing after letting go
+                await page.mouse.up();
+            } else await page.mouse.wheel(0, 100);
             await page.waitForTimeout(500);
         }
         const before = await camera(page);
