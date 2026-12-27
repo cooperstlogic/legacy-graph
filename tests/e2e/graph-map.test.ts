@@ -19,7 +19,7 @@ const id = (n: number) => `N_tree-${n}`;
 const label = (n: number) => (n === 2 ? LONG_NAME : `Person Number${n}`);
 const nodesOf = (people: number) => Array.from({ length: people }, (_, i) => i + 1).map(n => ({
     id: id(n), label: label(n), sex: n % 2 ? 'F' : 'M', birthYear: 2000 - 30 * Math.floor(Math.log2(n)),
-    deathYear: null, birthPlace: null, deathPlace: null, primaryAsset: null,
+    deathYear: null as number | null, birthPlace: null, deathPlace: null, primaryAsset: null,
 }));
 const edgesOf = (nodes: { id: string }[]) => nodes.slice(1).map((node, i) => ({ source: id(Math.floor((i + 2) / 2)), target: node.id, type: 'parent_child' }));
 const NODES = nodesOf(PEOPLE);
