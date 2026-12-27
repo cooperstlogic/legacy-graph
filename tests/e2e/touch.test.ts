@@ -1,7 +1,7 @@
 import { test, expect, type Browser, type CDPSession, type Locator, type Page } from '@playwright/test';
 import {
     ASSETS, MAIN, OTHER_PHOTO, PERSON_ID, PHONE, PHOTO, STORY,
-    button, dialog, editStory, fakePages, gotoPerson, openEvent, openTile, still,
+    button, dialog, editStory, fakePages, gotoMap, gotoPerson, openEvent, openTile, still,
     type Role, type Size,
 } from './fakePages';
 
@@ -343,7 +343,7 @@ test.describe('Touch', () => {
 
     test("the map drawer's person is in line with the icon", async ({ page }) => {
         await fakePages(page);
-        await page.goto('/map?event=event-3');
+        await gotoMap(page, '?event=event-3');
         const link = page.getByRole('link', { name: 'Person Number3' });
         await expect(link).toBeVisible();
         await still(page);
@@ -506,7 +506,7 @@ test.describe('Touch', () => {
 
     test('the map says why a scope that needs a focal person does nothing', async ({ page }) => {
         await fakePages(page);
-        await page.goto('/map');
+        await gotoMap(page);
         await button(page, 'Focal lineage').tap({ force: true }); // it is aria-disabled
         await expect(page.locator('[data-sonner-toast]')).toContainText('Choose a focal person first');
     });

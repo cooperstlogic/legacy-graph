@@ -1,5 +1,5 @@
 import { test, expect, type CDPSession, type Locator, type Page } from '@playwright/test';
-import { still } from './fakePages';
+import { gotoMap, still } from './fakePages';
 
 // The Graph and Map pages by width and by touch (SPECIFICATION.md §6.2.2, §6.7 and §6.11,
 // docs/responsive-plan.md step 6). API responses are faked, so the tree is the same on every
@@ -182,7 +182,7 @@ test.describe('Toolbar on phones', () => {
 
     test('Map: the focal person is above the chips, and both work', async ({ page }) => {
         await fakeApi(page);
-        await page.goto('/map');
+        await gotoMap(page);
         await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
         await expect(chips(page).getByRole('textbox')).toHaveCount(0);
         expect((await picker(page).boundingBox())!.width).toBeGreaterThan(PHONE.width * 0.7);
@@ -497,7 +497,7 @@ test('fan: the whole fan is in view the first time, also when the person was pic
     await openGraph(page, PHONE, 'force', null);
     // Long enough for the page to have saved everything it saves by itself
     await page.waitForTimeout(1000);
-    await page.goto('/map');
+    await gotoMap(page);
     await picker(page).click();
     await toolbar(page).getByRole('button', { name: 'Person Number1 ' }).click();
     await page.getByRole('button', { name: 'Open navigation' }).click();
@@ -990,7 +990,7 @@ test.describe('Turning the phone', () => {
         }
         // And when the page was left in between
         await page.waitForTimeout(600); // saved
-        await page.goto('/map');
+        await gotoMap(page);
         await page.setViewportSize(PHONE);
         await page.goto('/');
         const { shown, reset } = await fan();
@@ -1079,14 +1079,14 @@ test.describe('Map drawer and time slider', () => {
         await fakeApi(page);
         const cdp = await page.context().newCDPSession(page);
         await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34, left: 0, right: 0 } });
-        await page.goto('/map');
+        await gotoMap(page);
         await expect(slider(page)).toBeVisible();
         const usable = PHONE.height - 34;
         const time = (await page.getByTestId('time-slider').boundingBox())!;
         expect(time.y + time.height).toBeLessThanOrEqual(usable);
         // Not twice the inset
         expect(time.y + time.height).toBeGreaterThan(usable - 24);
-        await page.goto('/map?event=event-3');
+        await gotoMap(page, '?event=event-3');
         const box = (await drawer(page).boundingBox())!;
         expect(box.y + box.height).toBeCloseTo(usable, 0);
         expect(box.height).toBeCloseTo(PHONE.height * 0.4, 0);
@@ -1095,7 +1095,7 @@ test.describe('Map drawer and time slider', () => {
 
     test('the slider holds its controls, and an empty map\'s message is clear of it', async ({ page }) => {
         await fakeApi(page, { events: [] });
-        await page.goto('/map');
+        await gotoMap(page);
         const message = page.getByText('No events with coordinates yet').locator('..');
         const time = page.getByTestId('time-slider');
         await expect(message).toBeVisible();
@@ -1115,7 +1115,7 @@ test.describe('Map drawer and time slider', () => {
 
     test('the open drawer, the window and the scope are kept through a turn', async ({ page }) => {
         await fakeApi(page);
-        await page.goto('/map?t=1880&t_end=1910&event=event-3');
+        await gotoMap(page, '?t=1880&t_end=1910&event=event-3');
         await expect(drawer(page)).toContainText(label(4));
         for (const size of [PHONE_TURNED, PHONE]) {
             await page.setViewportSize(size);
@@ -1128,7 +1128,7 @@ test.describe('Map drawer and time slider', () => {
 
     test('swiping the handle down closes the drawer', async ({ page }) => {
         await fakeApi(page);
-        await page.goto('/map?event=event-3');
+        await gotoMap(page, '?event=event-3');
         const handle = page.getByRole('button', { name: 'Drag to dismiss' });
         const touch = await fingers(page);
         await touch.drag(await centreOf(handle), { x: 0, y: 40 });

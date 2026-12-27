@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
     DIALOGS, OTHER_PHOTO, PERSON_ID, PHONE, PHONE_TURNED, STORY,
-    button, dialog, editStory, fakePages, gotoPerson, openEvent, openPersonLightbox, openSettings, openTile, still, topBar,
+    button, dialog, editStory, fakePages, gotoMap, gotoPerson, openEvent, openPersonLightbox, openSettings, openTile, still, topBar,
     type Size,
 } from './fakePages';
 
@@ -91,7 +91,7 @@ const openGraph = async (page: Page, mode: string) => {
     await expect(page.getByPlaceholder('Focal person…')).toHaveValue('Ottilie Dialogue');
 };
 const openMap = async (page: Page, query = '') => {
-    await page.goto(`/map${query}`);
+    await gotoMap(page, query);
     await expect(page.getByRole('slider', { name: 'Window start year' })).toBeVisible();
 };
 const openStory = async (page: Page) => {

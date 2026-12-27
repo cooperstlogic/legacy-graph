@@ -262,3 +262,18 @@ export async function openDiscard(page: Page) {
     await button(page, 'Discard').click();
     await expect(page.getByRole('dialog', { name: 'Discard changes?' })).toBeVisible();
 }
+
+/** Opens the map and waits until its page responds. Without a graphics card the browser draws the
+ *  map itself, which keeps the page busy for seconds on a loaded machine, longer than a normal wait. */
+export async function gotoMap(page: Page, query = '') {
+    await page.goto(`/map${query}`);
+    await expect(page.locator('.maplibregl-canvas')).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(async () => {
+        const end = performance.now() + 20_000;
+        for (let quick = 0; quick < 10 && performance.now() < end;) {
+            const start = performance.now();
+            await new Promise(requestAnimationFrame);
+            quick = performance.now() - start < 100 ? quick + 1 : 0;
+        }
+    });
+}
