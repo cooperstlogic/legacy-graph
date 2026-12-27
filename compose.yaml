@@ -44,7 +44,7 @@ services:
   # Applications) so only the people you list get as far as the login page.
   # Off until TUNNEL_TOKEN is set: enable with COMPOSE_PROFILES=tunnel in .env.
   cloudflared:
-    image: cloudflare/cloudflared:2026.11.1
+    image: cloudflare/cloudflared:2026.12.2
     container_name: legacy-graph-cloudflared
     restart: unless-stopped
     profiles: [tunnel]
