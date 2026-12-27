@@ -10,7 +10,8 @@ const sharedRules = {
 }
 
 export default defineConfig([
-  globalIgnores(['dist', 'node_modules', 'client']),
+  // .claude: other sessions' worktrees, each a whole checkout of its own
+  globalIgnores(['dist', 'node_modules', 'client', '.claude']),
   {
     files: ['src/**/*.ts', 'scripts/**/*.ts'],
     extends: [
