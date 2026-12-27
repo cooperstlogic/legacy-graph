@@ -303,7 +303,7 @@ test.describe('Touch', () => {
 
     test("an event saved with dates that can't be read: other changes are saved, and the dates kept", async ({ page }) => {
         await fakePages(page);
-        const events = MAIN.events.map(e => ({ ...e, date: 'BET 1900 AND 1905', sort_date: '1900-01-01', end_date: 'BEF 12 JAN 1910', sort_end_date: '1910-01-12' }));
+        const events = (MAIN.events as Array<Record<string, unknown>>).map(e => ({ ...e, date: 'BET 1900 AND 1905', sort_date: '1900-01-01', end_date: 'BEF 12 JAN 1910', sort_end_date: '1910-01-12' }));
         const saved: Array<{ events: Array<Record<string, unknown>> }> = [];
         await page.route(url => url.pathname === `/api/people/${PERSON_ID}`, (route) => {
             if (route.request().method() === 'PUT') saved.push(route.request().postDataJSON());
