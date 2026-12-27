@@ -710,8 +710,14 @@ test('force: with a preview open, a drag and the wheel move the graph and the pr
     expect((await previewAt(page)).x - before.x).toBeCloseTo(100 * (k / start.k - 1), -0.7);
 
     // The legend stays on top of the graph
-    const legend = page.getByRole('button', { name: 'Legend', exact: false }).filter({ visible: true }).last();
-    expect(await legend.evaluate((e) => { const b = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); })).toBe(true);
+    const legend = page.getByRole('button', { name: 'Legend' }).filter({ visible: true });
+    expect(await legend.evaluate((e) => {
+        const b = e.getBoundingClientRect();
+        e.style.pointerEvents = 'auto'; // or it can't be hit at all
+        const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+        e.style.pointerEvents = '';
+        return e.contains(top);
+    })).toBe(true);
 
     // The other mouse buttons leave it open
     await page.mouse.click(at.x - 300, at.y + 200, { button: 'right' });
@@ -727,7 +733,16 @@ test('force: with a preview open, a drag and the wheel move the graph and the pr
     await page.mouse.click(person.x, person.y);
     await expect(preview(page)).toBeVisible();
     await page.mouse.click(at.x - 300, at.y + 200);
+    await expect(preview(page)).toHaveCount(0);    // One on the legend too, and does nothing else until there is no preview
+    const open = await legend.getAttribute('aria-expanded');
+    await page.mouse.click(person.x, person.y);
+    await expect(preview(page)).toBeVisible();
+    const l = (await legend.boundingBox())!;
+    await page.mouse.click(l.x + l.width / 2, l.y + l.height / 2);
     await expect(preview(page)).toHaveCount(0);
+    await expect(legend).toHaveAttribute('aria-expanded', open!);
+    await legend.click();
+    await expect(legend).not.toHaveAttribute('aria-expanded', open!);
 });
 
 for (const mode of ['force', 'fan', 'pedigree'] as const) {

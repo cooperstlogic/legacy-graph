@@ -59,6 +59,7 @@
 
 - [ ] **A moved fan chart or pedigree sits slightly off when it is opened again at another size** (e.g. moved, left for another page, phone turned, then back). Resizing an open chart keeps what is in the middle; the saved view is used as it is. Likely fix: save the panel's size with the view and adjust it on opening (`usePanZoom.ts`, `dashboardState.ts`).
 
+- [x] **An event imported with a date range ("BET 1900 AND 1905") couldn't be changed** until its date was rewritten: Update was disabled for any date that can't be read. A date the event already has is now left alone and keeps its `sort_date`. An end date that can't be read, which was saved without a word, is now stopped. Tests: `tests/e2e/touch.test.ts`.
 - [x] **Clicking the text in a person's preview closed it** in the fan chart and pedigree. The card and the sheet now keep their clicks to themselves. Test: `tests/e2e/graph-map.test.ts`.
 - [x] **The focal person picker didn't open again right after a pick.** It now opens on a click, an arrow key or typing too, and selects the name after a pick, so typing replaces it. Test: `tests/e2e/graph-map.test.ts`.
 - [x] **Dragging the force graph while a preview was open only closed the preview.** Decided: all three charts behave the same. The graph moves, the preview goes along, and a click or tap outside closes it. Test: `tests/e2e/graph-map.test.ts`.

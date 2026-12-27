@@ -339,12 +339,12 @@ export function EventEditorDialog({
         if (existingEvent?.id) base.id = existingEvent.id;
         if (date) {
             base.date = date;
-            const iso = parseToISO(date);
+            const iso = parseToISO(date) ?? (date === existingEvent?.date ? existingEvent.sort_date : null);
             if (iso) base.sort_date = iso;
         }
         if (isRange && endDate) {
             base.end_date = endDate;
-            const isoEnd = parseToISO(endDate);
+            const isoEnd = parseToISO(endDate) ?? (endDate === existingEvent?.end_date ? existingEvent.sort_end_date : null);
             if (isoEnd) base.sort_end_date = isoEnd;
         }
         if (locationPlace) {
@@ -407,9 +407,10 @@ export function EventEditorDialog({
         });
     };
 
-    // One saved before this was checked doesn't stop other changes to the event
+    // One the event already has (an import's "BET 1900 AND 1905") doesn't stop other changes to it
+    const startDateProblem = date !== existingEvent?.date ? dateProblem(date) : '';
     const endDateProblem = isRange && endDate !== existingEvent?.end_date ? dateProblem(endDate) : '';
-    const cannotSave = !!dateProblem(date) || !!endDateProblem;
+    const cannotSave = !!startDateProblem || !!endDateProblem;
 
     const handleSave = () => {
         const required = getRequiredFields(eventType);
@@ -484,7 +485,7 @@ export function EventEditorDialog({
                             value={date}
                             onChange={(val) => setDate(val)}
                             placeholder="e.g. 15 Jun 1920 or 1920 or abt 1920"
-                            problem={dateProblem(date)}
+                            problem={startDateProblem}
                         />
                     </div>
                     {isRange && (

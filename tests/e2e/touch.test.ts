@@ -285,6 +285,38 @@ test.describe('Touch', () => {
         await expect(timeline).toHaveAttribute('aria-selected', 'true');
     });
 
+    test('a menu closed with a pen that makes no touches leaves the next tap alone', async ({ page }) => {
+        await fakePages(page);
+        await gotoPerson(page, 'Media');
+        const timeline = page.locator('[role=tab]', { hasText: 'Timeline' });
+        await button(page, `Actions for ${OTHER_PHOTO}`).tap();
+        await expect(page.getByRole('menu')).toBeVisible();
+        const cdp = await page.context().newCDPSession(page);
+        const b = (await page.getByRole('heading', { level: 1 }).or(page.locator('h1')).first().boundingBox())!;
+        for (const type of ['mousePressed', 'mouseReleased'] as const) {
+            await cdp.send('Input.dispatchMouseEvent', { type, x: b.x + 5, y: b.y + 5, button: 'left', clickCount: 1, pointerType: 'pen' });
+        }
+        await expect(page.getByRole('menu')).toHaveCount(0);
+        await press(page, timeline, 0);
+        await expect(timeline).toHaveAttribute('aria-selected', 'true');
+    });
+
+    test("an event saved with dates that can't be read: other changes are saved, and the dates kept", async ({ page }) => {
+        await fakePages(page);
+        const events = MAIN.events.map(e => ({ ...e, date: 'BET 1900 AND 1905', sort_date: '1900-01-01', end_date: 'BEF 12 JAN 1910', sort_end_date: '1910-01-12' }));
+        const saved: Array<{ events: Array<Record<string, unknown>> }> = [];
+        await page.route(url => url.pathname === `/api/people/${PERSON_ID}`, (route) => {
+            if (route.request().method() === 'PUT') saved.push(route.request().postDataJSON());
+            return route.fulfill({ json: { ...MAIN, events, timeline: [{ type: 'occupation', sort_date: '1900-01-01', data: events[0] }] } });
+        });
+        await openEvent(page);
+        await expect(page.getByText("This date can't be read", { exact: false })).toHaveCount(0);
+        await still(page);
+        await button(dialog(page), 'Update').tap();
+        await expect.poll(() => saved.length).toBe(1);
+        expect(saved[0].events).toContainEqual(expect.objectContaining({ type: 'occupation', date: 'BET 1900 AND 1905', sort_date: '1900-01-01', end_date: 'BEF 12 JAN 1910', sort_end_date: '1910-01-12' }));
+    });
+
     test("the map drawer's person is in line with the icon", async ({ page }) => {
         await fakePages(page);
         await page.goto('/map?event=event-3');

@@ -15,13 +15,16 @@ export interface MenuAction {
  *  is lifted. Without this, the tap that closes the menu is also one on what is under it: the
  *  browser makes its mouse events (press, release, click) when the finger is lifted. */
 function endThisTap() {
-    const end = (event: TouchEvent) => {
+    const end = (event: Event) => {
         if (event.type === 'touchend' && event.cancelable) event.preventDefault();
         window.removeEventListener('touchend', end, true);
         window.removeEventListener('touchcancel', end, true);
+        window.removeEventListener('pointerdown', end, true);
     };
     window.addEventListener('touchend', end, { capture: true, passive: false });
     window.addEventListener('touchcancel', end, true);
+    // The next tap: this one made no touches (some pens)
+    window.addEventListener('pointerdown', end, true);
 }
 
 /** A "⋯" button with a menu of actions; `name` is its accessible name. */
