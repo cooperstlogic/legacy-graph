@@ -733,7 +733,9 @@ test('force: with a preview open, a drag and the wheel move the graph and the pr
     await page.mouse.click(person.x, person.y);
     await expect(preview(page)).toBeVisible();
     await page.mouse.click(at.x - 300, at.y + 200);
-    await expect(preview(page)).toHaveCount(0);    // One on the legend too, and does nothing else until there is no preview
+    await expect(preview(page)).toHaveCount(0);
+
+    // One on the legend too, and does nothing else until there is no preview
     const open = await legend.getAttribute('aria-expanded');
     await page.mouse.click(person.x, person.y);
     await expect(preview(page)).toBeVisible();
@@ -750,9 +752,11 @@ for (const mode of ['force', 'fan', 'pedigree'] as const) {
         test(`${mode} at ${size.width}: a click on a preview's text doesn't close it, one beside it does`, async ({ page }) => {
             await fakeApi(page);
             await openGraph(page, size, mode);
+            let opened: { x: number; y: number } | undefined;
             if (mode === 'force') {
                 await bringToMiddle(page);
                 const box = (await chart(page, 'force').boundingBox())!;
+                opened = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
                 await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
                 await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
             } else await (mode === 'fan' ? chart(page, 'fan').locator('[data-arc-id="1:0"]') : card(page, 1)).click();
@@ -762,12 +766,56 @@ for (const mode of ['force', 'fan', 'pedigree'] as const) {
             await preview(page).click({ position: { x: 4, y: 20 } });
             await page.waitForTimeout(200);
             await expect(preview(page)).toBeVisible();
+            // Selecting its text, and letting go outside it, also where the person was clicked
+            const text = (await preview(page).locator('p').first().boundingBox())!;
+            const around = (await chart(page, mode).boundingBox())!;
+            for (const end of [{ x: text.x - 30, y: text.y + 5 }, opened ?? { x: around.x + 8, y: text.y }]) {
+                await page.mouse.move(text.x + text.width / 2, text.y + text.height / 2);
+                await page.mouse.down();
+                await page.mouse.move(text.x + 4, text.y + 6, { steps: 3 });
+                await page.mouse.move(Math.max(end.x, around.x + 2), end.y, { steps: 3 });
+                await page.mouse.up();
+                await page.waitForTimeout(200);
+                await expect(preview(page)).toBeVisible();
+            }
             const box = (await chart(page, mode).boundingBox())!;
             await page.mouse.click(box.x + 8, box.y + box.height / 3);
             await expect(preview(page)).toHaveCount(0);
         });
     }
 }
+
+test.describe('Legend by touch', () => {
+    test.use({ hasTouch: true, isMobile: true });
+    for (const size of [{ width: 820, height: 1180 }, { width: 844, height: 390 }]) {
+        for (const mode of ['force', 'fan'] as const) {
+            test(`${mode} at ${size.width}: a tap on the legend with a preview open only closes the preview`, async ({ page }) => {
+                await fakeApi(page);
+                await openGraph(page, size, mode);
+                const legend = page.getByRole('button', { name: mode === 'force' ? 'Legend' : 'Lineage' }).filter({ visible: true });
+                const open = await legend.getAttribute('aria-expanded');
+                const cdp = await page.context().newCDPSession(page);
+                for (const ms of [0, 80]) {
+                    if (mode === 'force') {
+                        await bringToMiddle(page);
+                        const box = (await chart(page, 'force').boundingBox())!;
+                        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+                    } else await chart(page, 'fan').locator('[data-arc-id="1:0"]').tap();
+                    await expect(preview(page)).toBeVisible();
+                    const b = (await legend.boundingBox())!;
+                    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }] });
+                    await page.waitForTimeout(ms);
+                    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+                    await expect(preview(page)).toHaveCount(0);
+                    await page.waitForTimeout(300);
+                    await expect(legend, `${ms} ms`).toHaveAttribute('aria-expanded', open!);
+                }
+                await legend.tap();
+                await expect(legend).not.toHaveAttribute('aria-expanded', open!);
+            });
+        }
+    }
+});
 
 test('the focal person picker opens again right after a pick: by a click, an arrow key or typing', async ({ page }) => {
     await fakeApi(page);

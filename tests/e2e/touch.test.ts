@@ -268,6 +268,30 @@ test.describe('Touch', () => {
         await expect(date).toBeFocused();
     });
 
+    test("uploading files with a date that can't be read: stopped at the date, and nothing sent", async ({ page }) => {
+        await fakePages(page);
+        let uploads = 0;
+        await page.route(url => /^\/api\/(assets|gallery)/.test(url.pathname), (route) => {
+            if (route.request().method() === 'GET') return route.fallback();
+            uploads++;
+            return route.fulfill({ json: { uploaded: [{ filename: 'new.png' }], rejected: [] } });
+        });
+        await page.goto('/assets');
+        await button(page, 'Upload').tap();
+        await dialog(page).locator('input[type=file]').setInputFiles({ name: 'new.png', mimeType: 'image/png', buffer: Buffer.from('x') });
+        const date = dialog(page).getByPlaceholder('e.g. Jun 1950');
+        const upload = dialog(page).getByRole('button', { name: /^Upload \(/ });
+        await date.fill('sometime 19');
+        await expect(date).toHaveAccessibleDescription(/can't be read/);
+        await still(page);
+        await upload.tap({ force: true });
+        await expect(date).toBeFocused();
+        expect(uploads).toBe(0);
+        await date.fill('1920');
+        await upload.tap();
+        await expect.poll(() => uploads).toBeGreaterThan(0);
+    });
+
     test('a tap that closes a menu switches no tab, and the next one does', async ({ page }) => {
         await fakePages(page);
         await gotoPerson(page, 'Media');

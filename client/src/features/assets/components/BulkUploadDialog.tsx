@@ -5,7 +5,7 @@ import type { Place } from '@/shared/api/people';
 import { PlaceSearchCombobox } from '@/shared/components/PlaceSearchCombobox';
 import { PersonSearchCombobox } from '@/shared/components/PersonSearchCombobox';
 import { PersonChip } from '@/shared/components/PersonChip';
-import { SmartDateInput, parseToISO } from '@/shared/components/SmartDateInput';
+import { SmartDateInput, dateProblem, goToDateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import {
@@ -71,6 +71,9 @@ export function BulkUploadDialog({ open, onOpenChange, onSuccess }: BulkUploadDi
 
     const handleDragOver = (e: React.DragEvent) => { e.preventDefault(); setDragActive(true); };
     const handleDragLeave = () => setDragActive(false);
+
+    // The details are shown, and used, only with files to upload
+    const cannotSave = pendingFiles.length > 0 && !!dateProblem(dateVal);
 
     const handleUpload = async () => {
         if (pendingFiles.length === 0) return;
@@ -254,6 +257,7 @@ export function BulkUploadDialog({ open, onOpenChange, onSuccess }: BulkUploadDi
                                     value={dateVal}
                                     onChange={setDateVal}
                                     placeholder="e.g. Jun 1950"
+                                    problem={dateProblem(dateVal)}
                                     className="md:h-7 md:text-xs"
                                 />
                             </div>
@@ -290,8 +294,9 @@ export function BulkUploadDialog({ open, onOpenChange, onSuccess }: BulkUploadDi
                         Cancel
                     </Button>
                     <Button
-                        onClick={handleUpload}
+                        onClick={(e) => { if (cannotSave) goToDateProblem(e.currentTarget); else void handleUpload(); }}
                         disabled={uploading || pendingFiles.length === 0}
+                        aria-disabled={cannotSave}
                     >
                         {uploading ? (
                             <>

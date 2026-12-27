@@ -1053,14 +1053,21 @@ export function FamilyGraphPanel() {
     };
     // With a preview open the graph is above its backdrop, so that it can be moved: a click
     // anywhere on it, moving aside, closes the preview, also one on another person.
-    const pressRef = useRef({ x: 0, y: 0, closed: false });
+    const pressRef = useRef({ x: 0, y: 0, closed: false, onGraph: false });
+    useEffect(() => {
+        // Runs before handlePointerDown: a press elsewhere, as on the preview's text, is no click
+        // on the graph when it ends there
+        const pressed = () => { pressRef.current.onGraph = false; };
+        window.addEventListener('pointerdown', pressed, true);
+        return () => window.removeEventListener('pointerdown', pressed, true);
+    }, []);
     const handlePointerDown = (e: React.PointerEvent) => {
         if (e.pointerType === 'mouse') touchesRef.current.multiple = false;
-        pressRef.current = { x: e.clientX, y: e.clientY, closed: false };
+        pressRef.current = { x: e.clientX, y: e.clientY, closed: false, onGraph: true };
     };
     const handlePointerUp = (e: React.PointerEvent) => {
         const press = pressRef.current;
-        if (e.button !== 0 || !clickedNodeRef.current || touchesRef.current.multiple) return;
+        if (e.button !== 0 || !press.onGraph || !clickedNodeRef.current || touchesRef.current.multiple) return;
         if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > CLICK_DISTANCE) return;
         press.closed = true;
         closePreview();
@@ -1495,7 +1502,7 @@ export function FamilyGraphPanel() {
 
                     {/* Legend — force mode only */}
                     {dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 && (
-                        <GraphLegend open={legendOpen} onOpenChange={setLegendOpen} raised={!!clickedNode} />
+                        <GraphLegend open={legendOpen} onOpenChange={clickedNode ? closePreview : setLegendOpen} raised={!!clickedNode} />
                     )}
                 </div>
             </div>
