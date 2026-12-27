@@ -77,7 +77,8 @@ if ! branch=$(git -C "$DATA" symbolic-ref --quiet --short HEAD); then
   fi
 fi
 git -C "$DATA" push --quiet "$REMOTE" "${refspecs[@]}" || fail "git push to '$REMOTE' failed"
-dirty=$(git -C "$DATA" status --porcelain | wc -l | tr -d ' ')
+# Finder's .DS_Store files are not data (the app's git status skips them too).
+dirty=$(git -C "$DATA" status --porcelain -- . ':(exclude,glob)**/.DS_Store' | wc -l | tr -d ' ')
 log "git: pushed branches and snapshots to $REMOTE; latest = $(git -C "$DATA" rev-parse --short HEAD) ($branch); $dirty uncommitted change(s) not included"
 
 # Detached backups whose edits a branch now holds (a branch was created in the app) are done.
