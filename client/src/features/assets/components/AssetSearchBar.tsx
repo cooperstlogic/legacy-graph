@@ -58,6 +58,7 @@ export function AssetSearchBar({
 
     const suggestions = useSuggestions<PersonResult>({
         open: showDropdown,
+        text: textValue,
         items: candidates,
         results: searchResults,
         onPick: handleSelect,

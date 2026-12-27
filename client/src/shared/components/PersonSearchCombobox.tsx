@@ -48,6 +48,7 @@ export function PersonSearchCombobox({
     const open = showDropdown && !!debouncedQuery && (people.length > 0 || !!onCreateNew);
     const suggestions = useSuggestions<PersonResult>({
         open,
+        text: query,
         items: people,
         results: searchResults,
         onPick: (p) => {

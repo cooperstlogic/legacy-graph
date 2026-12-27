@@ -21,17 +21,20 @@ interface Suggestions<T> {
     onKeyDown: (e: KeyboardEvent) => void;
 }
 
-/** `results` is what the items come from: a new value (a new search) starts without a choice. */
-export function useSuggestions<T>({ open, items, results, onPick, onClose }: {
+/** `text` is the field's, `results` what the items come from. When either changes nothing is chosen:
+ *  the list for the text before stays open during a search, and Enter would put its row in place of
+ *  what was typed since. */
+export function useSuggestions<T>({ open, text, items, results, onPick, onClose }: {
     open: boolean;
+    text: string;
     items: T[];
     results: unknown;
     onPick: (item: T) => void;
     onClose: () => void;
 }): Suggestions<T> {
-    const [active, setActive] = useState<{ results: unknown; index: number }>({ results, index: -1 });
-    const activeIndex = open && active.results === results && active.index < items.length ? active.index : -1;
-    const setActiveIndex = (index: number) => setActive({ results, index });
+    const [active, setActive] = useState<{ text: string; results: unknown; index: number }>({ text, results, index: -1 });
+    const activeIndex = open && active.text === text && active.results === results && active.index < items.length ? active.index : -1;
+    const setActiveIndex = (index: number) => setActive({ text, results, index });
     const close = () => { setActiveIndex(-1); onClose(); };
     const listRef = useDropdown<HTMLDivElement>(open, results, close);
 

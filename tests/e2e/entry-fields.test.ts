@@ -157,6 +157,44 @@ test('moving the mouse chooses a place, one that comes up under a resting mouse 
     await expect(rows.nth(1)).toHaveClass(/(^| )bg-accent/);
 });
 
+test('typing on after a suggestion was highlighted keeps what is typed', async ({ page }) => {
+    await fakeApi(page);
+    // The list for the text before stays open while the next search is under way
+    await page.route(url => url.pathname === '/api/places/search', async (route) => {
+        if (route.request().url().includes('mill')) await new Promise((done) => setTimeout(done, 1500));
+        await route.fulfill({ json: PLACES });
+    });
+    await page.setViewportSize(DESKTOP);
+    await editStory(page);
+    const place = storyPlace(page);
+    const rows = list(page).getByRole('button');
+    for (const how of ['keys', 'mouse']) {
+        await place.fill('');
+        await place.fill('Millb');
+        await expect(rows.nth(1)).toBeVisible();
+        if (how === 'keys') await place.press('ArrowDown');
+        else { await rows.nth(1).hover(); await rows.first().hover(); }
+        await expect(rows.first(), how).toHaveClass(/(^| )bg-accent/);
+        await place.pressSequentially(' by the mill');
+        // Longer than typing is waited for
+        await page.waitForTimeout(600);
+        await expect(rows.first()).toBeVisible();
+        await place.press('Enter');
+        await expect(place, how).toHaveValue('Millb by the mill');
+    }
+
+    await gotoPerson(page, 'Profile');
+    await button(page, 'Manage Relationships').click();
+    const person = dialog(page).getByPlaceholder(/^Search/);
+    await person.fill('Fou');
+    await expect(rows.first()).toBeVisible();
+    await person.press('ArrowDown');
+    await expect(rows.first()).toHaveClass(/(^| )bg-accent/);
+    await person.pressSequentially('nd');
+    await person.press('Enter');
+    await expect(person).toHaveValue('Found');
+});
+
 test('lines pasted into the middle of a title or place leave the cursor after them', async ({ page }) => {
     await fakeApi(page);
     await page.setViewportSize(PHONE);

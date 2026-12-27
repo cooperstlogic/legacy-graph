@@ -54,6 +54,7 @@ export function PlaceSearchCombobox({
     const open = showDropdown && debouncedQuery.length >= 2 && !!places?.length;
     const suggestions = useSuggestions<Place>({
         open,
+        text: value,
         items: places ?? [],
         results: places,
         onPick: (place) => {
