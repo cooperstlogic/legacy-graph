@@ -134,17 +134,50 @@ test('a place and a title stay one line of text', async ({ page }) => {
     }
 });
 
+/** What the browser reports, by itself, when something appears or scrolls under a mouse at rest. */
+async function restingMouse(row: Locator) {
+    await row.dispatchEvent('mouseover', { movementX: 0, movementY: 0 });
+    await row.dispatchEvent('mousemove', { movementX: 0, movementY: 0 });
+}
+
+test('moving the mouse chooses a place, one that comes up under a resting mouse is not chosen', async ({ page }) => {
+    await fakeApi(page);
+    await placesApi(page);
+    await page.setViewportSize(DESKTOP);
+    await editStory(page);
+    await storyPlace(page).fill('Millb');
+    const rows = list(page).getByRole('button');
+    await expect(rows.nth(1)).toBeVisible();
+    await restingMouse(rows.nth(1));
+    await storyPlace(page).press('ArrowDown');
+    await expect(rows.first()).toHaveClass(/(^| )bg-accent/);
+    // From another row: the first mouse event of a page has moved from nowhere
+    await rows.first().hover();
+    await rows.nth(1).hover();
+    await expect(rows.nth(1)).toHaveClass(/(^| )bg-accent/);
+});
+
 test('lines pasted into the middle of a title or place leave the cursor after them', async ({ page }) => {
     await fakeApi(page);
     await page.setViewportSize(PHONE);
     await editStory(page);
     for (const field of [storyPlace(page), page.getByPlaceholder('Story title…')]) {
+        const cursorTo = (at: number) => field.evaluate((e: HTMLTextAreaElement, at) => e.setSelectionRange(at, at), at);
         await field.fill('AB');
-        await field.press('Home');
-        await field.press('ArrowRight');
+        await cursorTo(1);
         await page.keyboard.insertText('x\ny');
         await page.keyboard.type('Z');
         await expect(field).toHaveValue('Ax yZB');
+        // Also when that leaves the text as it was
+        await field.fill('Hello world');
+        await cursorTo(6);
+        await page.keyboard.insertText('\n');
+        await page.keyboard.type('my ');
+        await expect(field).toHaveValue('Hello my world');
+        await page.keyboard.insertText('\n');
+        await cursorTo(14);
+        await page.keyboard.type('XYZ');
+        await expect(field).toHaveValue('Hello my worldXYZ');
     }
 });
 
@@ -246,17 +279,27 @@ test.describe('after picking a person in the story text', () => {
         await editor(page).click();
         return saved;
     }
+    /** The cursor to the start of a story of one line, which the keys don't always do at once. */
+    async function toStart(page: Page) {
+        await expect(async () => {
+            await page.keyboard.press('Home');
+            expect(await page.evaluate(() => {
+                const { anchorNode, anchorOffset } = getSelection()!;
+                return anchorOffset === 0 && anchorNode?.textContent;
+            })).toBe('went home');
+        }).toPass();
+    }
     async function pick(page: Page) {
         await page.keyboard.type('@Fou');
         await expect(mentions(page)).toBeVisible();
         await page.keyboard.press('Enter');
         await expect(mentions(page)).toHaveCount(0);
     }
-    /** What was saved, whose only people are those picked. */
-    async function save(page: Page, saved: Array<{ content: string; people: string[] }>) {
+    /** What was saved, whose only people are those picked (or `people`). */
+    async function save(page: Page, saved: Array<{ content: string; people: string[] }>, people = [ID]) {
         await button(page, 'Save').click();
         await expect(button(page, 'Edit Story')).toBeVisible();
-        expect(saved.at(-1)!.people).toEqual([ID]);
+        expect(saved.at(-1)!.people).toEqual(people);
         return saved.at(-1)!.content.replace(/\\_/g, '_').trim();
     }
 
@@ -286,7 +329,9 @@ test.describe('after picking a person in the story text', () => {
     });
 
     /** Pastes, or drops at the cursor. */
-    const paste = (page: Page, text: string) => editor(page).evaluate((e, text) => {
+    const paste = (page: Page, text: string) => editor(page).evaluate(async (e, text) => {
+        // The editor learns of a cursor moved with the keys a moment later
+        await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
         const data = new DataTransfer();
         data.setData('text/plain', text);
         e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
@@ -340,6 +385,46 @@ test.describe('after picking a person in the story text', () => {
         expect(await save(page, saved)).toBe(`@${ID} went`);
     });
 
+    test('a mention pasted right before a word is not joined to it', async ({ page }) => {
+        // One in the story already, and one it has never seen
+        for (const id of [ID, 'N_other-person-1900-x-abcdefgh']) {
+            const saved = await start(page, 'went home');
+            await toStart(page);
+            await paste(page, `@${id}`);
+            expect(await save(page, saved, [id])).toBe(`@${id} went home`);
+        }
+    });
+
+    test('a word typed at once after a mention pasted from another story gets its space', async ({ page }) => {
+        const id = 'N_other-person-1900-x-abcdefgh';
+        const saved = await start(page);
+        await paste(page, `@${id}`);
+        await page.keyboard.type('went');
+        expect(await save(page, saved, [id])).toBe(`@${id} went`);
+    });
+
+    test('Delete goes on past the space after a mention', async ({ page }) => {
+        const saved = await start(page);
+        await pick(page);
+        await page.keyboard.type(' went');
+        for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+        // The space, which stays, and two letters
+        for (let i = 0; i < 3; i++) await page.keyboard.press('Delete');
+        expect(await save(page, saved)).toBe(`@${ID} nt`);
+    });
+
+    test('the resting mouse a list opens under does not choose the person', async ({ page }) => {
+        const saved = await start(page);
+        await page.keyboard.type('@Fou');
+        const third = mentions(page).getByRole('button').nth(2);
+        // Longer than the results take to settle, which starts again from the first
+        await expect(third).toBeVisible();
+        await page.waitForTimeout(600);
+        await restingMouse(third);
+        await page.keyboard.press('Enter');
+        expect(await save(page, saved)).toBe(`@${ID}`);
+    });
+
     test('another person can be mentioned right away', async ({ page }) => {
         const saved = await start(page);
         await pick(page);
@@ -349,8 +434,7 @@ test.describe('after picking a person in the story text', () => {
 
     test('a person put right before a word is not joined to it', async ({ page }) => {
         const saved = await start(page, 'went home');
-        await page.keyboard.press('ControlOrMeta+Home');
-        await page.keyboard.press('Home');
+        await toStart(page);
         await pick(page);
         expect(await save(page, saved)).toBe(`@${ID} went home`);
     });

@@ -16,6 +16,7 @@ import { PageShell } from '@/shared/components/layout/PageShell';
 import { useBreakpoint } from '@/shared/lib/breakpoint';
 import { cn } from '@/shared/lib/cn';
 import { FocalPersonPicker, type FocalPickerNode } from '@/shared/components/FocalPersonPicker';
+import { whenMoved } from '@/shared/components/Suggestions';
 import FanChartPanel from '@/features/dashboard/FanChartPanel';
 import type { FanChartPanelHandle } from '@/features/dashboard/FanChartPanel';
 import PedigreePanel from '@/features/dashboard/PedigreePanel';
@@ -1220,7 +1221,7 @@ export function FamilyGraphPanel() {
                         <button
                             key={node.id as string}
                             onMouseDown={(e) => { e.preventDefault(); focusNode(node); }}
-                            onMouseEnter={() => setSearchActiveIndex(i)}
+                            onMouseMove={whenMoved(() => setSearchActiveIndex(i))}
                             className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 transition-colors ${i === searchActiveIndex ? 'bg-accent text-accent-foreground' : 'hover:bg-muted/40'}`}
                         >
                             <span

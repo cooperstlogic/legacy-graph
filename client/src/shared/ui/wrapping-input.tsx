@@ -21,13 +21,6 @@ function WrappingInput({ className, style, value, plain = false, onChange, onKey
   plain?: boolean
   onChange: (value: string) => void
 }) {
-  // Where the cursor goes once text pasted with line breaks shows without them: React, given
-  // another text than was entered, puts it at the end
-  const cursor = React.useRef<{ field: HTMLTextAreaElement; at: number } | null>(null)
-  React.useLayoutEffect(() => {
-    cursor.current?.field.setSelectionRange(cursor.current.at, cursor.current.at)
-    cursor.current = null
-  }, [value])
   const shared = cn(!plain && [inputClass, HEIGHTS], TEXT, className)
   return (
     <div className="grid min-w-0">
@@ -45,9 +38,15 @@ function WrappingInput({ className, style, value, plain = false, onChange, onKey
         {...props}
         value={value}
         onChange={(e) => {
-          const { value: entered, selectionStart } = e.target
+          const field = e.target
+          const { value: entered, selectionStart } = field
           const text = oneLine(entered)
-          if (text !== entered) cursor.current = { field: e.target, at: oneLine(entered.slice(0, selectionStart)).length }
+          if (text !== entered) {
+            // Here, as React would do it with the cursor at the end
+            const cursor = oneLine(entered.slice(0, selectionStart)).length
+            field.value = text
+            field.setSelectionRange(cursor, cursor)
+          }
           onChange(text)
         }}
         onKeyDown={(e) => {

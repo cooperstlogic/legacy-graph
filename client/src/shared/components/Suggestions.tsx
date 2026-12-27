@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { yearOf } from '@/shared/lib/dates';
 import { useDropdown } from '@/shared/lib/scrollReveal';
@@ -6,6 +6,10 @@ import { CustomAvatar } from '@/shared/components/CustomAvatar';
 
 // The list of people or places that drops down from a field (SPECIFICATION.md §6.3.3 Entry
 // Fields). Rows are never cut off: what is offered can be read in full before it is picked.
+
+/** For a row's onMouseMove: the browser also reports a mouse at rest when a list opens or scrolls
+ *  under it, and that chooses nothing. */
+export const whenMoved = (choose: () => void) => (e: MouseEvent) => { if (e.movementX || e.movementY) choose(); };
 
 interface Suggestions<T> {
     listRef: RefObject<HTMLDivElement | null>;
@@ -71,7 +75,7 @@ export function SuggestionList<T>({ suggestions, itemKey, children, footer }: {
                     type="button"
                     className={cn(ROW, i === activeIndex ? 'bg-accent text-accent-foreground' : 'hover:bg-muted/50')}
                     onMouseDown={() => onPick(item)}
-                    onMouseEnter={() => setActiveIndex(i)}
+                    onMouseMove={whenMoved(() => setActiveIndex(i))}
                 >
                     {children(item)}
                 </button>
