@@ -314,6 +314,41 @@ test.describe('Touch', () => {
         });
     }
 
+    for (const mode of ['fan', 'pedigree'] as const) {
+        test(`${mode}: a pen that sends no touches pans, opens and closes the preview, also after a pinch`, async ({ page }) => {
+            await fakeApi(page);
+            await openGraph(page, PHONE, mode);
+            const target = mode === 'fan' ? chart(page, 'fan').locator('[data-arc-id="1:1"]') : card(page, 1);
+            await expect(target).toBeVisible();
+            const touch = await fingers(page);
+            const cdp = await page.context().newCDPSession(page);
+            const pen = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', p: Point) =>
+                cdp.send('Input.dispatchMouseEvent', { type, ...p, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'pen' });
+            for (let i = 0; i < 2; i++) {
+                await touch.pinch({ x: 200, y: 450 }, 80, 80);
+                const start = await view(page, mode);
+                const on = await centreOf(target);
+                await pen('mousePressed', on);
+                for (let n = 1; n <= 8; n++) await pen('mouseMoved', { x: on.x + n * 5, y: on.y });
+                await pen('mouseReleased', { x: on.x + 40, y: on.y });
+                expect((await view(page, mode)).x - start.x).toBeCloseTo(40, 0);
+                await expect(preview(page)).toHaveCount(0);
+
+                await touch.pinch({ x: 200, y: 450 }, 80, 80);
+                const at = await centreOf(target);
+                await pen('mousePressed', at);
+                await pen('mouseReleased', at);
+                await expect(page.getByTestId('person-preview-sheet')).toBeVisible();
+                await still(page);
+                await touch.pinch({ x: 200, y: 250 }, 80, 80);
+                await expect(preview(page)).toBeVisible();
+                await pen('mousePressed', { x: 30, y: 200 });
+                await pen('mouseReleased', { x: 30, y: 200 });
+                await expect(preview(page)).toHaveCount(0);
+            }
+        });
+    }
+
     test('force: fingers on a person pan and pinch, a tap opens the preview, which follows a turn', async ({ page }) => {
         await fakeApi(page);
         await openGraph(page, PHONE, 'force');
@@ -813,6 +848,73 @@ for (const [device, primary] of [['a laptop with a touch screen', 4], ['a tablet
                 await expect(hoverCard).toBeVisible();
                 await page.mouse.move(at.x - 300, at.y + 200, { steps: 3 });
                 await expect(hoverCard).toHaveCount(0);
+            }
+        } finally {
+            await own.close();
+        }
+    });
+}
+
+for (const [device, primary] of [['a laptop with a touch screen', 4], ['a tablet with a mouse and a pen', 2]] as const) {
+    test(`force on ${device}: fingers and a pen move the graph from a person, a mouse moves the person`, async ({ browser, baseURL }) => {
+        const own = await browser.browserType().launch({ args: [`--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=${primary},availablePointerTypes=6`] });
+        try {
+            const page = await own.newPage({ baseURL, viewport: { width: 1280, height: 800 } });
+            // The charts' libraries listen for touches only where the device says it has them
+            await page.addInitScript(() => Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 10 }));
+            await fakeApi(page);
+            await openGraph(page, { width: 1280, height: 800 }, 'force');
+            expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(primary === 2);
+            const hoverCard = page.getByTestId('person-hover-card');
+            const touch = await fingers(page);
+            const cdp = await page.context().newCDPSession(page);
+            // A pen that sends no touches, as on Windows
+            const pen = async (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', p: Point) => {
+                await cdp.send('Input.dispatchMouseEvent', { type, ...p, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'pen' });
+            };
+            const penTap = async (p: Point) => { await pen('mousePressed', p); await pen('mouseReleased', p); };
+            const middle = async () => {
+                const view = await bringToMiddle(page);
+                const box = (await chart(page, 'force').boundingBox())!;
+                return { view, at: { x: box.x + box.width / 2, y: box.y + box.height / 2 } };
+            };
+            const byMouse = async (at: Point, dx: number) => {
+                await page.mouse.move(at.x, at.y);
+                await page.mouse.down();
+                await page.mouse.move(at.x + dx, at.y, { steps: 8 });
+                await page.mouse.up();
+            };
+
+            for (let i = 0; i < 2; i++) {
+                const { view, at } = await middle();
+                await touch.drag(at, { x: 100, y: 0 });
+                expect((view.cx - (await forceStill(page)).cx) * view.k, 'a finger pans').toBeCloseTo(100, -1);
+                await touch.drag({ x: at.x + 100, y: at.y }, { x: -100, y: 0 });
+                await touch.pinch({ x: at.x + 30, y: at.y }, 60, 120);
+                expect((await forceStill(page)).k / view.k, 'two fingers pinch').toBeCloseTo(2, 1);
+                await expect(preview(page)).toHaveCount(0);
+
+                // The pen, first right after the pinch
+                const again = await middle();
+                await touch.pinch({ x: again.at.x, y: again.at.y + 200 }, 100, 100);
+                await penTap(again.at);
+                await expect(preview(page)).toContainText('Number5');
+                await touch.pinch({ x: again.at.x, y: again.at.y + 200 }, 100, 100);
+                await expect(preview(page)).toBeVisible();
+                await penTap({ x: again.at.x - 300, y: again.at.y + 200 });
+                await expect(preview(page)).toHaveCount(0);
+                const before = await forceStill(page);
+                await pen('mousePressed', again.at);
+                for (let n = 1; n <= 8; n++) await pen('mouseMoved', { x: again.at.x + n * 10, y: again.at.y });
+                await pen('mouseReleased', { x: again.at.x + 80, y: again.at.y });
+                expect((before.cx - (await forceStill(page)).cx) * before.k, 'a pen pans').toBeCloseTo(80, -1);
+                await expect(hoverCard).toHaveCount(0);
+                await expect(preview(page)).toHaveCount(0);
+
+                // The mouse moves the person, who springs back, and not the graph
+                const last = await middle();
+                await byMouse(last.at, 100);
+                expect((last.view.cx - (await forceStill(page)).cx) * last.view.k, 'a mouse on a person').toBeCloseTo(0, -1);
             }
         } finally {
             await own.close();

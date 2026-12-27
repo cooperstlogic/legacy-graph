@@ -57,7 +57,9 @@ export function FamilyGraphPanel() {
     const panelRef = useRef<HTMLDivElement>(null);
     const [dims, setDims] = useState({ width: 800, height: 600 });
     const [isFullscreen, setIsFullscreen] = useState(false);
-    const [coarsePointer] = useState(() => window.matchMedia('(pointer: coarse)').matches);
+    // The pointer in use, not the device's main one: a laptop can have a touch screen, a tablet a mouse.
+    // Only a mouse gets the hover card and drags people; a finger and a pen move the graph.
+    const [byMouse, setByMouse] = useState(true);
 
     // ── Search state ───────────────────────────────────────────────────────
     const [searchQuery, setSearchQuery] = useState('');
@@ -66,8 +68,6 @@ export function FamilyGraphPanel() {
     const searchRef = useRef<HTMLDivElement>(null);
 
     // ── Hover state ────────────────────────────────────────────────────────
-    // The hover card is for a mouse, also where the main pointer is a finger, and never for a finger
-    const [touching, setTouching] = useState(false);
     const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
     const hoveredNodeIdRef = useRef<string | null>(null);
     const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
@@ -1063,10 +1063,10 @@ export function FamilyGraphPanel() {
         window.addEventListener('pointerdown', pressed, true);
         return () => window.removeEventListener('pointerdown', pressed, true);
     }, []);
-    const notePointer = (e: React.PointerEvent) => setTouching(e.pointerType === 'touch');
+    const notePointer = (e: React.PointerEvent) => setByMouse(e.pointerType === 'mouse');
     const handlePointerDown = (e: React.PointerEvent) => {
         notePointer(e);
-        if (e.pointerType === 'mouse') touchesRef.current.multiple = false;
+        if (e.pointerType !== 'touch') touchesRef.current.multiple = false;
         pressRef.current = { x: e.clientX, y: e.clientY, closed: false, onGraph: true };
     };
     const handlePointerUp = (e: React.PointerEvent) => {
@@ -1461,17 +1461,16 @@ export function FamilyGraphPanel() {
                                 d3VelocityDecay={0.3}
                                 minZoom={0.1}
                                 maxZoom={10}
-                                // A finger pans and pinches also when it starts on a person
-                                // and so does a mouse while a preview is open
-                                enableNodeDrag={!coarsePointer && !clickedNode}
+                                // (with a preview open, a mouse moves the graph too)
+                                enableNodeDrag={byMouse && !clickedNode}
                                 enableZoomInteraction
                                 enablePanInteraction
                             />
                         </div>
                     )}
 
-                    {/* Hover tooltip — force mode only, hidden when click card is open; a finger doesn't hover */}
-                    {dsState.vizMode === 'force' && !touching && hoveredNodeId && !clickedNode && (
+                    {/* Hover tooltip — force mode only, hidden when click card is open */}
+                    {dsState.vizMode === 'force' && byMouse && hoveredNodeId && !clickedNode && (
                         <div
                             data-testid="person-hover-card"
                             className="pointer-events-none absolute z-50"
