@@ -66,6 +66,8 @@ export function FamilyGraphPanel() {
     const searchRef = useRef<HTMLDivElement>(null);
 
     // ── Hover state ────────────────────────────────────────────────────────
+    // The hover card is for a mouse, also where the main pointer is a finger, and never for a finger
+    const [touching, setTouching] = useState(false);
     const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
     const hoveredNodeIdRef = useRef<string | null>(null);
     const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
@@ -1061,7 +1063,9 @@ export function FamilyGraphPanel() {
         window.addEventListener('pointerdown', pressed, true);
         return () => window.removeEventListener('pointerdown', pressed, true);
     }, []);
+    const notePointer = (e: React.PointerEvent) => setTouching(e.pointerType === 'touch');
     const handlePointerDown = (e: React.PointerEvent) => {
+        notePointer(e);
         if (e.pointerType === 'mouse') touchesRef.current.multiple = false;
         pressRef.current = { x: e.clientX, y: e.clientY, closed: false, onGraph: true };
     };
@@ -1183,12 +1187,15 @@ export function FamilyGraphPanel() {
                 <input
                     type="text"
                     value={searchQuery}
-                    onChange={(e) => { setSearchQuery(e.target.value); setSearchActiveIndex(-1); }}
+                    onChange={(e) => { setSearchFocused(true); setSearchQuery(e.target.value); setSearchActiveIndex(-1); }}
                     onFocus={() => setSearchFocused(true)}
+                    // It keeps the focus after a pick or Escape
+                    onClick={() => setSearchFocused(true)}
                     onKeyDown={(e) => {
+                        if (!searchFocused && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setSearchFocused(true); return; }
                         if (e.key === 'ArrowDown') { e.preventDefault(); setSearchActiveIndex(i => Math.min(i + 1, dropdownNodes.length - 1)); }
                         else if (e.key === 'ArrowUp') { e.preventDefault(); setSearchActiveIndex(i => Math.max(i - 1, 0)); }
-                        else if (e.key === 'Enter' && searchActiveIndex >= 0) { e.preventDefault(); focusNode(dropdownNodes[searchActiveIndex]); }
+                        else if (e.key === 'Enter' && searchFocused && dropdownNodes[searchActiveIndex]) { e.preventDefault(); focusNode(dropdownNodes[searchActiveIndex]); }
                         else if (e.key === 'Escape') { setSearchFocused(false); setSearchActiveIndex(-1); }
                     }}
                     placeholder="Find person…"
@@ -1420,6 +1427,7 @@ export function FamilyGraphPanel() {
                             onTouchStartCapture={countTouches}
                             onTouchEndCapture={countTouches}
                             onTouchCancelCapture={countTouches}
+                            onPointerMoveCapture={notePointer}
                             onPointerDownCapture={handlePointerDown}
                             onPointerUpCapture={handlePointerUp}
                         >
@@ -1463,7 +1471,7 @@ export function FamilyGraphPanel() {
                     )}
 
                     {/* Hover tooltip — force mode only, hidden when click card is open; a finger doesn't hover */}
-                    {dsState.vizMode === 'force' && !coarsePointer && hoveredNodeId && !clickedNode && (
+                    {dsState.vizMode === 'force' && !touching && hoveredNodeId && !clickedNode && (
                         <div
                             data-testid="person-hover-card"
                             className="pointer-events-none absolute z-50"

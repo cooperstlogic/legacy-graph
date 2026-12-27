@@ -785,6 +785,70 @@ for (const mode of ['force', 'fan', 'pedigree'] as const) {
     }
 }
 
+// Chromium's flags: 2 coarse, 4 fine, 6 both
+for (const [device, primary] of [['a laptop with a touch screen', 4], ['a tablet with a mouse', 2]] as const) {
+    test(`force on ${device}: the mouse gets the hover card, a finger doesn't`, async ({ browser, baseURL }) => {
+        const own = await browser.browserType().launch({ args: [`--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=${primary},availablePointerTypes=6`] });
+        try {
+            const page = await own.newPage({ baseURL, viewport: { width: 1280, height: 800 } });
+            await fakeApi(page);
+            await openGraph(page, { width: 1280, height: 800 }, 'force');
+            await bringToMiddle(page);
+            const box = (await chart(page, 'force').boundingBox())!;
+            const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+            const hoverCard = page.getByTestId('person-hover-card');
+            const cdp = await page.context().newCDPSession(page);
+            await page.mouse.move(at.x - 300, at.y + 200);
+            for (let i = 0; i < 2; i++) {
+                await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+                for (let t = 0; t < 5; t++) {
+                    await page.waitForTimeout(100);
+                    await expect(hoverCard, 'while the finger is down').toHaveCount(0);
+                }
+                await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+                await expect(preview(page)).toContainText('Number5');
+                await page.mouse.click(at.x - 300, at.y + 200);
+                await expect(preview(page)).toHaveCount(0);
+                await page.mouse.move(at.x, at.y + 2, { steps: 3 });
+                await expect(hoverCard).toBeVisible();
+                await page.mouse.move(at.x - 300, at.y + 200, { steps: 3 });
+                await expect(hoverCard).toHaveCount(0);
+            }
+        } finally {
+            await own.close();
+        }
+    });
+}
+
+test('Find person opens its list again after a pick or Escape: by typing, a click or an arrow key', async ({ page }) => {
+    await fakeApi(page);
+    await openGraph(page, { width: 1280, height: 800 }, 'force');
+    const find = page.getByPlaceholder('Find person…');
+    const results = page.getByTestId('find-person-results');
+    await find.click();
+    await page.keyboard.type('Number5');
+    // A pick empties the field, so there is something to list once a name is typed
+    const pick = () => results.getByRole('button').first().click();
+    const escape = () => page.keyboard.press('Escape');
+    const type = () => page.keyboard.type('Number6');
+    for (const [close, open] of [[pick, type], [escape, () => page.keyboard.press('Backspace')], [escape, () => find.click()], [escape, () => page.keyboard.press('ArrowDown')]]) {
+        await expect(results).toBeVisible();
+        await close();
+        await expect(results).toHaveCount(0);
+        await expect(find).toBeFocused();
+        await open();
+        await expect(results).toBeVisible();
+        await find.fill('Number5');
+    }
+    // Enter picks from a list opened again
+    await page.keyboard.press('Escape');
+    await find.fill('Number6');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(results).toHaveCount(0);
+    await expect(find).toHaveValue('');
+});
+
 test.describe('Legend by touch', () => {
     test.use({ hasTouch: true, isMobile: true });
     for (const size of [{ width: 820, height: 1180 }, { width: 844, height: 390 }]) {
