@@ -12,20 +12,16 @@ export interface MenuAction {
 }
 
 /** A menu closes when a finger goes down outside it, and the page works again before that finger
- *  is lifted: without this, the tap that closes the menu is also one on what is under it. */
-function skipThisTapsClick() {
-    const done = () => {
-        window.removeEventListener('click', skip, true);
-        window.removeEventListener('pointerdown', done, true);
-        window.removeEventListener('pointercancel', done, true);
-        window.removeEventListener('keydown', done, true);
+ *  is lifted. Without this, the tap that closes the menu is also one on what is under it: the
+ *  browser makes its mouse events (press, release, click) when the finger is lifted. */
+function endThisTap() {
+    const end = (event: TouchEvent) => {
+        if (event.type === 'touchend' && event.cancelable) event.preventDefault();
+        window.removeEventListener('touchend', end, true);
+        window.removeEventListener('touchcancel', end, true);
     };
-    const skip = (event: Event) => { event.preventDefault(); event.stopPropagation(); done(); };
-    window.addEventListener('click', skip, true);
-    // Another tap, a scroll or a key: this one ended without a click
-    window.addEventListener('pointerdown', done, true);
-    window.addEventListener('pointercancel', done, true);
-    window.addEventListener('keydown', done, true);
+    window.addEventListener('touchend', end, { capture: true, passive: false });
+    window.addEventListener('touchcancel', end, true);
 }
 
 /** A "⋯" button with a menu of actions; `name` is its accessible name. */
@@ -46,7 +42,7 @@ export function ActionMenu({ actions, name, ...button }: { actions: MenuAction[]
             <DropdownMenuContent
                 align="end"
                 onClick={stop}
-                onPointerDownOutside={(event) => { if (event.detail.originalEvent.pointerType !== 'mouse') skipThisTapsClick(); }}
+                onPointerDownOutside={(event) => { if (event.detail.originalEvent.pointerType !== 'mouse') endThisTap(); }}
                 onCloseAutoFocus={() => {
                     const run = pending.current;
                     pending.current = null;

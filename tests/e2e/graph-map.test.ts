@@ -709,6 +709,10 @@ test('force: with a preview open, a drag and the wheel move the graph and the pr
     const { k } = await forceStill(page);
     expect((await previewAt(page)).x - before.x).toBeCloseTo(100 * (k / start.k - 1), -0.7);
 
+    // The legend stays on top of the graph
+    const legend = page.getByRole('button', { name: 'Legend', exact: false }).filter({ visible: true }).last();
+    expect(await legend.evaluate((e) => { const b = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); })).toBe(true);
+
     // The other mouse buttons leave it open
     await page.mouse.click(at.x - 300, at.y + 200, { button: 'right' });
     await page.waitForTimeout(200);

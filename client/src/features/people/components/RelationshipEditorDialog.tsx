@@ -7,7 +7,7 @@ import { PersonChip } from '@/shared/components/PersonChip';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { yearOf } from '@/shared/lib/dates';
 import { CreatePersonDialog } from '@/features/people/components/CreatePersonDialog';
-import { SmartDateInput, dateProblem, parseToISO } from '@/shared/components/SmartDateInput';
+import { SmartDateInput, dateProblem, goToDateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import {
     Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '@/shared/ui/dialog';
@@ -596,6 +596,7 @@ export function RelationshipEditorDialog({
                                             value={newSpouseDate}
                                             onChange={(val) => setNewSpouseDate(val)}
                                             placeholder="e.g. 15 Jun 1950"
+                                            problem={dateProblem(newSpouseDate)}
                                         />
                                     </div>
                                 </div>
@@ -604,10 +605,10 @@ export function RelationshipEditorDialog({
                             <DialogFooter>
                                 <Button variant="outline" onClick={onClose} size="sm">Cancel</Button>
                                 <Button
-                                    onClick={handleAddSpouse}
+                                    onClick={(e) => { if (dateProblem(newSpouseDate)) goToDateProblem(e.currentTarget); else void handleAddSpouse(); }}
                                     size="sm"
                                     disabled={isSaving || !newSpouseId}
-                                    disabledReason={dateProblem(newSpouseDate)}
+                                    aria-disabled={!!dateProblem(newSpouseDate)}
                                 >
                                     {isSaving ? 'Saving…' : 'Add Spouse'}
                                 </Button>

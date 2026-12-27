@@ -29,7 +29,7 @@ const inFront = async (page: Page) => {
 async function smallTargets(scope: Locator): Promise<string[]> {
     return scope.evaluate(async (root) => {
         const NEEDED = 44;
-        const CONTROLS = 'button, a[href], input, select, textarea, summary, [role=button], [role=tab], [role=option], [role=menuitem], [role=switch], [role=slider], [role=checkbox], [role=radio], [role=combobox], .milkdown-slash-menu li, .milkdown-icon.button';
+        const CONTROLS = 'button, a[href], input, select, textarea, summary, [role=button], [role=tab], [role=option], [role=menuitem], [role=switch], [role=slider], [role=checkbox], [role=radio], [role=combobox], .milkdown-slash-menu li, .milkdown-icon.button, .milkdown-image-block .operation-item, .milkdown-image-block .uploader, .milkdown-image-block .confirm, .label-wrapper:has(.checked, .unchecked)';
         // SPECIFICATION.md §6.2.2: what is drawn in a chart, and the map library's attribution
         const EXEMPT = 'svg *, .maplibregl-ctrl-attrib *, .reactEasyCrop_Container *';
         /** A link inside running text. */
@@ -51,6 +51,8 @@ async function smallTargets(scope: Locator): Promise<string[]> {
                 if (!hit) return false;
                 if (e.contains(hit) || hit.closest('[data-tap-area]')?.contains(e)) return true;
                 // A label's own controls take their taps themselves
+                // The editor's own placeholder over a photo's link field, which gives it the focus
+                if (hit.closest('.link-importer .placeholder')?.parentElement?.contains(e)) return true;
                 const label = hit.closest('label');
                 return !!label && label.control === e && !hit.closest('button, a');
             };
@@ -165,6 +167,16 @@ const STATES: Array<{ name: string; open: (page: Page) => Promise<void>; scope?:
             for (const key of ['Enter', 'Enter', 'ArrowUp']) await page.keyboard.press(key);
             await page.keyboard.type('/', { delay: 50 });
             await expect(page.locator('.milkdown-slash-menu[data-show="true"]')).toBeVisible();
+        },
+    },
+    {
+        name: 'Story editor: a photo, an empty one and a task list', scope: page => page.locator('[contenteditable=true]'), open: async (page) => {
+            const story = { ...STORY, content: `Line 0 of the notes.\n\n![1.00](/assets/${OTHER_PHOTO} "The mill")\n\n![1.00]()\n\n- [ ] Ask the miller\n- [x] Read the ledger\n- [ ] Visit the river\n` };
+            await page.route(url => url.pathname === `/api/stories/${STORY.id}`, route => route.fulfill({ json: story }));
+            await editStory(page);
+            await expect(page.locator('.label-wrapper .checked, .label-wrapper .unchecked')).toHaveCount(3);
+            // Shown, not only there
+            await expect.poll(() => page.locator('.milkdown-image-block .operation').first().evaluate(e => getComputedStyle(e).opacity)).toBe('1');
         },
     },
     ...(['shown', 'edited'] as const).map(what => ({

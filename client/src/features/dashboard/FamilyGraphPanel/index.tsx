@@ -1495,7 +1495,7 @@ export function FamilyGraphPanel() {
 
                     {/* Legend — force mode only */}
                     {dsState.vizMode === 'force' && !isLoading && !isError && nodeCount > 0 && (
-                        <GraphLegend open={legendOpen} onOpenChange={setLegendOpen} />
+                        <GraphLegend open={legendOpen} onOpenChange={setLegendOpen} raised={!!clickedNode} />
                     )}
                 </div>
             </div>

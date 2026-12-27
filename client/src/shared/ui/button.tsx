@@ -2,8 +2,6 @@ import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Slot } from "radix-ui"
 
-import { toast } from "sonner"
-
 import { cn } from "@/shared/lib/cn"
 
 const buttonVariants = cva(
@@ -45,13 +43,10 @@ function Button({
   variant = "default",
   size = "default",
   asChild = false,
-  disabledReason,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
-    /** Why the button can't be used yet, if so: in its tooltip, and said when it is pressed. */
-    disabledReason?: string | false
   }) {
   const Comp = asChild ? Slot.Root : "button"
 
@@ -62,11 +57,6 @@ function Button({
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
-      {...(disabledReason && {
-        "aria-disabled": true,
-        title: disabledReason,
-        onClick: (event: React.MouseEvent) => { event.preventDefault(); toast.info(disabledReason, { id: "disabled-reason" }) },
-      })}
     />
   )
 }

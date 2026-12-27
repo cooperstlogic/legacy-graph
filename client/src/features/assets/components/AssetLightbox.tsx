@@ -9,7 +9,7 @@ import { assetType } from '@/shared/lib/assets';
 import { formatPlaceDisplay, formatCoordinates } from '@/shared/lib/places';
 import { PersonChip } from '@/shared/components/PersonChip';
 import { PersonSearchCombobox } from '@/shared/components/PersonSearchCombobox';
-import { SmartDateInput, dateProblem, parseToISO } from '@/shared/components/SmartDateInput';
+import { SmartDateInput, dateProblem, goToDateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
@@ -342,6 +342,7 @@ export function AssetLightbox({
                                         value={dateVal}
                                         onChange={(val) => setDateVal(val)}
                                         placeholder="e.g. Jun 1950"
+                                        problem={dateProblem(dateVal)}
                                         className="md:h-7 md:text-xs"
                                         autoFocus
                                         onKeyDown={(e) => {
@@ -353,8 +354,8 @@ export function AssetLightbox({
                                         <Button
                                             size="sm"
                                             className="h-6 text-xs px-2"
-                                            onClick={saveDate}
-                                            disabledReason={dateProblem(dateVal)}
+                                            onClick={(e) => { if (dateProblem(dateVal)) goToDateProblem(e.currentTarget); else saveDate(); }}
+                                            aria-disabled={!!dateProblem(dateVal)}
                                         >
                                             Save
                                         </Button>

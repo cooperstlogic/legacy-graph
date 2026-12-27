@@ -5,7 +5,7 @@ import { useSavePerson } from '../useSavePerson';
 import type { Place } from '@/shared/api/people';
 import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { yearOf } from '@/shared/lib/dates';
-import { SmartDateInput, dateProblem, parseToISO } from '@/shared/components/SmartDateInput';
+import { SmartDateInput, dateProblem, goToDateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
 import type { PersonChipData } from '@/features/assets/components/AssetSearchBar';
 import { AssetLightbox } from '@/features/assets/components/AssetLightbox';
@@ -407,6 +407,10 @@ export function EventEditorDialog({
         });
     };
 
+    // One saved before this was checked doesn't stop other changes to the event
+    const endDateProblem = isRange && endDate !== existingEvent?.end_date ? dateProblem(endDate) : '';
+    const cannotSave = !!dateProblem(date) || !!endDateProblem;
+
     const handleSave = () => {
         const required = getRequiredFields(eventType);
         const eventData: Record<string, string | undefined> = {
@@ -480,6 +484,7 @@ export function EventEditorDialog({
                             value={date}
                             onChange={(val) => setDate(val)}
                             placeholder="e.g. 15 Jun 1920 or 1920 or abt 1920"
+                            problem={dateProblem(date)}
                         />
                     </div>
                     {isRange && (
@@ -489,6 +494,7 @@ export function EventEditorDialog({
                                 value={endDate}
                                 onChange={(val) => setEndDate(val)}
                                 placeholder="e.g. 1925 or 15 Jun 1925"
+                                problem={endDateProblem}
                             />
                         </div>
                     )}
@@ -789,10 +795,11 @@ export function EventEditorDialog({
                     )}
                     <Button variant="outline" onClick={onClose} size="sm">Cancel</Button>
                     <Button
-                        onClick={handleSave}
+                        onClick={(e) => { if (cannotSave) goToDateProblem(e.currentTarget); else handleSave(); }}
                         size="sm"
-                        disabled={savingPerson}
-                        disabledReason={uploading ? 'Wait for the upload to finish' : dateProblem(date)}
+                        disabled={savingPerson || uploading}
+                        aria-disabled={cannotSave}
+                        title={uploading ? 'Wait for the upload to finish' : undefined}
                     >
                         {savingPerson ? 'Saving…' : isEdit ? 'Update' : 'Add Event'}
                     </Button>

@@ -219,23 +219,70 @@ test.describe('Touch', () => {
         await expect.poll(() => inView('Map')).toBe(true);
     });
 
-    test("a date that can't be read: Save says so", async ({ page }) => {
+    test("a date that can't be read: the field says so, and Save goes to it", async ({ page }) => {
         await fakePages(page);
+        const saved: Array<{ events?: Array<Record<string, unknown>> }> = [];
+        await page.route(url => url.pathname === `/api/people/${PERSON_ID}`, (route) => {
+            if (route.request().method() === 'PUT') saved.push(route.request().postDataJSON());
+            return route.fulfill({ json: MAIN });
+        });
         const says = page.getByText("This date can't be read", { exact: false });
-        await openEvent(page);
-        const date = dialog(page).getByPlaceholder('e.g. 15 Jun 1920 or 1920 or abt 1920');
-        await date.fill('sometime 19');
-        await still(page);
-        await button(dialog(page), 'Update').tap({ force: true });
-        await expect(says).toBeVisible();
-        await expect(dialog(page)).toBeVisible();
+        // Sideways, where there is little room and a message at the bottom covered the button
+        for (const size of [PHONE, { width: 844, height: 390 }]) {
+            await page.setViewportSize(size);
+            await openEvent(page);
+            await expect(says).toHaveCount(0);
+            const range = dialog(page).getByLabel('Date range');
+            await range.setChecked(true);
+            const start = dialog(page).getByPlaceholder('e.g. 15 Jun 1920 or 1920 or abt 1920');
+            const end = dialog(page).getByPlaceholder('e.g. 1925 or 15 Jun 1925');
+            await start.fill('1920');
+            await end.fill('1925');
+            for (const field of [start, end]) {
+                await field.fill('sometime 19');
+                await expect(says).toHaveCount(1);
+                await page.getByPlaceholder('Notes', { exact: false }).or(dialog(page).locator('textarea')).last().focus();
+                await still(page);
+                await button(dialog(page), 'Update').tap({ force: true });
+                await expect(field).toBeFocused();
+                await expect(field).toBeInViewport();
+                await expect(field).toHaveAccessibleDescription(/can't be read/);
+                expect(saved).toEqual([]);
+                await field.fill('1925');
+                await expect(says).toHaveCount(0);
+            }
+            // At once: nothing lies over it
+            await button(dialog(page), 'Update').tap({ timeout: 1000 });
+            await expect.poll(() => saved.length).toBe(1);
+            await expect(dialog(page)).toHaveCount(0);
+            saved.length = 0;
+        }
         await page.goto('/assets');
         await openTile(page, PHOTO, 'View details');
-        await page.getByTestId('lightbox-details').getByRole('button').filter({ has: page.locator('.lucide-pencil') }).nth(1).tap();
-        await page.getByPlaceholder('e.g. Jun 1950').fill('sometime 19');
-        await still(page);
-        await button(page.getByTestId('lightbox-details'), 'Save').tap({ force: true });
+        const details = page.getByTestId('lightbox-details');
+        await details.getByRole('button').filter({ has: page.locator('.lucide-pencil') }).nth(1).tap();
+        const date = page.getByPlaceholder('e.g. Jun 1950');
+        await date.fill('sometime 19');
         await expect(says).toBeVisible();
+        await button(details, 'Save').tap({ force: true });
+        await expect(date).toBeFocused();
+    });
+
+    test('a tap that closes a menu switches no tab, and the next one does', async ({ page }) => {
+        await fakePages(page);
+        await gotoPerson(page, 'Media');
+        // Not by role: the page is hidden from assistive technology while the menu is open
+        const timeline = page.locator('[role=tab]', { hasText: 'Timeline' });
+        for (const ms of [0, 60, 200]) {
+            await button(page, `Actions for ${OTHER_PHOTO}`).tap();
+            await expect(page.getByRole('menu')).toBeVisible();
+            await press(page, timeline, ms, { scroll: false });
+            await expect(page.getByRole('menu')).toHaveCount(0);
+            await page.waitForTimeout(300);
+            await expect(page.getByRole('tab', { name: 'Media' }), `${ms} ms`).toHaveAttribute('aria-selected', 'true');
+        }
+        await press(page, timeline, 0);
+        await expect(timeline).toHaveAttribute('aria-selected', 'true');
     });
 
     test("the map drawer's person is in line with the icon", async ({ page }) => {
@@ -317,9 +364,9 @@ test.describe('Touch', () => {
     });
 
     /** Real touches, as `Locator.tap()` is one too short to notice what a longer one does. */
-    async function press(page: Page, target: Locator, ms: number) {
+    async function press(page: Page, target: Locator, ms: number, { scroll = true } = {}) {
         const cdp: CDPSession = await page.context().newCDPSession(page);
-        await target.scrollIntoViewIfNeeded();
+        if (scroll) await target.scrollIntoViewIfNeeded();
         const b = (await target.boundingBox())!;
         const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });

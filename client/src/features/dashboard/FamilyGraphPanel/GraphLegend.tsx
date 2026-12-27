@@ -9,9 +9,9 @@ function LegendRow({ color, label }: { color: string; label: string }) {
     );
 }
 
-export function GraphLegend({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function GraphLegend({ open, onOpenChange, raised }: { open: boolean; onOpenChange: (open: boolean) => void; raised?: boolean }) {
     return (
-        <ChartLegend title="Legend" open={open} onOpenChange={onOpenChange}>
+        <ChartLegend title="Legend" open={open} onOpenChange={onOpenChange} raised={raised}>
             <LegendRow color="#60a5fa" label="Male" />
             <LegendRow color="#f472b6" label="Female" />
             <LegendRow color="#94a3b8" label="Unknown / Other" />

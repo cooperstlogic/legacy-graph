@@ -267,3 +267,32 @@
     height: auto;
   }
 }
+
+/* ── A photo's caption button and a task's checkbox on a touch screen ─────────── */
+
+@media (hover: none) or (any-pointer: coarse) {
+  .milkdown-crepe-wrapper .milkdown .milkdown-image-block .image-wrapper .operation {
+    opacity: 1;
+  }
+}
+
+@media (pointer: coarse) {
+  .milkdown-crepe-wrapper .milkdown .milkdown-image-block .image-wrapper .operation > .operation-item,
+  .milkdown-crepe-wrapper .milkdown .milkdown-image-block .image-edit :is(.uploader, .confirm) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .milkdown-crepe-wrapper .milkdown .milkdown-list-item-block li .label-wrapper:has(.checked, .unchecked) {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* The first line of text stays level with its checkbox */
+  .milkdown-crepe-wrapper .milkdown .milkdown-list-item-block li:has(> .label-wrapper :is(.checked, .unchecked)) > .children {
+    padding-top: 6px;
+  }
+}
