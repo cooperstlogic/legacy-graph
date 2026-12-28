@@ -33,6 +33,8 @@ export function useSuggestions<T>({ open, text, items, results, onPick, onClose 
     onClose: () => void;
 }): Suggestions<T> {
     const [active, setActive] = useState<{ text: string; results: unknown; index: number }>({ text, results, index: -1 });
+    // Forgotten, not only ignored: deleting what was typed since doesn't choose it again
+    if (active.text !== text || active.results !== results) setActive({ text, results, index: -1 });
     const activeIndex = open && active.text === text && active.results === results && active.index < items.length ? active.index : -1;
     const setActiveIndex = (index: number) => setActive({ text, results, index });
     const close = () => { setActiveIndex(-1); onClose(); };

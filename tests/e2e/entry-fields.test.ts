@@ -195,6 +195,26 @@ test('typing on after a suggestion was highlighted keeps what is typed', async (
     await expect(person).toHaveValue('Found');
 });
 
+test('a suggestion is not highlighted again once what was typed on is deleted', async ({ page }) => {
+    await fakeApi(page);
+    await placesApi(page);
+    await page.setViewportSize(DESKTOP);
+    await editStory(page);
+    const place = storyPlace(page);
+    const first = list(page).getByRole('button').first();
+    await place.fill('');
+    await place.fill('Millb');
+    await expect(first).toBeVisible();
+    await place.press('ArrowDown');
+    await expect(first).toHaveClass(/(^| )bg-accent/);
+    await place.press('r');
+    await place.press('Backspace');
+    await expect(first).toBeVisible();
+    await expect(first).not.toHaveClass(/(^| )bg-accent/);
+    await place.press('Enter');
+    await expect(place).toHaveValue('Millb');
+});
+
 test('lines pasted into the middle of a title or place leave the cursor after them', async ({ page }) => {
     await fakeApi(page);
     await page.setViewportSize(PHONE);
