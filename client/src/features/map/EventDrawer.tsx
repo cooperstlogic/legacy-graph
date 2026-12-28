@@ -4,6 +4,7 @@ import { X, MapPin, Calendar, User, ChevronLeft } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { useFocalStore } from '@/shared/store/focalStore';
 import { TYPE_COLORS, type EventType } from './eventTypes';
+import { mapEventKey } from './mapEventKey';
 import type { MapEvent } from './types';
 
 interface Props {
@@ -155,7 +156,7 @@ export function EventDrawer({ events, active, onSelect, onBack, onClose }: Props
                         </div>
                         <ul className="p-2">
                             {events.map((evt) => (
-                                <li key={evt.id}>
+                                <li key={mapEventKey(evt)}>
                                     <button
                                         type="button"
                                         onClick={() => onSelect(evt)}

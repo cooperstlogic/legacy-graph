@@ -42,7 +42,7 @@ export async function searchRoutes(server: FastifyInstance) {
             const view = isGuest(request) ? guestPrivacyView(graphEngine) : null;
             const results = await graphEngine.searchService.search(q, {
                 limit, offset,
-                ...(view && { exclude: { people: view.people, stories: hiddenStoryNodes(view) } }),
+                ...(view && { exclude: { people: view.people, stories: hiddenStoryNodes(view), couplePlacesOf: view.withPrivatePartner } }),
             });
             const files = (list: string[] | undefined) => (view ? visibleFiles(list, view) : list ?? []);
 

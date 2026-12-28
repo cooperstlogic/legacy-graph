@@ -372,28 +372,31 @@ export async function peopleRoutes(server: FastifyInstance) {
         // Remove the YAML file and stage the deletion in git (in one step: refused, before
         // anything is removed, if a full restore ran since this request started)
         const relativePath = path.join('people', `${id}.yaml`);
-        try {
-            await txManager.deleteFile(relativePath, id);
-        } catch (error: unknown) {
-            if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
-            throw error;
-        }
+        // Under the person's lock: a save under way, of a partner's too, would write the file again
+        return editCoordinator.runExclusive(personKey(id), async () => {
+            try {
+                await txManager.deleteFile(relativePath, id);
+            } catch (error: unknown) {
+                if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
+                throw error;
+            }
 
-        // Remove person's assets directory if it exists
-        try {
-            await fs.rm(personAssetsDir, { recursive: true, force: true });
-        } catch {
-            // May not exist
-        }
+            // Remove person's assets directory if it exists
+            try {
+                await fs.rm(personAssetsDir, { recursive: true, force: true });
+            } catch {
+                // May not exist
+            }
 
-        // Remove from graph (drops edges + search index)
-        if (graph.hasNode(id)) {
-            dropPersonNode(graph, id);
-            graphEngine.searchService.removePerson(id);
-            graphEngine.emit('graph-updated');
-        }
+            // Remove from graph (drops edges + search index)
+            if (graph.hasNode(id)) {
+                dropPersonNode(graph, id);
+                graphEngine.searchService.removePerson(id);
+                graphEngine.emit('graph-updated');
+            }
 
-        return { ok: true };
+            return { ok: true };
+        });
     });
 
     server.put<{

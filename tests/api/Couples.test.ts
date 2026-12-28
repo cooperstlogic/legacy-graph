@@ -242,4 +242,131 @@ describe('couple events', () => {
         expect(results.map(r => r.status)).toEqual(Array(6).fill(200));
         expectSame(a, b);
     });
+
+    describe('copies that differed', () => {
+        it('an edit changes only what it set: each keeps its own date, place and status, and gaps are filled', async () => {
+            const [a, b] = await couple();
+            await handEdit(a, [marriage(b, { id: 'm', location: { name: 'Millbrook' } })]);
+            await handEdit(b, [marriage(a, { id: 'm', date: '5 May 1900', sort_date: '1900-05-05', status: 'divorced', location: { name: 'Ashford' }, site_name: 'Chapel' })]);
+            const [mine] = (await get(a)).events;
+            expect((await put(a, { events: [{ ...mine, description: 'A note' }] })).status).toBe(200);
+            expect(file(a).events[0]).toMatchObject({ date: '1900', status: 'married', location: { name: 'Millbrook' }, site_name: 'Chapel', description: 'A note' });
+            expect(file(b).events[0]).toMatchObject({ date: '5 May 1900', sort_date: '1900-05-05', status: 'divorced', location: { name: 'Ashford' }, site_name: 'Chapel', description: 'A note' });
+            for (const id of [a, b]) expect((await get(id))._computed.allSpouses).toMatchObject([{ status: 'divorced' }]);
+        });
+
+        it('the start and end of a range stay together', async () => {
+            const [a, b] = await couple();
+            await handEdit(a, [marriage(b, { id: 'm', date: '1920', sort_date: '1920-01-01' })]);
+            await handEdit(b, [marriage(a, { id: 'm', end_date: '1905', sort_end_date: '1905-01-01' })]);
+            const [mine] = (await get(a)).events;
+            expect((await put(a, { events: [{ ...mine, description: 'A note' }] })).status).toBe(200);
+            expect(file(a).events[0].sort_end_date).toBeUndefined();
+            expect(file(b).events[0]).toMatchObject({ sort_date: '1900-01-01', sort_end_date: '1905-01-01', description: 'A note' });
+            // A change of the dates sets all of them on both
+            await put(a, { events: [{ ...file(a).events[0], date: '1921', sort_date: '1921-01-01' }] });
+            expect(expectSame(a, b).sort_end_date).toBeUndefined();
+        });
+
+        it('marriages of different years are different marriages', async () => {
+            const [a, b] = await couple();
+            await handEdit(a, [marriage(b, { id: 'first' })]);
+            await handEdit(b, [marriage(a, { id: 'second', date: '1920', sort_date: '1920-01-01', description: 'Again' })]);
+            const theirs = file(b).events;
+            const [mine] = (await get(a)).events;
+            await put(a, { events: [{ ...mine, description: 'A note' }] });
+            expect(file(b).events).toEqual(theirs);
+            await put(a, { events: [] });
+            expect(file(b).events).toEqual(theirs);
+            // Correcting the year makes them the same marriage
+            await handEdit(a, [marriage(b, { id: 'first' })]);
+            await put(a, { events: [{ ...(await get(a)).events[0], date: '1920', sort_date: '1920-01-01' }] });
+            expect(expectSame(a, b).description).toBe('Again');
+        });
+    });
+
+    it('restoring one person leaves the marriage their partner had at that time', async () => {
+        const [a, b] = await couple();
+        await handEdit(b, [marriage(a, { id: 'his', description: 'His note' })]);
+        await put(b, { tags: ['saved'] });
+        const ref = (await call('POST', '/api/system/commit', {})).body.hash;
+        expect(file(a).events).toEqual([]);
+        await put(b, { events: [{ ...file(b).events[0], site_name: 'Chapel' }] });
+        expectSame(a, b);
+        expect((await call('POST', '/api/system/restore', { scope: 'person', personId: a, ref, confirm: true })).status).toBe(200);
+        expect(file(a).events).toEqual([]);
+        expect(file(b).events).toMatchObject([{ id: 'his', description: 'His note' }]);
+    });
+
+    describe('the partner\'s file on disk', () => {
+        const editFile = async (id: string, change: object) => {
+            const { dumpYaml } = await import('../../src/core/yaml');
+            const filePath = path.join(dir, 'people', `${id}.yaml`);
+            const text = dumpYaml({ ...file(id), ...change });
+            fs.writeFileSync(filePath, text);
+            return text;
+        };
+
+        it('a hand edit made just before the save is kept', async () => {
+            const [a, b] = await couple();
+            await editFile(b, { tags: ['by hand'] });
+            expect((await put(a, { events: [marriage(b)] })).status).toBe(200);
+            expect(file(b)).toMatchObject({ tags: ['by hand'], events: [{ type: 'marriage' }] });
+            expect((await get(b)).tags).toEqual(['by hand']);
+        });
+
+        it('a file with an invalid value is not overwritten', async () => {
+            const [a, b] = await couple();
+            const text = await editFile(b, { sex: 'female', tags: ['by hand'] });
+            expect(await put(a, { events: [marriage(b)] })).toMatchObject({ status: 409, body: { code: 'PERSON_FILE_UNREADABLE' } });
+            expect(fs.readFileSync(path.join(dir, 'people', `${b}.yaml`), 'utf8')).toBe(text);
+            expect(file(a).events).toEqual([]);
+        });
+
+        it.each(['partner', 'person'])('a write of the %s that stops partway is undone', async (which) => {
+            const [a, b] = await couple();
+            const before = [file(a), file(b)];
+            const target = which === 'partner' ? b : a;
+            const { txManager } = (server as AppInstance).appServices;
+            const write = txManager.writeFile.bind(txManager);
+            let failed = false;
+            const spy = vi.spyOn(txManager, 'writeFile').mockImplementation(async (...args) => {
+                if (failed || !args[0].includes(target)) return write(...args);
+                failed = true;
+                fs.writeFileSync(path.join(dir, args[0]), '');
+                throw new Error('disk full');
+            });
+            const result = await put(a, { events: [marriage(b)] });
+            spy.mockRestore();
+            expect(result.status).toBeGreaterThanOrEqual(400);
+            expect([file(a), file(b)]).toEqual(before);
+        });
+
+        it('a partner deleted during the save stays deleted', async () => {
+            const [a, b] = await couple();
+            const { txManager } = (server as AppInstance).appServices;
+            const write = txManager.writeFile.bind(txManager);
+            let deletion: Promise<unknown> | undefined;
+            const spy = vi.spyOn(txManager, 'writeFile').mockImplementation(async (...args) => {
+                if (!deletion && args[0].includes(b)) {
+                    deletion = call('DELETE', `/api/people/${b}`);
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                }
+                return write(...args);
+            });
+            await put(a, { events: [marriage(b)] });
+            await deletion;
+            spy.mockRestore();
+            expect(fs.existsSync(path.join(dir, 'people', `${b}.yaml`))).toBe(false);
+            expect((await call('GET', `/api/people/${b}`)).status).toBe(404);
+        });
+    });
+
+    it('an event whose partner is gone can still be changed', async () => {
+        const [a, b] = await couple();
+        await put(a, { events: [marriage(b)] });
+        await call('DELETE', `/api/people/${b}`);
+        const [event] = (await get(a)).events;
+        expect((await put(a, { events: [{ ...event, date: '1901', sort_date: '1901-01-01' }] })).status).toBe(200);
+    });
 });

@@ -97,5 +97,32 @@ test.describe('Map View', () => {
 
             await expect(page.getByText('Pinclick Testperson')).toBeVisible({ timeout: 5_000 });
         });
+
+        test('the pin of a marriage lists both partners, and a link opens the one picked', async ({ page, request }) => {
+            const API = 'http://localhost:3000/api/people';
+            const NUUK: [number, number] = [-51.7214, 64.1835];
+            const create = async (first: string, events: object[] = []) => (await (await request.post(API, {
+                data: { names: [{ first, last: 'Mapwed', primary: true }], sex: 'U', events },
+            })).json()).id as string;
+            const one = await create('Una');
+            const two = await create('Vic', [{
+                type: 'marriage', partner_id: one, date: '1850', sort_date: '1850-01-01',
+                location: { name: 'Nuuk, Greenland', lat: NUUK[1], lng: NUUK[0] },
+            }]);
+            try {
+                await page.goto('/map?t=1840&t_end=1860');
+                const pin = await jumpAndProject(page, NUUK, 6);
+                await page.mouse.click(pin.x, pin.y);
+                await expect(page.getByText('2 events at Nuuk, Greenland')).toBeVisible();
+                await expect(page.getByRole('button', { name: /Una Mapwed/ })).toBeVisible();
+                await page.getByRole('button', { name: /Vic Mapwed/ }).click();
+                await expect(page).toHaveURL(new RegExp(two));
+                await page.reload();
+                await expect(page.getByRole('link', { name: /Vic Mapwed/ })).toBeVisible();
+                await expect(page.getByText('Una Mapwed')).toHaveCount(0);
+            } finally {
+                for (const id of [one, two]) await request.delete(`${API}/${id}`);
+            }
+        });
     });
 });

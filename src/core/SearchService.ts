@@ -5,6 +5,7 @@ import { Person, SlimPerson } from '../schemas/PersonSchema';
 import { Story } from './StoryLoader';
 import { CACHE_SPEC_VERSION } from './GraphCache';
 import { stripMentions } from './mentions';
+import { isCoupleEvent } from './coupleEvents';
 import { formatPlaceDisplay } from '../schemas/PlaceSchema';
 
 export interface SearchResult {
@@ -20,8 +21,11 @@ export interface PlaceResult {
 }
 
 export interface PaginationOptions {
-    /** Left out before paging (a guest's view, §6.14): person ids, and story ids as indexed (`<id>.md`). */
-    exclude?: { people?: ReadonlySet<string>; stories?: ReadonlySet<string> };
+    /**
+     * Left out before paging (a guest's view, §6.14): person ids, story ids as indexed
+     * (`<id>.md`), and people whose places of marriages and divorces are not searched.
+     */
+    exclude?: { people?: ReadonlySet<string>; stories?: ReadonlySet<string>; couplePlacesOf?: ReadonlySet<string> };
     limit?: number;  // Default: 50, max: 200
     offset?: number; // Default: 0
 }
@@ -43,6 +47,8 @@ interface PersonIndexDoc {
     names: any[];
     bio: string;
     locations: string;
+    /** Places of marriages and divorces, apart because some are kept from guests (§6.14). */
+    couplePlaces: string;
     [key: string]: any;
 }
 
@@ -58,6 +64,8 @@ export class SearchService {
     private personIndex: Document<PersonIndexDoc, true>;
     private storyIndex: Document<StoryIndexDoc, true>;
     private placeMap: Map<string, Set<string>> = new Map(); // location -> set of personIds
+    /** Person → the places only their marriages and divorces have. */
+    private couplePlaceMap: Map<string, Set<string>> = new Map();
 
     private persistencePath: string | null = null;
     private persistTimeout: NodeJS.Timeout | null = null;
@@ -76,7 +84,8 @@ export class SearchService {
                     "names:last",
                     "names:nickname",
                     "bio",
-                    "locations"
+                    "locations",
+                    "couplePlaces"
                 ],
                 store: true
             },
@@ -100,7 +109,7 @@ export class SearchService {
         this.personIndex = new Document({
             document: {
                 id: "id",
-                index: ["fullName", "names:first", "names:last", "names:nickname", "bio", "locations"],
+                index: ["fullName", "names:first", "names:last", "names:nickname", "bio", "locations", "couplePlaces"],
                 store: true
             },
             tokenize: "forward"
@@ -122,6 +131,7 @@ export class SearchService {
     public async rebuild(graph: Graph): Promise<void> {
         this.resetIndices();
         this.placeMap.clear();
+        this.couplePlaceMap.clear();
 
         graph.forEachNode((node, attributes) => {
             if (attributes.type === 'person') {
@@ -198,7 +208,7 @@ export class SearchService {
         try { this.personIndex.remove(p.id); } catch { /* might not exist */ }
 
         // Flatten locations for full-text search
-        const locations = p.events
+        const placesOf = (events: SlimPerson['events']) => events
             .map(e => [e.location?.name, e.site_name].filter(Boolean).join(' '))
             .filter(Boolean)
             .join(" ");
@@ -218,7 +228,8 @@ export class SearchService {
             fullName,
             names: p.names,
             bio: bioText,
-            locations: locations
+            locations: placesOf(p.events.filter(e => !isCoupleEvent(e))),
+            couplePlaces: placesOf(p.events.filter(isCoupleEvent))
         });
 
         // Update place map
@@ -294,6 +305,7 @@ export class SearchService {
             const wordMap = new Map<string, SearchResult>();
             wordResults.forEach(fieldResult => {
                 fieldResult.result.forEach((item: any) => {
+                    if (fieldResult.field === 'couplePlaces' && options?.exclude?.couplePlacesOf?.has(item.id)) return;
                     if (!wordMap.has(item.id)) {
                         const rawNames = item.doc.names;
                         const primary = rawNames.find((n: any) => n.primary) || rawNames[0];
@@ -359,8 +371,9 @@ export class SearchService {
         const lowerQuery = query.toLowerCase();
         for (const [location, personIds] of this.placeMap) {
             if (location.toLowerCase().includes(lowerQuery)) {
-                const count = excludedPeople
-                    ? [...personIds].filter(id => !excludedPeople.has(id)).length
+                const count = options?.exclude
+                    ? [...personIds].filter(id => !excludedPeople?.has(id)
+                        && !(options.exclude?.couplePlacesOf?.has(id) && this.couplePlaceMap.get(id)?.has(location))).length
                     : personIds.size;
                 if (count > 0) allPlaces.push({ location, count });
             }
@@ -422,12 +435,17 @@ export class SearchService {
                 this.placeMap.get(locName)!.add(p.id);
             }
         });
+        const names = (events: Person['events']) => events.flatMap(e => e.location?.name || []);
+        const elsewhere = new Set(names(p.events.filter(e => !isCoupleEvent(e))));
+        const coupleOnly = names(p.events.filter(isCoupleEvent)).filter(name => !elsewhere.has(name));
+        if (coupleOnly.length > 0) this.couplePlaceMap.set(p.id, new Set(coupleOnly));
     }
 
     /**
      * Remove a person's entries from the place map.
      */
     private removePersonPlaces(personId: string): void {
+        this.couplePlaceMap.delete(personId);
         const toDelete: string[] = [];
         for (const [location, personIds] of this.placeMap) {
             personIds.delete(personId);
@@ -468,7 +486,8 @@ export class SearchService {
             storyIds: Array.from(this.trackedStoryIds),
             personIndex: personExport,
             storyIndex: storyExport,
-            placeMap: placeMapSerialized
+            placeMap: placeMapSerialized,
+            couplePlaces: [...this.couplePlaceMap].map(([id, places]) => [id, [...places]])
         };
 
         const dir = filePath.substring(0, filePath.lastIndexOf('/'));
@@ -506,6 +525,8 @@ export class SearchService {
                     this.placeMap.set(loc, new Set(ids));
                 }
             }
+
+            this.couplePlaceMap = new Map((data.couplePlaces ?? []).map(([id, places]: [string, string[]]) => [id, new Set(places)]));
 
             // Restore tracked IDs
             this.trackedPersonIds = new Set(data.personIds || []);

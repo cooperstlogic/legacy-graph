@@ -10,6 +10,7 @@ import type Graph from 'graphology';
 import type { SlimPerson } from '../schemas/PersonSchema';
 import { inlineAssetNames } from './assetRefs';
 import { replaceMentions } from './mentions';
+import { isCoupleEvent } from './coupleEvents';
 
 export const PRIVATE_PERSON_ID = 'N_private';
 export const PRIVATE_PERSON_NAME = 'Private Individual';
@@ -34,6 +35,8 @@ export interface PrivacyView {
     stories: Set<string>;
     /** Asset file names linked to a private person or private story. */
     files: Set<string>;
+    /** Ids of public people with a marriage or divorce whose partner is private. */
+    withPrivatePartner: Set<string>;
 }
 
 function addAll(target: Set<string>, values: unknown): void {
@@ -42,7 +45,7 @@ function addAll(target: Set<string>, values: unknown): void {
 }
 
 export function privacyView(graph: Graph): PrivacyView {
-    const view: PrivacyView = { people: new Set(), stories: new Set(), files: new Set() };
+    const view: PrivacyView = { people: new Set(), stories: new Set(), files: new Set(), withPrivatePartner: new Set() };
     graph.forEachNode((nodeId, attrs) => {
         if (attrs.type === 'person') {
             const person = attrs.data as SlimPerson;
@@ -58,7 +61,19 @@ export function privacyView(graph: Graph): PrivacyView {
             addAll(view.files, inlineAssetNames(data.content ?? ''));
         }
     });
+    graph.forEachNode((nodeId, attrs) => {
+        if (attrs.type !== 'person' || view.people.has(nodeId)) return;
+        if ((attrs.data as SlimPerson).events?.some(e => hidesDetails(e, view))) view.withPrivatePartner.add(nodeId);
+    });
     return view;
+}
+
+/**
+ * Whether guests see only the type and dates of an event: a marriage or divorce is kept the
+ * same on both partners (§5.5), so what it says may come from the private one's page.
+ */
+export function hidesDetails(event: SlimPerson['events'][number], view: Pick<PrivacyView, 'people'>): boolean {
+    return isCoupleEvent(event) && view.people.has(event.partner_id);
 }
 
 /** The graph engine as `guestPrivacyView` needs it. */
@@ -117,6 +132,10 @@ type EventLike = { partner_id?: string; household_id?: string; assets?: string[]
 /** An event as a guest sees it. */
 export function redactEvent<E extends EventLike>(event: E, view: PrivacyView): E {
     const out: EventLike = { ...event };
+    if (hidesDetails(event as unknown as SlimPerson['events'][number], view)) {
+        for (const field of ['description', 'location', 'site_name']) delete out[field];
+        out.assets = [];
+    }
     if (typeof out.partner_id === 'string') out.partner_id = redactId(out.partner_id, view);
     if (typeof out.household_id === 'string') out.household_id = redactId(out.household_id, view);
     if (Array.isArray(out.assets)) out.assets = visibleFiles(out.assets, view);

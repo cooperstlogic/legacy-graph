@@ -14,12 +14,13 @@ import {
 import { loadYaml } from '../../core/yaml';
 import { isGuest, guestPrivacyView, visibleFiles } from '../../core/privacy';
 import { safeChildPath } from '../../core/safePath';
-import { PersonSchema, toSlimPerson } from '../../schemas/PersonSchema';
+import { PersonSchema, toSlimPerson, type SlimPerson } from '../../schemas/PersonSchema';
 import {
     loadFullPerson, personDisplayName, personFilePath, personKey, requestUsername, setVersionHeaders,
 } from '../versioning';
 import { withPersonLock } from '../personWrites';
 import { dropPersonNode, type Spouse } from '../../core/GraphLogic';
+import { canBeSame, isCoupleEvent, type CoupleEvent } from '../../core/coupleEvents';
 import { dropImpossibleParents } from '../../core/personLinks';
 
 /** Longest custom commit message accepted by `POST /api/system/commit`. */
@@ -266,7 +267,24 @@ export async function systemRoutes(server: FastifyInstance) {
             });
         }
 
-        // Marriages and divorces go back on the partners' pages too (§5.5 Couple events)
+        // Marriages and divorces change on the partners' pages too (§5.5 Couple events), but what a
+        // partner's own file had at that commit is not theirs to lose
+        const partnersThen = new Map<string, CoupleEvent[]>();
+        const now = graph.hasNode(id) ? (graph.getNodeAttribute(id, 'data') as SlimPerson).events : [];
+        for (const partnerId of new Set(now.filter(isCoupleEvent).map(e => e.partner_id))) {
+            if (!graph.hasNode(partnerId)) continue;
+            const oid = await resolveBlobAtCommit(dataDir, commitOid, personFilePath(graphEngine, dataDir, partnerId));
+            if (!oid) continue;
+            const file = await git.readBlob({ fs: nodeFs, dir: dataDir, oid });
+            let partner: ReturnType<typeof PersonSchema.safeParse> | undefined;
+            try {
+                partner = PersonSchema.safeParse(loadYaml(Buffer.from(file.blob).toString('utf8')));
+            } catch { /* not YAML at that commit */ }
+            if (partner?.success) partnersThen.set(partnerId, partner.data.events.filter(isCoupleEvent).filter(e => e.partner_id === id));
+        }
+        const hadThen = (partnerId: string, copy: CoupleEvent) =>
+            (partnersThen.get(partnerId) ?? []).some(e => e.type === copy.type && (e.id === copy.id || canBeSame(e, copy)));
+
         const restored = await withPersonLock(services, id, async (write) => {
             const loaded = graph.hasNode(id) ? await loadFullPerson(graphEngine, dataDir, id) : null;
             const added = !loaded;
@@ -281,7 +299,7 @@ export async function systemRoutes(server: FastifyInstance) {
                     kind: 'update_person',
                     subject: `${personDisplayName(person)} (restored from ${shortHash})`,
                     target: id,
-                });
+                }, hadThen);
                 return { version, previous: loaded?.version ?? null };
             } catch (err) {
                 if (added && graph.hasNode(id)) {
