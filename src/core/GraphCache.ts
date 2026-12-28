@@ -5,7 +5,7 @@ import { SlimPerson, PersonEntry } from '../schemas/PersonSchema';
 
 // Bump whenever what the caches hold changes, so older caches are rebuilt rather than trusted:
 // 5.1 — slim people keep `private` (§6.14), and search indexes no mention ids.
-export const CACHE_SPEC_VERSION = '5.1';
+export const CACHE_SPEC_VERSION = '5.2';
 
 export interface CacheEntry {
     data: SlimPerson;

@@ -7,7 +7,7 @@ import { SmartDateInput, dateProblem, goToDateProblem, parseToISO } from '@/shar
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
 import type { PersonChipData } from '@/features/assets/components/AssetSearchBar';
 import { AssetLightbox } from '@/features/assets/components/AssetLightbox';
-import { PersonSearchCombobox } from '@/shared/components/PersonSearchCombobox';
+import { PartnerField } from './PartnerField';
 import { PlaceSearchCombobox } from '@/shared/components/PlaceSearchCombobox';
 import {
     Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter,
@@ -16,7 +16,7 @@ import { Button } from '@/shared/ui/button';
 import { useDropdown } from '@/shared/lib/scrollReveal';
 import { Input } from '@/shared/ui/input';
 import {
-    Sunrise, Sunset, Heart, MapPin, GraduationCap, Briefcase, Church, Ship,
+    Sunrise, Sunset, Heart, HeartCrack, MapPin, GraduationCap, Briefcase, Church, Ship,
     ScrollText, Users, FileText, Calendar, Leaf, ChevronDown, Check,
     Link2, Trash2, Upload, X,
 } from 'lucide-react';
@@ -33,7 +33,7 @@ const EVENT_META = {
     birth:            { icon: Sunrise,       label: 'Birth' },
     death:            { icon: Sunset,        label: 'Death' },
     marriage:         { icon: Heart,         label: 'Marriage' },
-    divorce:          { icon: Heart,         label: 'Divorce' },
+    divorce:          { icon: HeartCrack,    label: 'Divorce' },
     engagement:       { icon: Heart,         label: 'Engagement' },
     residence:        { icon: MapPin,        label: 'Residence' },
     census:           { icon: FileText,      label: 'Census' },
@@ -67,6 +67,8 @@ interface EventEditorDialogProps {
     existingEventIndex?: number;
     currentEvents: Array<Record<string, unknown>>;
     initialEventType?: EventType;
+    /** Whom a new divorce is from, unless the user picks someone else. */
+    currentSpouseId?: string;
 }
 
 // ── Event Type Selector ──────────────────────────────────────────────────────
@@ -161,6 +163,7 @@ export function EventEditorDialog({
     existingEventIndex,
     currentEvents,
     initialEventType,
+    currentSpouseId,
 }: EventEditorDialogProps) {
     const isEdit = existingEventIndex !== undefined && existingEvent !== undefined;
 
@@ -393,7 +396,10 @@ export function EventEditorDialog({
 
                 <DialogBody className="space-y-4">
                     {/* Event type selector */}
-                    <EventTypeSelector value={eventType} onChange={setEventType} />
+                    <EventTypeSelector value={eventType} onChange={(type) => {
+                        setEventType(type);
+                        if (type === 'divorce' && !partnerId && currentSpouseId) setPartnerId(currentSpouseId);
+                    }} />
 
                     {/* Date */}
                     <div className="space-y-1">
@@ -467,16 +473,13 @@ export function EventEditorDialog({
 
                     {/* Type-specific fields */}
                     {(eventType === 'marriage' || eventType === 'divorce' || eventType === 'engagement') && (
-                        <div className="space-y-1">
-                            <label className="text-xs font-medium">
-                                Partner <span className="text-destructive">*</span>
-                            </label>
-                            <PersonSearchCombobox
-                                onSelect={setPartnerId}
-                                // Without a pick the event keeps the partner it has
-                                onClear={() => setPartnerId((existingEvent?.partner_id as string) ?? '')}
-                            />
-                        </div>
+                        <PartnerField
+                            key={`${existingEventKey}:${eventType}`}
+                            personId={personId}
+                            partnerId={partnerId}
+                            onChange={setPartnerId}
+                            shared={eventType !== 'engagement'}
+                        />
                     )}
 
                     {eventType === 'marriage' && (

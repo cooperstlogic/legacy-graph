@@ -16,7 +16,8 @@ import { realpathSync } from 'fs';
 import { loadYaml, dumpYaml } from './yaml';
 import { PersonSchema, SlimPerson, toSlimPerson, PersonEntry } from '../schemas/PersonSchema';
 import { StorySchema } from '../schemas/StorySchema';
-import { computeAllRelationships, invalidateComputed } from './GraphLogic';
+import { computeAllRelationships, dropPersonNode, invalidateComputed } from './GraphLogic';
+import { dropImpossibleParents } from './personLinks';
 import { generatePersonId } from '../utils/idGenerator';
 import matter from 'gray-matter';
 import { remark } from 'remark';
@@ -541,7 +542,7 @@ export class GraphEngine extends EventEmitter {
                     // Cache miss — parse from YAML + Zod validate
                     const content = await fs.readFile(file, 'utf8');
                     const raw = loadYaml(content);
-                    const data = PersonSchema.parse(raw);
+                    const data = dropImpossibleParents(PersonSchema.parse(raw));
                     results.push({
                         data: toSlimPerson(data),
                         bio: data.scrapbook_md || '',
@@ -799,7 +800,7 @@ export class GraphEngine extends EventEmitter {
                 console.log(`[GraphEngine] Auto-ID: assigned ${newId} and renamed to ${newFilename}`);
             }
 
-            const newPerson = PersonSchema.parse(raw);
+            const newPerson = dropImpossibleParents(PersonSchema.parse(raw));
             const slim = toSlimPerson(newPerson);
 
             // Handle ID changes (rare): treat as remove old + add new
@@ -936,7 +937,7 @@ export class GraphEngine extends EventEmitter {
 
     private removeNode(id: string) {
         if (this.graph.hasNode(id)) {
-            this.graph.dropNode(id);
+            dropPersonNode(this.graph, id);
             this.searchService.removePerson(id);
             this.emit('graph-updated');
         }

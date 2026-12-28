@@ -60,6 +60,7 @@ import { useFocalStore } from '@/shared/store/focalStore';
 import { showPersonOnMap } from '@/features/map/showPersonOnMap';
 import { NotebookPane } from './components/NotebookPane';
 import { RelationshipSection } from './components/RelationshipSection';
+import { SpouseSection } from './components/SpouseSection';
 
 const SEX_OPTIONS = ['M', 'F', 'I', 'U'] as const;
 const SEX_LABELS: Record<string, string> = { M: 'Male', F: 'Female', I: 'Intersex', U: 'Unknown' };
@@ -214,11 +215,11 @@ export function PersonDetailPage({ id }: { id: string }) {
     const primaryPhoto = primaryImageAsset(allAssets);
 
     const parentIds = person.relationships?.parents ?? [];
-    const spouseIds = computed.allSpouses?.map((s) => s.id) ?? [];
+    const spouses = computed.allSpouses ?? [];
     const childIds = computed.children ?? [];
     const siblingIds = computed.siblings ?? [];
 
-    const hasRelationships = parentIds.length > 0 || spouseIds.length > 0 || childIds.length > 0 || siblingIds.length > 0;
+    const hasRelationships = parentIds.length > 0 || spouses.length > 0 || childIds.length > 0 || siblingIds.length > 0;
 
     // --- Name editing ---
     const startEditName = () => {
@@ -532,6 +533,7 @@ export function PersonDetailPage({ id }: { id: string }) {
             existingEvent={existingEvent}
             existingEventIndex={editingEventIndex}
             currentEvents={events}
+            currentSpouseId={computed.currentSpouse?.id}
             initialEventType={eventInitialType as Parameters<typeof EventEditorDialog>[0]['initialEventType']}
         />
         <RelationshipEditorDialog
@@ -540,7 +542,7 @@ export function PersonDetailPage({ id }: { id: string }) {
             personId={id}
             currentParents={person.relationships?.parents ?? []}
             currentChildIds={childIds}
-            allSpouses={computed.allSpouses ?? []}
+            allSpouses={spouses}
             currentEvents={events}
             siblings={computed.siblings ?? []}
         />
@@ -795,7 +797,7 @@ export function PersonDetailPage({ id }: { id: string }) {
                 {hasRelationships && (
                     <>
                         <RelationshipSection title="Parents" ids={parentIds.map((p) => p.id)} />
-                        <RelationshipSection title="Spouses" ids={spouseIds} />
+                        <SpouseSection spouses={spouses} />
                         <RelationshipSection title="Children" ids={childIds} />
                         <RelationshipSection title="Siblings" ids={siblingIds} />
                     </>

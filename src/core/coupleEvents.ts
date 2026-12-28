@@ -1,0 +1,133 @@
+// src/core/coupleEvents.ts — keep a marriage or divorce the same in both files (SPECIFICATION.md §5.5)
+//
+// The event is stored on both partners. Given one person's events before and after a change,
+// `syncCoupleEvents` works out what the partners' copies become. It only computes: the caller
+// loads and writes the people (`src/api/personWrites.ts`).
+import { isDeepStrictEqual } from 'util';
+import type { Person } from '../schemas/PersonSchema';
+
+type PersonEvent = Person['events'][number];
+type CoupleEvent = Extract<PersonEvent, { type: 'marriage' | 'divorce' }>;
+/** What of a person the sync reads and changes. */
+type Side = Pick<Person, 'id' | 'events' | 'assets'>;
+
+export const isCoupleEvent = (e: PersonEvent): e is CoupleEvent => e.type === 'marriage' || e.type === 'divorce';
+
+const same = (a: unknown, b: unknown) => isDeepStrictEqual(a, b);
+const sameDate = (a: CoupleEvent, b: CoupleEvent) => a.date === b.date && a.sort_date === b.sort_date;
+const undated = (e: CoupleEvent) => !e.date && !e.sort_date;
+
+/** The partners whose copies a change from `before` to `after` can touch. */
+export function partnersTouched(before: PersonEvent[], after: PersonEvent[]): string[] {
+    const was = new Map(before.map(e => [e.id, e]));
+    const is = new Map(after.map(e => [e.id, e]));
+    const changed = [...before.filter(e => !same(is.get(e.id), e)), ...after.filter(e => !same(was.get(e.id), e))];
+    return [...new Set(changed.filter(isCoupleEvent).map(e => e.partner_id))];
+}
+
+/**
+ * Which of `theirs` is the copy of each of `mine` (event id → event id): the same id, else the
+ * same type and date, else the only one of its type left on both sides. Files from before the
+ * copies were kept in step, and imports, have copies whose ids or dates differ.
+ */
+function pair(mine: CoupleEvent[], theirs: CoupleEvent[]): Map<string, string> {
+    const pairs = new Map<string, string>();
+    const free = new Set(theirs);
+    const take = (event: CoupleEvent, copy: CoupleEvent | undefined) => {
+        if (!copy) return;
+        pairs.set(event.id, copy.id);
+        free.delete(copy);
+    };
+    const unpaired = () => mine.filter(e => !pairs.has(e.id));
+    for (const e of unpaired()) take(e, [...free].find(c => c.id === e.id));
+    for (const e of unpaired()) take(e, [...free].find(c => c.type === e.type && sameDate(c, e)));
+    for (const type of ['marriage', 'divorce'] as const) {
+        const left = unpaired().filter(e => e.type === type);
+        const copies = [...free].filter(c => c.type === type);
+        if (left.length === 1 && copies.length === 1) take(left[0], copies[0]);
+    }
+    return pairs;
+}
+
+/**
+ * The event both people get: what this change set, and otherwise what either copy has. Where
+ * copies differed before, both descriptions and all files are kept; for the rest, a value on
+ * the changed person's side wins over the partner's, which fills gaps.
+ */
+function merge(old: CoupleEvent | null, next: CoupleEvent, copy: CoupleEvent): CoupleEvent {
+    const out: Record<string, unknown> = { ...next };
+    const [was, now, theirs] = [old, next, copy] as Array<Record<string, unknown> | null>;
+    // Fields that only mean something together
+    for (const group of [['date', 'sort_date'], ['end_date', 'sort_end_date'], ['location'], ['site_name']]) {
+        const changed = was !== null && group.some(f => !same(was[f], now![f]));
+        if (changed || group.some(f => now![f])) continue;
+        for (const f of group) if (theirs![f]) out[f] = theirs![f];
+    }
+    const [text, theirText] = [next.description ?? '', copy.description ?? ''];
+    if (theirText && theirText !== (old?.description ?? '') && !text.includes(theirText)) {
+        out.description = text ? `${text}\n\n${theirText}` : theirText;
+    }
+    const known = new Set([...next.assets, ...old?.assets ?? []]);
+    out.assets = [...next.assets, ...copy.assets.filter(f => !known.has(f))];
+    return out as CoupleEvent;
+}
+
+const withFiles = (assets: string[], files: string[]) => [...assets, ...files.filter(f => !assets.includes(f))];
+
+/**
+ * Apply a change of one person's events to the partners' copies. `partners` holds the current
+ * people of `partnersTouched` (a missing one is skipped). Returns the person, whose event may
+ * have gained what only the partner's copy had, and the partners that changed.
+ */
+export function syncCoupleEvents<P extends Side, Q extends Side>(
+    before: PersonEvent[], after: P, partners: ReadonlyMap<string, Q>,
+): { person: P; partners: Q[] } {
+    let person = after;
+    const changed: Q[] = [];
+
+    for (const [partnerId, original] of partners) {
+        let partner = original;
+        const naming = (events: PersonEvent[], id: string) => events.filter(isCoupleEvent).filter(e => e.partner_id === id);
+        const was = naming(before, partnerId);
+        const is = naming(person.events, partnerId);
+        const theirs = naming(original.events, person.id);
+        const pairs = pair(was, theirs);
+        const paired = new Set(pairs.values());
+        const free = theirs.filter(c => !paired.has(c.id));
+        const oldById = new Map(was.map(e => [e.id, e]));
+        const newIds = new Set(is.map(e => e.id));
+
+        const removed = new Set(was.filter(e => !newIds.has(e.id)).map(e => pairs.get(e.id)));
+        partner = { ...partner, events: partner.events.filter(e => !removed.has(e.id)) };
+
+        for (const next of is) {
+            const old = oldById.get(next.id) ?? null;
+            if (old && same(old, next)) continue;
+            let copyId = pairs.get(next.id);
+            if (!copyId) {
+                const ofType = free.filter(c => c.type === next.type);
+                // Several could be the copy of an event that was already here: leave them
+                if (old && ofType.length > 0) continue;
+                const candidates = ofType.filter(c => undated(c) || undated(next));
+                copyId = (ofType.find(c => c.id === next.id) ?? ofType.find(c => sameDate(c, next))
+                    ?? (candidates.length === 1 ? candidates[0] : undefined))?.id;
+                if (copyId) free.splice(free.findIndex(c => c.id === copyId), 1);
+            }
+            const copy = theirs.find(c => c.id === copyId);
+            const event = copy ? merge(old, next, copy) : next;
+            const theirEvent = { ...event, partner_id: person.id };
+            person = {
+                ...person,
+                events: person.events.map(e => e === next ? event : e),
+                assets: withFiles(person.assets, event.assets.filter(f => !next.assets.includes(f))),
+            };
+            partner = {
+                ...partner,
+                events: copy ? partner.events.map(e => e.id === copy.id ? theirEvent : e) : [...partner.events, theirEvent],
+                assets: withFiles(partner.assets, event.assets),
+            };
+        }
+        if (!same(partner, original)) changed.push(partner);
+    }
+    return { person, partners: changed };
+}

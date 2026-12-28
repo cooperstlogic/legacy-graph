@@ -87,7 +87,7 @@ export function RestoreDialog(props: RestoreDialogProps) {
                             <p>
                                 This is <strong>safe</strong>: a new commit will be created with this person as they were
                                 at <span className="font-mono">{target.label}</span> ({when}). Your commit history is fully
-                                preserved.
+                                preserved. Their marriages and divorces are put back on their partners&rsquo; pages too.
                             </p>
                         )}
                     </DialogDescription>

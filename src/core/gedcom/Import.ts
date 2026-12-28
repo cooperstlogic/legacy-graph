@@ -182,7 +182,8 @@ export class GedcomReader {
 
             // 2a. Marriage Event — create even when no MARR record exists (use empty date)
             const marrNode = node.children.find(c => c.tag === 'MARR');
-            if (fatherId && motherId) {
+            if (fatherId && motherId && fatherId !== motherId) {
+                const eventId = crypto.randomUUID();
                 const rawDate = marrNode ? (this.getChildValue(marrNode, 'DATE') || "") : "";
                 const place = marrNode ? (this.getChildValue(marrNode, 'PLAC') || "") : "";
                 const addr = marrNode ? (this.getChildValue(marrNode, 'ADDR') || "") : "";
@@ -192,7 +193,7 @@ export class GedcomReader {
                 const h = people.find(x => x.id === fatherId);
                 if (h) {
                     h.events.push({
-                        id: crypto.randomUUID(), type: 'marriage', ...dates,
+                        id: eventId, type: 'marriage', ...dates,
                         location: placeFromString(place), assets: [],
                         partner_id: motherId, status: 'married',
                         ...(addr ? { site_name: addr } : {})
@@ -203,7 +204,7 @@ export class GedcomReader {
                 const w = people.find(x => x.id === motherId);
                 if (w) {
                     w.events.push({
-                        id: crypto.randomUUID(), type: 'marriage', ...dates,
+                        id: eventId, type: 'marriage', ...dates,
                         location: placeFromString(place), assets: [],
                         partner_id: fatherId, status: 'married',
                         ...(addr ? { site_name: addr } : {})
@@ -213,7 +214,8 @@ export class GedcomReader {
 
             // 2a2. Divorce Event
             const divNode = node.children.find(c => c.tag === 'DIV');
-            if (divNode && fatherId && motherId) {
+            if (divNode && fatherId && motherId && fatherId !== motherId) {
+                const eventId = crypto.randomUUID();
                 const rawDate = this.getChildValue(divNode, 'DATE') || "";
                 const place = this.getChildValue(divNode, 'PLAC') || "";
                 const addr = this.getChildValue(divNode, 'ADDR') || "";
@@ -222,7 +224,7 @@ export class GedcomReader {
                 const h = people.find(x => x.id === fatherId);
                 if (h) {
                     h.events.push({
-                        id: crypto.randomUUID(), type: 'divorce', ...dates,
+                        id: eventId, type: 'divorce', ...dates,
                         location: placeFromString(place), assets: [], partner_id: motherId,
                         ...(addr ? { site_name: addr } : {})
                     });
@@ -231,7 +233,7 @@ export class GedcomReader {
                 const w = people.find(x => x.id === motherId);
                 if (w) {
                     w.events.push({
-                        id: crypto.randomUUID(), type: 'divorce', ...dates,
+                        id: eventId, type: 'divorce', ...dates,
                         location: placeFromString(place), assets: [], partner_id: fatherId,
                         ...(addr ? { site_name: addr } : {})
                     });
@@ -247,11 +249,12 @@ export class GedcomReader {
                  if (childId) {
                      const child = people.find(p => p.id === childId);
                      if (child) {
-                         if (fatherId) {
-                             child.relationships.parents.push({ id: fatherId, type: 'biological' });
-                         }
-                         if (motherId) {
-                             child.relationships.parents.push({ id: motherId, type: 'biological' });
+                         // Two FAM records can name the same parent; none can name the child itself
+                         const { parents } = child.relationships;
+                         for (const parentId of [fatherId, motherId]) {
+                             if (parentId && parentId !== childId && !parents.some(p => p.id === parentId)) {
+                                 parents.push({ id: parentId, type: 'biological' });
+                             }
                          }
                      }
                  }

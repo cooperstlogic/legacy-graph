@@ -1,5 +1,5 @@
 import {
-    Calendar, MapPin, Heart, Sunrise, Sunset, Leaf, GraduationCap, Briefcase, Church,
+    Calendar, MapPin, Heart, HeartCrack, Sunrise, Sunset, Leaf, GraduationCap, Briefcase, Church,
     Ship, ScrollText, FileText, Users,
 } from 'lucide-react';
 
@@ -7,7 +7,7 @@ export const EVENT_ICONS: Record<string, typeof Calendar> = {
     birth: Sunrise,
     death: Sunset,
     marriage: Heart,
-    divorce: Heart,
+    divorce: HeartCrack,
     engagement: Heart,
     education: GraduationCap,
     occupation: Briefcase,

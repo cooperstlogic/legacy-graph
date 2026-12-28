@@ -1,6 +1,7 @@
 // src/core/GraphLogic.ts
 import Graph from 'graphology';
 import { Person } from '../schemas/PersonSchema';
+import { partnersOf } from './partnerIndex';
 
 export function getSiblings(graph: Graph, personId: string): string[] {
     if (!graph.hasNode(personId)) return [];
@@ -26,37 +27,64 @@ export function getSiblings(graph: Graph, personId: string): string[] {
     return Array.from(siblings);
 }
 
-export function getCurrentSpouse(graph: Graph, personId: string) {
-    if (!graph.hasNode(personId)) return null;
-    const node = graph.getNodeAttributes(personId);
-    if (node.type !== 'person') return null;
+type CoupleEvent = Extract<Person['events'][number], { type: 'marriage' | 'divorce' }>;
 
-    const data = node.data as Person;
+export interface Spouse {
+    id: string;
+    status: 'married' | 'divorced' | 'widowed';
+    /** Date of the latest dated marriage, or null. */
+    sortDate: string | null;
+}
 
-    // Filter relevant events & Sort
-    const events = data.events
-        .filter(e => e.type === 'marriage' || e.type === 'divorce')
-        .sort((a, b) => (a.sort_date ?? '9999-12-31').localeCompare(b.sort_date ?? '9999-12-31'));
+/** A person's marriage and divorce events that name `partnerId`. */
+function eventsNaming(graph: Graph, personId: string, partnerId: string): CoupleEvent[] {
+    return (graph.getNodeAttribute(personId, 'data') as Person).events.filter((e): e is CoupleEvent =>
+        (e.type === 'marriage' || e.type === 'divorce') && e.partner_id === partnerId);
+}
 
-    let spouse: string | null = null;
+const hasDied = (graph: Graph, id: string) =>
+    (graph.getNodeAttribute(id, 'data') as Person).events.some(e => e.type === 'death');
 
-    for (const e of events) {
-        if (e.type === 'marriage') spouse = e.partner_id;
-        else if (e.type === 'divorce' && spouse === e.partner_id) spouse = null;
+/**
+ * How two people's marriage stands, from the events of both (§4.1 Couples), or null when
+ * neither has a marriage with the other.
+ */
+function coupleStatus(graph: Graph, a: string, b: string): Spouse['status'] | null {
+    // An undated marriage came before the couple's dated divorce; an undated divorce ended it all
+    const when = (e: CoupleEvent) => e.sort_date ?? (e.type === 'marriage' ? '' : '9999-12-31');
+    const events = [...eventsNaming(graph, a, b), ...eventsNaming(graph, b, a)];
+    const marriages = events.filter(e => e.type === 'marriage');
+    if (marriages.length === 0) return null;
+    const last = marriages.map(when).sort().at(-1)!;
+    if (events.some(e => e.type === 'divorce' && when(e) >= last)) return 'divorced';
+    // Both copies of the last marriage: one may say more than the other
+    const said = marriages.filter(e => when(e) === last).map(e => e.status);
+    if (said.includes('divorced')) return 'divorced';
+    if (said.includes('widowed') || hasDied(graph, a) || hasDied(graph, b)) return 'widowed';
+    return 'married';
+}
+
+/**
+ * Everyone a person was married to, by date of marriage (undated first), and how each
+ * marriage stands. The one rule behind `_computed`, the graph's edges and the family count.
+ */
+export function getAllSpouses(graph: Graph, personId: string): Spouse[] {
+    if (!graph.hasNode(personId) || graph.getNodeAttribute(personId, 'type') !== 'person') return [];
+    const spouses: Spouse[] = [];
+    for (const id of partnersOf(graph, personId)) {
+        const status = coupleStatus(graph, personId, id);
+        if (!status) continue;
+        const dates = [...eventsNaming(graph, personId, id), ...eventsNaming(graph, id, personId)]
+            .flatMap(e => e.type === 'marriage' && e.sort_date ? [e.sort_date] : []).sort();
+        spouses.push({ id, status, sortDate: dates.at(-1) ?? null });
     }
+    return spouses.sort((x, y) => (x.sortDate ?? '').localeCompare(y.sortDate ?? ''));
+}
 
-    if (!spouse) return null;
-
-    // Check for Widowhood
-    let status = 'married';
-    if (graph.hasNode(spouse)) {
-        const spouseNode = graph.getNodeAttributes(spouse);
-        const spouseData = spouseNode.data as Person;
-        // Check if spouse has ANY death event
-        if (spouseData.events.some(e => e.type === 'death')) status = 'widowed';
-    }
-
-    return { partnerId: spouse, status };
+/** The partner of a person's latest marriage that didn't end in divorce. */
+export function getCurrentSpouse(graph: Graph, personId: string): { partnerId: string; status: Spouse['status'] } | null {
+    const spouse = getAllSpouses(graph, personId).filter(s => s.status !== 'divorced').at(-1);
+    return spouse ? { partnerId: spouse.id, status: spouse.status } : null;
 }
 
 /**
@@ -69,53 +97,6 @@ export function getChildren(graph: Graph, personId: string): string[] {
         if (nodeAttr.type !== 'person') return false;
         return graph.findOutEdge(child, personId, (_key, attr) => attr.type === 'child_of');
     });
-}
-
-/**
- * Compute the full marriage history for a person.
- * Returns all spouses with their final status (married, divorced, widowed).
- */
-export function getAllSpouses(graph: Graph, personId: string): Array<{ id: string; status: string; sortDate: string | null }> {
-    if (!graph.hasNode(personId)) return [];
-    const node = graph.getNodeAttributes(personId);
-    if (node.type !== 'person') return [];
-
-    const data = node.data as Person;
-    const events = data.events
-        .filter(e => e.type === 'marriage' || e.type === 'divorce')
-        .sort((a, b) => (a.sort_date ?? '9999-12-31').localeCompare(b.sort_date ?? '9999-12-31'));
-
-    // Track marriage states keyed by partner_id
-    const spouseMap = new Map<string, { id: string; status: string; sortDate: string | null }>();
-
-    for (const e of events) {
-        if (e.type === 'marriage') {
-            spouseMap.set(e.partner_id, {
-                id: e.partner_id,
-                status: 'married',
-                sortDate: e.sort_date ?? null
-            });
-        } else if (e.type === 'divorce') {
-            const existing = spouseMap.get(e.partner_id);
-            if (existing) {
-                existing.status = 'divorced';
-                existing.sortDate = e.sort_date ?? existing.sortDate;
-            }
-        }
-    }
-
-    // Check for widowed status
-    for (const [partnerId, entry] of spouseMap) {
-        if (entry.status === 'married' && graph.hasNode(partnerId)) {
-            const spouseNode = graph.getNodeAttributes(partnerId);
-            const spouseData = spouseNode.data as Person;
-            if (spouseData.events.some(e => e.type === 'death')) {
-                entry.status = 'widowed';
-            }
-        }
-    }
-
-    return Array.from(spouseMap.values());
 }
 
 /**
@@ -177,11 +158,14 @@ export function computeAllRelationships(graph: Graph): void {
 export function invalidateComputed(graph: Graph, nodeId: string): void {
     if (!graph.hasNode(nodeId)) return;
 
+    // Partners are not graph neighbours. Those of before the change are in the old `_computed`
+    const formerPartners = ((graph.getNodeAttribute(nodeId, '_computed')?.allSpouses ?? []) as Spouse[]).map(s => s.id);
+
     // Recompute for the changed node
     computeRelationships(graph, nodeId);
 
-    // Recompute for all immediate neighbors (parents, children, spouses)
-    const neighbors = new Set<string>();
+    // Recompute for partners and all immediate neighbors (parents, children)
+    const neighbors = new Set<string>([...partnersOf(graph, nodeId), ...formerPartners].filter(id => graph.hasNode(id)));
     graph.forEachNeighbor(nodeId, (neighbor) => {
         neighbors.add(neighbor);
     });
@@ -201,6 +185,15 @@ export function invalidateComputed(graph: Graph, nodeId: string): void {
             graph.getNodeAttributes(sibling).type === 'person') {
             computeRelationships(graph, sibling);
         }
+    }
+}
+
+/** Take a person out of the graph and recompute everyone who was linked to them. */
+export function dropPersonNode(graph: Graph, nodeId: string): void {
+    const linked = new Set([...graph.neighbors(nodeId), ...partnersOf(graph, nodeId)]);
+    graph.dropNode(nodeId);
+    for (const id of linked) {
+        if (graph.hasNode(id) && graph.getNodeAttribute(id, 'type') === 'person') invalidateComputed(graph, id);
     }
 }
 

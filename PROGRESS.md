@@ -213,9 +213,10 @@ Conventions:
 ### Backlog: Bugs
 
 **Data and relationships**
-- [ ] **(!)** Marriage/divorce is not robust: no married/divorced icon next to spouses; the marriage/divorce event editor doesn't prefill the partner; adding a partner to a marriage event seems to do nothing. (verify)
+- [x] **(!)** Marriage/divorce is not robust. Marriages and divorces are now saved the same on both people, whichever page they are entered on, photos and description included (`SPECIFICATION.md` §5.5 Couple events); a marriage only one file has shows on both pages; one rule gives the status everywhere (§4.1: divorced, widowed, married), so the page and the graph agree, and a death or a removed marriage updates the partner at once; the event editor shows the partner it has; the Spouses list says how each marriage stands, timeline cards name the partner, and divorce has a broken-heart icon. Removing a spouse removes the divorce with the marriage. Tests: `tests/core/Couples.test.ts`, `tests/api/Couples.test.ts`, `tests/e2e/couples.test.ts`.
+- [ ] Engagements are still saved on one person only (marriages and divorces are on both).
 - [ ] Married people with no kids have no marriage line in the force graph.
-- [ ] A person has duplicate parents; another is listed as their own parent, and their marriages have no partners. Likely a GEDCOM import bug, but also add a defensive check against a person being their own parent (in `GraphLogic` and on write).
+- [x] A person has duplicate parents; another is listed as their own parent. GEDCOM import made them when two `FAM` records named the same parent, or a family's child was also its parent; it no longer does. Saving refuses both, and files that have them are read without them (`dropImpossibleParents`), so the next save cleans them.
 - [ ] Selecting a place and then typing something else saves the selected place. (verify)
 - [ ] Overwriting people on import leaves their assets behind. Decide whether that is a bug. (decide)
 
@@ -294,7 +295,7 @@ Conventions:
 **Timeline and events**
 - [ ] Show the person's age at each event.
 - [ ] Show institution in the timeline overview.
-- [ ] Divorce icon: broken heart or similar.
+- [x] Divorce icon: broken heart or similar.
 - [ ] Drop one of immigration/emigration. (decide)
 - [ ] Stories on the timeline open a preview first, with a button to the full story.
 - [ ] Check that the frontend shows every backend field.
