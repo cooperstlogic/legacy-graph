@@ -298,6 +298,40 @@ describe('couple events', () => {
         expect(file(b).events).toMatchObject([{ id: 'his', description: 'His note' }]);
     });
 
+    it('restoring one person puts a marriage back in place of the one entered since, not beside it', async () => {
+        const [a, b] = await couple();
+        await put(a, { events: [marriage(b, { id: 'm1', description: 'First text' })] });
+        const ref = (await call('POST', '/api/system/commit', {})).body.hash;
+        const restore = async () =>
+            expect((await call('POST', '/api/system/restore', { scope: 'person', personId: a, ref, confirm: true })).status).toBe(200);
+        await put(a, { events: [] });
+        await put(a, { events: [marriage(b, { id: 'm2', description: 'Second text' })] });
+        await restore();
+        expect(expectSame(a, b)).toMatchObject({ id: 'm1', description: 'First text' });
+        // Copies with an id each, as older imports made them
+        await handEdit(b, [{ ...file(b).events[0], id: 'theirs' }]);
+        await put(b, { events: [{ ...(await get(b)).events[0], site_name: 'Chapel' }] });
+        expect(file(a).events[0].id).toBe('theirs');
+        await restore();
+        expect(expectSame(a, b).id).toBe('m1');
+        await put(a, { events: [] });
+        expect(file(b).events).toEqual([]);
+    });
+
+    it('a private person\'s photo of the marriage is not put in the public partner\'s gallery', async () => {
+        const [a, b] = await couple();
+        await put(b, { private: true });
+        await put(b, { events: [marriage(a, { assets: ['his.png'] })], assets: ['his.png'] });
+        expect(expectSame(a, b).assets).toEqual(['his.png']);
+        expect(file(a).assets).toEqual([]);
+        // Nor when the public one's page is saved, and their own photos do go to the private one
+        await put(a, { events: [{ ...file(a).events[0], assets: ['his.png', 'hers.png'] }], assets: ['hers.png'] });
+        expect(file(a).assets).toEqual(['hers.png']);
+        expect(file(b).assets).toEqual(['his.png', 'hers.png']);
+        await call('DELETE', `/api/people/${b}/assets/link/his.png`);
+        expect(JSON.stringify(file(a))).not.toContain('his.png');
+    });
+
     describe('the partner\'s file on disk', () => {
         const editFile = async (id: string, change: object) => {
             const { dumpYaml } = await import('../../src/core/yaml');

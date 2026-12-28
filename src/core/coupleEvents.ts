@@ -9,7 +9,7 @@ import type { Person } from '../schemas/PersonSchema';
 type PersonEvent = Person['events'][number];
 export type CoupleEvent = Extract<PersonEvent, { type: 'marriage' | 'divorce' }>;
 /** What of a person the sync reads and changes. */
-type Side = Pick<Person, 'id' | 'events' | 'assets'>;
+type Side = Pick<Person, 'id' | 'events' | 'assets' | 'private'>;
 
 export const isCoupleEvent = (e: PersonEvent): e is CoupleEvent => e.type === 'marriage' || e.type === 'divorce';
 
@@ -98,7 +98,12 @@ function merge(old: CoupleEvent | null, next: CoupleEvent, copy: CoupleEvent): [
     return [mine as CoupleEvent, theirs as CoupleEvent];
 }
 
-const withFiles = (assets: string[], files: string[]) => [...assets, ...files.filter(f => !assets.includes(f))];
+/**
+ * A person's files with those of an event that came from their partner. A private partner's
+ * are left out: linked to a public person, they would show once taken off the private one.
+ */
+const withFiles = (to: Side, from: Side, files: string[]) =>
+    (from.private && !to.private ? to.assets : [...to.assets, ...files.filter(f => !to.assets.includes(f))]);
 
 /**
  * Apply a change of one person's events to the partners' copies. `partners` holds the current
@@ -125,7 +130,21 @@ export function syncCoupleEvents<P extends Side, Q extends Side>(
         const oldById = new Map(was.map(e => [e.id, e]));
         const newIds = new Set(is.map(e => e.id));
 
-        const removed = new Set(was.filter(e => !newIds.has(e.id)).map(e => pairs.get(e.id)));
+        // An event taken out while the same one comes in under another id (a restore, when it was
+        // entered anew since) is a change of that event
+        const gone = was.filter(e => !newIds.has(e.id));
+        const added = is.filter(e => !oldById.has(e.id));
+        for (const next of added) {
+            const candidates = gone.filter(e => canBeSame(e, next));
+            const old = candidates.find(e => sameDate(e, next)) ?? (candidates.length === 1 ? candidates[0] : undefined);
+            if (!old) continue;
+            gone.splice(gone.indexOf(old), 1);
+            oldById.set(next.id, old);
+            const copyId = pairs.get(old.id);
+            if (copyId) pairs.set(next.id, copyId);
+        }
+
+        const removed = new Set(gone.map(e => pairs.get(e.id)));
         partner = { ...partner, events: partner.events.filter(e => !removed.has(e.id) || (isCoupleEvent(e) && keep(partnerId, e))) };
 
         for (const next of is) {
@@ -146,12 +165,12 @@ export function syncCoupleEvents<P extends Side, Q extends Side>(
             person = {
                 ...person,
                 events: person.events.map(e => e === next ? event : e),
-                assets: withFiles(person.assets, event.assets.filter(f => !next.assets.includes(f))),
+                assets: withFiles(person, partner, event.assets.filter(f => !next.assets.includes(f))),
             };
             partner = {
                 ...partner,
                 events: copy ? partner.events.map(e => e.id === copy.id ? theirEvent : e) : [...partner.events, theirEvent],
-                assets: withFiles(partner.assets, event.assets),
+                assets: withFiles(partner, person, event.assets),
             };
         }
         if (!same(partner, original)) changed.push(partner);

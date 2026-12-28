@@ -35,8 +35,13 @@ export interface PrivacyView {
     stories: Set<string>;
     /** Asset file names linked to a private person or private story. */
     files: Set<string>;
-    /** Ids of public people with a marriage or divorce whose partner is private. */
+    /** Ids of public people with a marriage or divorce whose partner is private or unknown. */
     withPrivatePartner: Set<string>;
+    /**
+     * Partners named in marriages and divorces who aren't in the graph: deleted, or their file
+     * can't be read. They may have been private, so guests see no more of them.
+     */
+    unknownPartners: Set<string>;
 }
 
 function addAll(target: Set<string>, values: unknown): void {
@@ -45,7 +50,7 @@ function addAll(target: Set<string>, values: unknown): void {
 }
 
 export function privacyView(graph: Graph): PrivacyView {
-    const view: PrivacyView = { people: new Set(), stories: new Set(), files: new Set(), withPrivatePartner: new Set() };
+    const view: PrivacyView = { people: new Set(), stories: new Set(), files: new Set(), withPrivatePartner: new Set(), unknownPartners: new Set() };
     graph.forEachNode((nodeId, attrs) => {
         if (attrs.type === 'person') {
             const person = attrs.data as SlimPerson;
@@ -63,17 +68,22 @@ export function privacyView(graph: Graph): PrivacyView {
     });
     graph.forEachNode((nodeId, attrs) => {
         if (attrs.type !== 'person' || view.people.has(nodeId)) return;
-        if ((attrs.data as SlimPerson).events?.some(e => hidesDetails(e, view))) view.withPrivatePartner.add(nodeId);
+        for (const event of (attrs.data as SlimPerson).events ?? []) {
+            if (isCoupleEvent(event) && !graph.hasNode(event.partner_id)) view.unknownPartners.add(event.partner_id);
+            if (!hidesDetails(event, view)) continue;
+            view.withPrivatePartner.add(nodeId);
+            addAll(view.files, event.assets);
+        }
     });
     return view;
 }
 
 /**
- * Whether guests see only the type and dates of an event: a marriage or divorce is kept the
+ * Whether guests see only the type, status and dates of an event: a marriage or divorce is kept the
  * same on both partners (§5.5), so what it says may come from the private one's page.
  */
-export function hidesDetails(event: SlimPerson['events'][number], view: Pick<PrivacyView, 'people'>): boolean {
-    return isCoupleEvent(event) && view.people.has(event.partner_id);
+export function hidesDetails(event: SlimPerson['events'][number], view: Pick<PrivacyView, 'people' | 'unknownPartners'>): boolean {
+    return isCoupleEvent(event) && (view.people.has(event.partner_id) || view.unknownPartners.has(event.partner_id));
 }
 
 /** The graph engine as `guestPrivacyView` needs it. */
@@ -133,6 +143,7 @@ type EventLike = { partner_id?: string; household_id?: string; assets?: string[]
 export function redactEvent<E extends EventLike>(event: E, view: PrivacyView): E {
     const out: EventLike = { ...event };
     if (hidesDetails(event as unknown as SlimPerson['events'][number], view)) {
+        out.partner_id = PRIVATE_PERSON_ID;
         for (const field of ['description', 'location', 'site_name']) delete out[field];
         out.assets = [];
     }
