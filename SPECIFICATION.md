@@ -655,6 +655,16 @@ Import and customize these shadcn/ui primitives:
 | `StatusDot` | Colored indicator: green (ready), amber (loading), red (error), with an accessible name stating the state (decorative where text beside it already says the state). Used in the navigation's system status indicator (Section 6.2.2). |
 | `HydrationProgress` | Full-screen overlay on boot. Connects to SSE stream, shows progress bar with phase/percent/node count. Fades out when `hydrationState === "ready"`. |
 
+#### **6.3.3 Entry Fields (dates, places, people)**
+
+The same components wherever a date, a place or a person is entered (stories, events, relationships, a photo's details, uploads, geocoding), at every width. The rule behind them: **what is typed, offered and picked can be read in full**.
+
+- **Width**: a field is as wide as what it is in, never a fixed width. Fields sit side by side only where each has room.
+- **Nothing is drawn over a field.** What the app makes of the text is on a line below it: "Sorted as 1926-09-27" under a date (`SmartDateInput`) when that isn't what was typed, or why the date can't be read; the coordinates under a picked place.
+- **Long text wraps**: a place and a story's title (`WrappingInput`) grow by a line when they don't fit. They stay one line of text: Enter and pasted line breaks add none, and Enter ("Done") puts a phone's keyboard away.
+- **Suggestions** (`SuggestionList`; places in `PlaceSearchCombobox`, people in `PersonSearchCombobox` and the asset search): rows wrap and are never cut off. A place has its name on one line and its county, state and country below, less what the name itself says ("Singapore"); a person has picture, name and birth year. The arrow keys choose (from the last to the first and back), and so does moving the mouse, but not a list that opens or scrolls under a mouse at rest; Enter picks, Escape closes the list. Typing on un-chooses, also when what was typed is deleted again, so Enter keeps what was typed. The dialog or page scrolls to show the list with its field, and the list is no taller than the space there, above the keyboard and the footer.
+- A field for one person (`PersonSearchCombobox` with `onClear`: a parent, a spouse, an event's partner) keeps the name picked; once other text is typed, nobody is picked. An event being edited then keeps the partner it had.
+
 ### **6.4 Command Palette (`/`, Cmd+K)**
 
 The primary navigation and search tool. Built early — it drives all navigation and forces real search latency testing against the paginated `/api/search` endpoint.
@@ -912,8 +922,8 @@ Rich WYSIWYG editing experience powered by **Milkdown Crepe**.
 
 - **Unified layout**: Both view and edit modes use the same `max-w-[720px]` centered column width.
 - **Editor**: Milkdown Crepe (`@milkdown/crepe`) with full feature set: ListItem (todo lists, bullets, ordered), LinkTooltip, ImageBlock, BlockEdit (slash commands + drag handles), Table, Toolbar (formatting bar), Cursor, Placeholder.
-- **Frontmatter fields** (above editor in edit mode): Title (large serif input), Date (SmartDateInput), Place (PlaceSearchCombobox), Private toggle.
-- **@Mentions**: Type `@` to open suggestion dropdown (queries `GET /api/search?q=`). Shows person name + birth year. Arrow-key + Enter selection. Inserted as `@N_xxx` in Markdown. While typing `@` a query using name fragments works (space-separated).
+- **Frontmatter fields** (above editor in edit mode): Title (large serif input), Date, Place, Private toggle (Section 6.3.3). On one row where they fit; on phones the date and the place each have the page's width.
+- **@Mentions**: Type `@` to open suggestion dropdown (queries `GET /api/search?q=`). Shows person name + birth year. Arrow-key + Enter selection. Inserted as `@N_xxx` in Markdown. While typing `@` a query using name fragments works (space-separated). Picking a person adds **no space** after the mention, so a comma, a full stop or "'s" can follow directly; a letter, digit, hyphen or `@` right after it, which would become part of the ID, gets a space put before it, however it gets there (typed, pasted, dropped, the next line joined to it).
   - In editor: `@N_xxx` text decorated as styled chips with person's name (via ProseMirror `Decoration.inline` + CSS `::before`). Names pre-fetched from `GET /api/people/:id` on load.
   - On mention click (readonly or editor): navigates to person's detail page.
   - On save: auto-extracted into `people` frontmatter array.

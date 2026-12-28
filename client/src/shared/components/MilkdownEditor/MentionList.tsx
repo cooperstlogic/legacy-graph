@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { SlimPersonSummary } from '@/shared/api/people';
 import { yearOf } from '@/shared/lib/dates';
+import { whenMoved } from '@/shared/components/Suggestions';
 
 interface MentionListProps {
     items: SlimPersonSummary[];
@@ -85,7 +86,7 @@ export const MentionList = forwardRef<MentionListHandle, MentionListProps>(
                         // Focus (and a phone's keyboard) stays in the editor
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => selectItem(index)}
-                        onMouseEnter={() => setSelectedIndex(index)}
+                        onMouseMove={whenMoved(() => setSelectedIndex(index))}
                     >
                         <span className="min-w-0 flex-1 break-words font-medium">{getDisplayName(person)}</span>
                         {yearOf(person.birthDate) && (

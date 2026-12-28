@@ -177,7 +177,7 @@ export function PageShell({
             )}
 
             <PageWidth value={maxWidth}>
-                <div ref={bodyRef} data-testid="page-body" className={cn('min-h-0 flex-1 overflow-auto', bodyClassName)}>
+                <div ref={bodyRef} data-testid="page-body" data-dropdown-scroller className={cn('min-h-0 flex-1 overflow-auto', bodyClassName)}>
                     {maxWidth === 'full' || ownScroller ? children : <PageColumn>{children}</PageColumn>}
                 </div>
             </PageWidth>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
+import { whenMoved } from '@/shared/components/Suggestions';
 import { sexColor } from '@/shared/lib/sexColors';
 
 export interface FocalPickerNode {
@@ -142,7 +143,7 @@ export function FocalPersonPicker({
                             ref={i === activeIndex ? showRow : undefined}
                             type="button"
                             onMouseDown={(e) => { e.preventDefault(); handleSelect(node.id); }}
-                            onMouseEnter={() => setActiveIndex(i)}
+                            onMouseMove={whenMoved(() => setActiveIndex(i))}
                             className={`w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 transition-colors ${
                                 i === activeIndex ? 'bg-accent text-accent-foreground' : 'hover:bg-muted/40'
                             }`}
@@ -151,7 +152,7 @@ export function FocalPersonPicker({
                                 className="inline-block w-2 h-2 rounded-full shrink-0"
                                 style={{ background: sexColor(node.sex ?? 'U') }}
                             />
-                            <span className="flex-1 min-w-0 truncate">{node.label}</span>
+                            <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">{node.label}</span>
                             {node.birthYear && (
                                 <span className="font-mono shrink-0 opacity-60">b.&nbsp;{node.birthYear}</span>
                             )}

@@ -1,25 +1,21 @@
 import { useState, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useUpdatePerson } from '@/shared/api/hooks';
-import { useSearch } from '@/shared/api/hooks';
 import { peopleApi } from '@/shared/api/people';
 import { PersonChip } from '@/shared/components/PersonChip';
-import { CustomAvatar } from '@/shared/components/CustomAvatar';
-import { yearOf } from '@/shared/lib/dates';
 import { CreatePersonDialog } from '@/features/people/components/CreatePersonDialog';
+import { PersonSearchCombobox } from '@/shared/components/PersonSearchCombobox';
 import { SmartDateInput, dateProblem, goToDateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import {
     Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '@/shared/ui/dialog';
 import { Button } from '@/shared/ui/button';
-import { useDropdownInDialog } from '@/shared/lib/scrollReveal';
-import { Input } from '@/shared/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import { toast } from 'sonner';
 import { toastFailure } from '@/shared/lib/errorToast';
 import { notifyConflict } from '@/shared/lib/conflictToast';
 import { useSavePerson } from '../useSavePerson';
-import { X, UserPlus } from 'lucide-react';
+import { X } from 'lucide-react';
 
 const RELATIONSHIP_TYPES = ['biological', 'adopted', 'step', 'foster'] as const;
 const MARRIAGE_STATUSES = ['married', 'widowed', 'divorced'] as const;
@@ -33,101 +29,6 @@ interface RelationshipEditorDialogProps {
     allSpouses: Array<{ id: string; status: string; sortDate: string }>;
     currentEvents: Array<Record<string, unknown>>;
     siblings?: string[];
-}
-
-function PersonSearchCombobox({
-    onChange,
-    placeholder = 'Search people...',
-    excludeIds = [],
-    onCreateNew,
-    forcedQuery = '',
-}: {
-    /** The person picked; '' once the text is changed after that. */
-    onChange: (id: string) => void;
-    placeholder?: string;
-    excludeIds?: string[];
-    onCreateNew?: (name: string) => void;
-    /** When set by parent (e.g. after creating a new person), overrides the input text. */
-    forcedQuery?: string;
-}) {
-    const [query, setQuery] = useState('');
-    const [debouncedQuery, setDebouncedQuery] = useState('');
-    const [showDropdown, setShowDropdown] = useState(false);
-
-    // Sync input text when parent drives a selection (e.g. after creating a new person)
-    useEffect(() => {
-        setQuery(forcedQuery);
-    }, [forcedQuery]);
-
-    useEffect(() => {
-        const t = setTimeout(() => setDebouncedQuery(query), 300);
-        return () => clearTimeout(t);
-    }, [query]);
-
-    const { data: searchResults } = useSearch(debouncedQuery, { limit: 8 });
-
-    // Search API enriches results with `names: PersonName[]` and `birthDate`, not `name: string`
-    const people = (searchResults?.people ?? []).filter(
-        (p: { id: string }) => !excludeIds.includes(p.id)
-    ) as Array<{ id: string; names?: Array<{ first?: string; given?: string; last?: string; surname?: string }>; birthDate?: string; sex?: string }>;
-
-    const handleSelect = (id: string, name?: string) => {
-        onChange(id);
-        setQuery(name ?? id);
-        setShowDropdown(false);
-    };
-
-    const showCreate = !!onCreateNew && !!debouncedQuery;
-    const showDropdownPanel = showDropdown && debouncedQuery && (people.length > 0 || showCreate);
-    const listRef = useDropdownInDialog<HTMLDivElement>(!!showDropdownPanel, people.length, () => setShowDropdown(false));
-
-    return (
-        <div className="relative">
-            <Input
-                placeholder={placeholder}
-                value={query}
-                // Other text no longer names the person picked before
-                onChange={(e) => { onChange(''); setQuery(e.target.value); setShowDropdown(true); }}
-                onFocus={() => setShowDropdown(true)}
-                onBlur={() => setTimeout(() => setShowDropdown(false), 150)}
-                className="md:h-8"
-            />
-            {showDropdownPanel && (
-                <div ref={listRef} data-dropdown className="absolute z-50 w-full mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
-                    {people.map((p) => {
-                        const primaryName = p.names?.[0];
-                        const first = primaryName?.first || primaryName?.given || '';
-                        const last = primaryName?.last || primaryName?.surname || '';
-                        const displayName = `${first} ${last}`.trim() || p.id;
-                        return (
-                            <button
-                                key={p.id}
-                                type="button"
-                                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted/50 text-left"
-                                onMouseDown={() => handleSelect(p.id, displayName)}
-                            >
-                                <CustomAvatar firstName={first} lastName={last} className="h-5 w-5 text-[9px]" sex={p.sex} />
-                                <span className="truncate flex-1">{displayName}</span>
-                                {yearOf(p.birthDate) && (
-                                    <span className="text-xs text-muted-foreground shrink-0">b. {yearOf(p.birthDate)}</span>
-                                )}
-                            </button>
-                        );
-                    })}
-                    {showCreate && (
-                        <button
-                            type="button"
-                            className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted/50 text-left text-primary border-t border-border"
-                            onMouseDown={() => { onCreateNew(debouncedQuery); setShowDropdown(false); }}
-                        >
-                            <UserPlus className="h-4 w-4 shrink-0" />
-                            <span>Create &ldquo;{debouncedQuery}&rdquo;</span>
-                        </button>
-                    )}
-                </div>
-            )}
-        </div>
-    );
 }
 
 function TypePicker<T extends string>({ options, value, onChange }: { options: readonly T[]; value: T; onChange: (v: T) => void }) {
@@ -481,10 +382,11 @@ export function RelationshipEditorDialog({
                                     <div className="space-y-1">
                                         <label className="text-xs font-medium">Search</label>
                                         <PersonSearchCombobox
-                                            onChange={setNewParentId}
+                                            onSelect={setNewParentId}
+                                            onClear={() => setNewParentId('')}
                                             excludeIds={[personId, ...currentParentIds]}
                                             onCreateNew={(name) => openCreateDialog(name, setNewParentId, setParentForcedQuery)}
-                                            forcedQuery={parentForcedQuery}
+                                            name={parentForcedQuery}
                                         />
                                     </div>
                                     <div className="space-y-1">
@@ -530,10 +432,11 @@ export function RelationshipEditorDialog({
                                     <div className="space-y-1">
                                         <label className="text-xs font-medium">Search</label>
                                         <PersonSearchCombobox
-                                            onChange={setNewChildId}
+                                            onSelect={setNewChildId}
+                                            onClear={() => setNewChildId('')}
                                             excludeIds={[personId, ...currentChildIds]}
                                             onCreateNew={(name) => openCreateDialog(name, setNewChildId, setChildForcedQuery)}
-                                            forcedQuery={childForcedQuery}
+                                            name={childForcedQuery}
                                         />
                                     </div>
                                     <div className="space-y-1">
@@ -580,10 +483,11 @@ export function RelationshipEditorDialog({
                                     <div className="space-y-1">
                                         <label className="text-xs font-medium">Search</label>
                                         <PersonSearchCombobox
-                                            onChange={setNewSpouseId}
+                                            onSelect={setNewSpouseId}
+                                            onClear={() => setNewSpouseId('')}
                                             excludeIds={[personId, ...currentSpouseIds]}
                                             onCreateNew={(name) => openCreateDialog(name, setNewSpouseId, setSpouseForcedQuery)}
-                                            forcedQuery={spouseForcedQuery}
+                                            name={spouseForcedQuery}
                                         />
                                     </div>
                                     <div className="space-y-1">
@@ -636,10 +540,11 @@ export function RelationshipEditorDialog({
                                         <div className="space-y-1">
                                             <label className="text-xs font-medium">Person</label>
                                             <PersonSearchCombobox
-                                                onChange={setNewSiblingId}
+                                                onSelect={setNewSiblingId}
+                                                onClear={() => setNewSiblingId('')}
                                                 excludeIds={[personId, ...siblings]}
                                                 onCreateNew={(name) => openCreateDialog(name, setNewSiblingId, setSiblingForcedQuery)}
-                                                forcedQuery={siblingForcedQuery}
+                                                name={siblingForcedQuery}
                                             />
                                         </div>
                                         <div className="space-y-1">
@@ -663,7 +568,7 @@ export function RelationshipEditorDialog({
                                                                 }}
                                                                 className="rounded border-border h-3.5 w-3.5"
                                                             />
-                                                            <span className="text-xs truncate max-w-[180px]" title={p.id}>{label}</span>
+                                                            <span className="text-xs min-w-0 [overflow-wrap:anywhere]" title={p.id}>{label}</span>
                                                         </label>
                                                     );
                                                 })}

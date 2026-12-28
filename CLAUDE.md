@@ -138,7 +138,8 @@ client/src/
     components/  Reusable components: ActionMenu ("⋯" menus), CardActions
                  (photo cards' buttons and menu), PersonChip, PersonHoverCard,
                  PersonPreviewCard, PersonSearchCombobox,
-                 PlaceSearchCombobox, SearchBar, CustomAvatar,
+                 PlaceSearchCombobox, Suggestions (the list under a
+                 field, SPEC §6.3.3), SearchBar, CustomAvatar,
                  HydrationProgress, ErrorFallback, GlobalNotFound,
                  StatusDot, MilkdownEditor/ (editor, @mention list), SmartDateInput, and
                  layout/ (Sidebar, MobileNav, NavItems, TopBar, PageShell,
@@ -154,7 +155,8 @@ client/src/
     store/       uiStore (Zustand, app-wide UI state), notebookSaves
                  (notebook text being saved or left by a failed save)
     ui/          shadcn/ui primitives (button, dialog, input, …);
-                 dialogLayout (sheets on phones, centered from md)
+                 dialogLayout (sheets on phones, centered from md),
+                 wrapping-input (one line of text that wraps)
 ```
 
 ---

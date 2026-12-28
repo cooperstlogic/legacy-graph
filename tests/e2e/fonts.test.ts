@@ -31,10 +31,16 @@ async function webFontsOf(locator: Locator): Promise<string[]> {
     try {
         await cdp.send('DOM.enable');
         await cdp.send('CSS.enable');
-        const { root } = await cdp.send('DOM.getDocument');
-        const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: `[data-font-probe="${marker}"]` });
-        const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
-        return fonts.map(f => (f.isCustomFont ? f.familyName : `${f.familyName} (installed)`));
+        const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+        const probed = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: `[data-font-probe="${marker}"]` });
+        // A textarea draws its text in elements of the browser's own, inside its shadow root
+        const { node } = await cdp.send('DOM.describeNode', { nodeId: probed.nodeId, depth: -1, pierce: true });
+        const inner = node.nodeName === 'TEXTAREA' ? node.shadowRoots?.[0]?.children ?? [] : [];
+        const nodeIds = inner.length > 0
+            ? (await cdp.send('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: inner.map(n => n.backendNodeId) })).nodeIds
+            : [probed.nodeId];
+        const found = await Promise.all(nodeIds.map(nodeId => cdp.send('CSS.getPlatformFontsForNode', { nodeId })));
+        return found.flatMap(({ fonts }) => fonts.map(f => (f.isCustomFont ? f.familyName : `${f.familyName} (installed)`)));
     } finally {
         await cdp.detach();
     }

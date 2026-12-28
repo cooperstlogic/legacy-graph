@@ -14,7 +14,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
 import { editorViewCtx, prosePluginsCtx } from "@milkdown/core";
 import { replaceAll } from "@milkdown/utils";
-import { Plugin, PluginKey, Selection, type EditorState } from "@milkdown/prose/state";
+import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from "@milkdown/prose/state";
 import type { EditorView } from "@milkdown/prose/view";
 import { Decoration, DecorationSet } from "@milkdown/prose/view";
 import { createPortal } from "react-dom";
@@ -170,6 +170,7 @@ const MENTION_KEY = new PluginKey<MentionPluginState>("legacy_mention");
 function makeMentionPlugin(
   onUpdate: React.MutableRefObject<(state: MentionUIState) => void>,
   onKeyDown: React.MutableRefObject<(key: string) => boolean>,
+  isPerson: IsPerson,
 ): Plugin {
   return new Plugin<MentionPluginState>({
     key: MENTION_KEY,
@@ -196,7 +197,9 @@ function makeMentionPlugin(
         // Allow spaces within the query so multi-word names like "Alma Beatrix Fenwick" work.
         // Require at least one non-space char after @ to avoid triggering on "@ ".
         const m = /(?<![a-zA-Z0-9])@([a-zA-Z0-9_-][a-zA-Z0-9_\- ]*)$/.exec(textBefore);
-        if (m) {
+        // Text after a person already picked is not a search for another
+        const picked = m && /^N_[a-zA-Z0-9_-]+/.exec(m[1]);
+        if (m && !(picked && isPerson(picked[0]))) {
           return {
             active: true,
             query: m[1],
@@ -269,8 +272,12 @@ function makeMentionBackspacePlugin(): Plugin {
 }
 
 // ── Mention space plugin ─────────────────────────────────────────────────────
-// A letter typed straight after a mention would become part of the person's ID (Markdown
-// drops the space at a line's end, so there often is none): put a space before it.
+// A letter typed straight after a mention would become part of the person's ID, and an "@" would
+// not start another: put a space before it. Picking a person adds none, so that a comma or a full
+// stop can follow directly. The same for text that gets there in any other way (joinedMentions).
+
+/** What can't directly follow a mention. */
+const JOINS_MENTION = /^[a-zA-Z0-9_@-]/;
 
 const mentionIdsIn = (markdown: string) =>
   new Set(Array.from(markdown.replace(/\\_/g, "_").matchAll(/@(N_[a-zA-Z0-9_-]+)/g), (m) => m[1]));
@@ -282,34 +289,77 @@ type IsPerson = (id: string) => boolean;
 type ComposedAfterRef = React.MutableRefObject<number | "starting" | null>;
 
 /** The end of the known mention right before `pos`, if there is one: `pos` itself, or null. */
-function mentionEndAt(state: EditorState, pos: number, isPerson: IsPerson): number | null {
-  const $pos = state.doc.resolve(pos);
+function mentionEndAt(doc: EditorState["doc"], pos: number, isPerson: IsPerson): number | null {
+  const $pos = doc.resolve(pos);
   if (!$pos.parent.isTextblock) return null;
   const before = $pos.parent.textBetween(Math.max(0, $pos.parentOffset - 200), $pos.parentOffset);
   const mention = /@(N_[a-zA-Z0-9_-]+)$/.exec(before);
   return mention && isPerson(mention[1]) ? pos : null;
 }
 
-function makeMentionSpacePlugin(isPerson: IsPerson, composedAfterRef: ComposedAfterRef): Plugin {
+/** Where text now directly follows a known mention and would become part of its ID. Either the
+ *  mention ended there before these changes (text pasted or dropped after it, the next line joined
+ *  to it, its space deleted), or it is the end of what they put in (a mention pasted before a word). */
+function joinedMentions(transactions: readonly Transaction[], doc: EditorState["doc"], isPerson: IsPerson): number[] {
+  const found = new Set<number>();
+  transactions.forEach((tr, t) => {
+    tr.mapping.maps.forEach((map, i) => {
+      const check = (end: number, step: number) => {
+        if (mentionEndAt(tr.docs[step] ?? tr.doc, end, isPerson) === null) return;
+        let pos = tr.mapping.slice(step).map(end, -1);
+        for (const later of transactions.slice(t + 1)) pos = later.mapping.map(pos, -1);
+        const $pos = doc.resolve(pos);
+        if (!$pos.parent.isTextblock || $pos.parentOffset === $pos.parent.content.size) return;
+        // The mention may be gone too, or have changed
+        const before = $pos.parent.textBetween(0, $pos.parentOffset, undefined, " ");
+        if (/@N_[a-zA-Z0-9_-]+$/.test(before) && JOINS_MENTION.test(doc.textBetween(pos, pos + 1))) found.add(pos);
+      };
+      map.forEach((start, _end, newStart, newEnd) => {
+        check(start, i);
+        if (newEnd > newStart) check(newEnd, i + 1);
+      });
+    });
+  });
+  return [...found].sort((a, b) => b - a);
+}
+
+function makeMentionSpacePlugin(isPerson: IsPerson, addPeople: (ids: Set<string>) => void, composedAfterRef: ComposedAfterRef): Plugin {
   return new Plugin({
-    // The place moves with the text
-    appendTransaction(transactions, oldState) {
+    appendTransaction(transactions, oldState, newState) {
       const changes = transactions.filter((tr) => tr.docChanged);
       if (composedAfterRef.current === "starting" && changes.length > 0) {
         let start: number | null = null;
         changes[0].mapping.maps[0].forEach((from) => { start ??= from; });
-        composedAfterRef.current = start === null ? null : mentionEndAt(oldState, start, isPerson);
+        composedAfterRef.current = start === null ? null : mentionEndAt(oldState.doc, start, isPerson);
       }
+      // The place moves with the text
       for (const tr of changes) {
         if (typeof composedAfterRef.current === "number") composedAfterRef.current = tr.mapping.map(composedAfterRef.current, -1);
       }
-      return null;
+      // Text being composed is dealt with at its end; undo and redo bring back what was there
+      if (composedAfterRef.current !== null || changes.length === 0 || changes.some((tr) => tr.getMeta("history$"))) return null;
+      const joined = joinedMentions(changes, newState.doc, isPerson);
+      if (joined.length === 0) return null;
+      const { tr, selection } = newState;
+      for (const pos of joined) tr.insertText(" ", pos);
+      // A cursor right after the mention stays there, so Backspace goes on to the mention. One that
+      // was there before (the Delete key) goes past the space, so Delete goes on to the text
+      const wasThere = oldState.selection.empty && oldState.selection.from === selection.from;
+      if (selection.empty && !wasThere && joined.includes(selection.from)) {
+        tr.setSelection(Selection.near(tr.doc.resolve(tr.mapping.map(selection.from, -1)), -1));
+      }
+      return tr;
     },
     props: {
+      // Also what is dropped. Their names are only looked up later
+      transformPasted(slice) {
+        addPeople(mentionIdsIn(slice.content.textBetween(0, slice.content.size, "\n", " ")));
+        return slice;
+      },
       handleTextInput(view, from, to, text) {
         // Changing the text during a composition (a phone's keyboard) garbles it: wait for its end
-        if (view.composing || !/^[a-zA-Z0-9_-]/.test(text)) return false;
-        if (mentionEndAt(view.state, from, isPerson) === null) return false;
+        if (view.composing || !JOINS_MENTION.test(text)) return false;
+        if (mentionEndAt(view.state.doc, from, isPerson) === null) return false;
         view.dispatch(view.state.tr.insertText(` ${text}`, from, to));
         return true;
       },
@@ -340,7 +390,7 @@ function separateComposedText(view: EditorView, composedAfterRef: ComposedAfterR
   if (pos >= doc.content.size) return;
   const $pos = doc.resolve(pos);
   if (!$pos.parent.isTextblock || $pos.parentOffset === $pos.parent.content.size) return;
-  if (!/^[a-zA-Z0-9_-]/.test(doc.textBetween(pos, pos + 1))) return;
+  if (!JOINS_MENTION.test(doc.textBetween(pos, pos + 1))) return;
   // "Appended": undone together with the text before it, or undo would join them again
   view.dispatch(view.state.tr.insertText(" ", pos).setMeta("appendedTransaction", view.state.tr));
 }
@@ -445,7 +495,7 @@ export function MilkdownEditor({
 }: MilkdownEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const crepeRef = useRef<Crepe | null>(null);
-  /** People mentioned in the text the editor was given (others are in nameCacheRef). */
+  /** People mentioned in the text the editor was given, and those picked or pasted since. */
   const loadedMentionsRef = useRef<Set<string>>(new Set());
   const isPersonRef = useRef<IsPerson>((id) => nameCacheRef.current.has(id) || loadedMentionsRef.current.has(id));
   /** Set until separateComposedText has checked the text composed there. */
@@ -561,10 +611,10 @@ export function MilkdownEditor({
     const imageDropPlugin = makeImageDropPlugin(onImageUploadRef);
     const afterPlugins: Plugin[] = [
       makeMentionBackspacePlugin(),
-      makeMentionSpacePlugin(isPersonRef.current, composedAfterRef),
+      makeMentionSpacePlugin(isPersonRef.current, (ids) => ids.forEach((id) => loadedMentionsRef.current.add(id)), composedAfterRef),
       makeMentionDecorPlugin(nameCacheRef),
     ];
-    if (enableMentions) afterPlugins.push(makeMentionPlugin(setMentionUIRef, mentionKeyDownRef));
+    if (enableMentions) afterPlugins.push(makeMentionPlugin(setMentionUIRef, mentionKeyDownRef, isPersonRef.current));
 
     crepe.editor.config((ctx) => {
       ctx.update(prosePluginsCtx, (prev) => [imageDropPlugin, ...prev, ...afterPlugins]);
@@ -717,6 +767,7 @@ export function MilkdownEditor({
     (person: SlimPersonSummary) => {
       const { from, to } = mentionUI;
       const name = getDisplayName(person);
+      loadedMentionsRef.current.add(person.id);
       if (name) {
         nameCacheRef.current.set(person.id, name);
         setNameCacheVersion((v) => v + 1);
@@ -726,8 +777,9 @@ export function MilkdownEditor({
         crepeRef.current.editor.action((ctx) => {
           const view = ctx.get(editorViewCtx);
           const { tr, schema } = view.state;
+          const next = view.state.doc.textBetween(to, Math.min(to + 1, view.state.doc.resolve(to).end()));
           view.dispatch(
-            tr.replaceWith(from, to, schema.text(`@${person.id} `)),
+            tr.replaceWith(from, to, schema.text(`@${person.id}${JOINS_MENTION.test(next) ? " " : ""}`)),
           );
           view.focus();
         });

@@ -1,130 +1,87 @@
 import { useState, useEffect } from 'react';
+import { UserPlus } from 'lucide-react';
 import { useSearch } from '@/shared/api/hooks';
-import { useDropdownInDialog } from '@/shared/lib/scrollReveal';
 import { Input } from '@/shared/ui/input';
-import { CustomAvatar } from '@/shared/components/CustomAvatar';
-import { yearOf } from '@/shared/lib/dates';
+import { PersonSuggestion, SuggestionList, personResultName, useSuggestions, type PersonResult } from '@/shared/components/Suggestions';
 
 interface PersonSearchComboboxProps {
     onSelect: (id: string, name: string) => void;
+    /** For a field that holds one person: it keeps showing the name picked, and this is called once
+     *  other text is typed, which no longer names them. Without it, the field empties for the next
+     *  person. */
+    onClear?: () => void;
+    /** With `onClear`: the text to show when the person is chosen elsewhere (just created). */
+    name?: string;
+    /** Offers to create a person with the name typed. */
+    onCreateNew?: (name: string) => void;
     excludeIds?: string[];
     placeholder?: string;
     className?: string;
     autoFocus?: boolean;
 }
 
-type PersonResult = {
-    id: string;
-    names?: Array<{ first?: string; given?: string; last?: string; surname?: string }>;
-    birthDate?: string;
-    sex?: string;
-};
-
-function getDisplayName(p: PersonResult): string {
-    const n = p.names?.[0];
-    return `${n?.first || n?.given || ''} ${n?.last || n?.surname || ''}`.trim() || p.id;
-}
-
 export function PersonSearchCombobox({
     onSelect,
+    onClear,
+    name = '',
+    onCreateNew,
     excludeIds = [],
     placeholder = 'Search people…',
     className,
     autoFocus,
 }: PersonSearchComboboxProps) {
-    const [query, setQuery] = useState('');
+    const [query, setQuery] = useState(name);
     const [debouncedQuery, setDebouncedQuery] = useState('');
-    const [open, setOpen] = useState(false);
-    const [activeIndex, setActiveIndex] = useState(-1);
+    const [showDropdown, setShowDropdown] = useState(false);
+
+    useEffect(() => {
+        setQuery(name);
+    }, [name]);
 
     useEffect(() => {
         const t = setTimeout(() => setDebouncedQuery(query), 300);
         return () => clearTimeout(t);
     }, [query]);
 
-    // Reset active index when results change
-    useEffect(() => {
-        setActiveIndex(-1);
-    }, [debouncedQuery]);
-
     const { data: searchResults } = useSearch(debouncedQuery, { limit: 8 });
-    const people = ((searchResults?.people ?? []) as PersonResult[]).filter(
-        (p) => !excludeIds.includes(p.id)
-    );
-    const listRef = useDropdownInDialog<HTMLDivElement>(open && !!debouncedQuery && people.length > 0, people.length, () => setOpen(false));
-
-    const handleSelect = (p: PersonResult) => {
-        onSelect(p.id, getDisplayName(p));
-        setQuery('');
-        setOpen(false);
-        setActiveIndex(-1);
-    };
-
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        if (!open || people.length === 0) return;
-        if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            setActiveIndex((i) => Math.min(i + 1, people.length - 1));
-        } else if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            setActiveIndex((i) => Math.max(i - 1, 0));
-        } else if (e.key === 'Enter' && activeIndex >= 0) {
-            e.preventDefault();
-            handleSelect(people[activeIndex]);
-        } else if (e.key === 'Escape') {
-            setOpen(false);
-            setActiveIndex(-1);
-        }
-    };
+    const people = ((searchResults?.people ?? []) as PersonResult[]).filter((p) => !excludeIds.includes(p.id));
+    const open = showDropdown && !!debouncedQuery && (people.length > 0 || !!onCreateNew);
+    const suggestions = useSuggestions<PersonResult>({
+        open,
+        text: query,
+        items: people,
+        results: searchResults,
+        onPick: (p) => {
+            onSelect(p.id, personResultName(p));
+            setQuery(onClear ? personResultName(p) : '');
+            setShowDropdown(false);
+        },
+        onClose: () => setShowDropdown(false),
+    });
 
     return (
         <div className={`relative ${className ?? ''}`}>
             <Input
                 placeholder={placeholder}
                 value={query}
-                onChange={(e) => { setQuery(e.target.value); setOpen(true); setActiveIndex(-1); }}
-                onFocus={() => setOpen(true)}
-                onBlur={() => setTimeout(() => setOpen(false), 150)}
-                onKeyDown={handleKeyDown}
+                onChange={(e) => { onClear?.(); setQuery(e.target.value); setShowDropdown(true); }}
+                onFocus={() => setShowDropdown(true)}
+                onBlur={() => setTimeout(() => setShowDropdown(false), 150)}
+                onKeyDown={suggestions.onKeyDown}
                 className="md:h-8"
                 autoFocus={autoFocus}
             />
-            {open && debouncedQuery && people.length > 0 && (
-                <div
-                    ref={listRef}
-                    data-dropdown
-                    className="absolute z-50 left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto"
+            {open && (
+                <SuggestionList
+                    suggestions={suggestions}
+                    itemKey={(p) => p.id}
+                    footer={onCreateNew && {
+                        label: <><UserPlus className="h-4 w-4 shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">Create &ldquo;{debouncedQuery}&rdquo;</span></>,
+                        onPick: () => { onCreateNew(debouncedQuery); setShowDropdown(false); },
+                    }}
                 >
-                    {people.map((p, i) => {
-                        const name = getDisplayName(p);
-                        const year = yearOf(p.birthDate);
-                        const firstName = p.names?.[0]?.first || p.names?.[0]?.given || '';
-                        const lastName = p.names?.[0]?.last || p.names?.[0]?.surname || '';
-                        const isActive = i === activeIndex;
-                        return (
-                            <button
-                                key={p.id}
-                                type="button"
-                                className={`w-full flex items-center gap-2 px-2 py-1.5 text-sm text-left transition-colors ${
-                                    isActive ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'
-                                }`}
-                                onMouseDown={() => handleSelect(p)}
-                                onMouseEnter={() => setActiveIndex(i)}
-                            >
-                                <CustomAvatar
-                                    firstName={firstName}
-                                    lastName={lastName}
-                                    className="h-6 w-6 text-[10px] shrink-0"
-                                    sex={p.sex}
-                                />
-                                <span className="flex-1 truncate">{name}</span>
-                                {year && (
-                                    <span className="text-xs text-muted-foreground shrink-0">b. {year}</span>
-                                )}
-                            </button>
-                        );
-                    })}
-                </div>
+                    {(p) => <PersonSuggestion person={p} />}
+                </SuggestionList>
             )}
         </div>
     );

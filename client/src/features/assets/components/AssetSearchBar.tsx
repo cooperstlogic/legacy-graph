@@ -1,10 +1,8 @@
 import { useRef, useState, useEffect } from 'react';
 import { useSearch } from '@/shared/api/hooks';
-import { useDropdownInDialog } from '@/shared/lib/scrollReveal';
+import { PersonSuggestion, SuggestionList, personResultName, useSuggestions, type PersonResult } from '@/shared/components/Suggestions';
 import { Badge } from '@/shared/ui/badge';
-import { CustomAvatar } from '@/shared/components/CustomAvatar';
 import { X, Search } from 'lucide-react';
-import { yearOf } from '@/shared/lib/dates';
 
 export interface PersonChipData {
     id: string;
@@ -19,18 +17,6 @@ interface AssetSearchBarProps {
     onRemovePerson: (id: string) => void;
 }
 
-type PersonResult = {
-    id: string;
-    names?: Array<{ first?: string; given?: string; last?: string; surname?: string }>;
-    birthDate?: string;
-    sex?: string;
-};
-
-function getDisplayName(p: PersonResult): string {
-    const n = p.names?.[0];
-    return `${n?.first || n?.given || ''} ${n?.last || n?.surname || ''}`.trim() || p.id;
-}
-
 export function AssetSearchBar({
     textValue,
     onTextChange,
@@ -41,7 +27,6 @@ export function AssetSearchBar({
     const inputRef = useRef<HTMLInputElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
     const [mentionQuery, setMentionQuery] = useState<string | null>(null);
-    const [activeIndex, setActiveIndex] = useState(-1);
 
     // Extract @mention from the current text value
     const mentionMatch = /@(\S*)$/.exec(textValue);
@@ -50,7 +35,6 @@ export function AssetSearchBar({
     // Sync mentionQuery state with the detected mention
     useEffect(() => {
         setMentionQuery(currentMentionQuery);
-        setActiveIndex(-1);
     }, [currentMentionQuery]);
 
     const excludeIds = selectedPeople.map((p) => p.id);
@@ -62,47 +46,37 @@ export function AssetSearchBar({
 
     const showDropdown = mentionQuery !== null && candidates.length > 0;
 
-    const listRef = useDropdownInDialog<HTMLDivElement>(showDropdown, candidates.length, () => setMentionQuery(null));
-
     const handleSelect = (p: PersonResult) => {
-        const name = getDisplayName(p);
+        const name = personResultName(p);
         // Strip the @<query> from text
         const newText = textValue.replace(/@\S*$/, '').trimEnd();
         onTextChange(newText);
         onAddPerson(p.id, name);
         setMentionQuery(null);
-        setActiveIndex(-1);
         inputRef.current?.focus();
     };
+
+    const suggestions = useSuggestions<PersonResult>({
+        open: showDropdown,
+        text: textValue,
+        items: candidates,
+        results: searchResults,
+        onPick: handleSelect,
+        onClose: () => setMentionQuery(null),
+    });
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         onTextChange(e.target.value);
     };
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        if (e.key === 'Escape') {
-            setMentionQuery(null);
-            return;
-        }
-
         // Backspace on empty text with no mention removes last chip
         if (e.key === 'Backspace' && textValue === '' && selectedPeople.length > 0) {
             onRemovePerson(selectedPeople[selectedPeople.length - 1].id);
             return;
         }
 
-        if (!showDropdown) return;
-
-        if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            setActiveIndex((i) => Math.min(i + 1, candidates.length - 1));
-        } else if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            setActiveIndex((i) => Math.max(i - 1, 0));
-        } else if (e.key === 'Enter' && activeIndex >= 0) {
-            e.preventDefault();
-            handleSelect(candidates[activeIndex]);
-        }
+        suggestions.onKeyDown(e);
     };
 
     return (
@@ -145,37 +119,9 @@ export function AssetSearchBar({
 
             {/* @mention dropdown */}
             {showDropdown && (
-                <div ref={listRef} data-dropdown className="absolute z-50 left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-md max-h-48 overflow-auto">
-                    {candidates.map((p, i) => {
-                        const name = getDisplayName(p);
-                        const year = yearOf(p.birthDate);
-                        const firstName = p.names?.[0]?.first || p.names?.[0]?.given || '';
-                        const lastName = p.names?.[0]?.last || p.names?.[0]?.surname || '';
-                        const isActive = i === activeIndex;
-                        return (
-                            <button
-                                key={p.id}
-                                type="button"
-                                className={`w-full flex items-center gap-2 px-2 py-1.5 text-sm text-left transition-colors ${
-                                    isActive ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'
-                                }`}
-                                onMouseDown={() => handleSelect(p)}
-                                onMouseEnter={() => setActiveIndex(i)}
-                            >
-                                <CustomAvatar
-                                    firstName={firstName}
-                                    lastName={lastName}
-                                    className="h-6 w-6 text-[10px] shrink-0"
-                                    sex={p.sex}
-                                />
-                                <span className="flex-1 truncate">{name}</span>
-                                {year && (
-                                    <span className="text-xs text-muted-foreground shrink-0">b. {year}</span>
-                                )}
-                            </button>
-                        );
-                    })}
-                </div>
+                <SuggestionList suggestions={suggestions} itemKey={(p) => p.id}>
+                    {(p) => <PersonSuggestion person={p} />}
+                </SuggestionList>
             )}
         </div>
     );
