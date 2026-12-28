@@ -62,7 +62,8 @@ async function findPerson(page: Page) {
         await page.getByPlaceholder('Find person…').blur();
         const { cy, k } = await settled(page);
         expect(k).toBeCloseTo(2.8, 2);
-        expect(Math.abs(cy - (await saved(page)).positions[OTHER].y)).toBeLessThan(1);
+        // Still where they were when the camera set off: the layout has come to rest, and won't move them later
+        expect(Math.abs(cy - (await saved(page)).positions[OTHER].y)).toBeLessThan(0.001);
     }).toPass({ timeout: 40_000 });
     const b = (await page.locator('canvas').first().boundingBox())!;
     return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
