@@ -2,7 +2,7 @@ import { useState, useEffect, useEffectEvent, useCallback, useRef } from 'react'
 import { createPortal } from 'react-dom';
 import { useUploadEventMedia, useAssets, useDeleteGalleryAsset } from '@/shared/api/hooks';
 import { useSavePerson } from '../useSavePerson';
-import type { Place } from '@/shared/api/people';
+import { eventForm, takeSaved, type EventForm } from '../eventForm';
 import { SmartDateInput, dateProblem, goToDateProblem, parseToISO } from '@/shared/components/SmartDateInput';
 import { AssetPickerDialog } from '@/features/assets/components/AssetPickerDialog';
 import type { PersonChipData } from '@/features/assets/components/AssetSearchBar';
@@ -24,7 +24,6 @@ import {
     Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
 } from '@/shared/ui/command';
 import { assetType } from '@/shared/lib/assets';
-import { formatPlaceDisplay } from '@/shared/lib/places';
 import { toast } from 'sonner';
 import { toastFailure } from '@/shared/lib/errorToast';
 import { usePermissions } from '@/shared/api/auth';
@@ -69,6 +68,15 @@ interface EventEditorDialogProps {
     initialEventType?: EventType;
     /** Whom a new divorce is from, unless the user picks someone else. */
     currentSpouseId?: string;
+}
+
+/** The person's events after a write made while the dialog stays open. */
+interface WrittenEvent {
+    events: Array<Record<string, unknown>>;
+    eventId: string;
+    /** The event as the form sent it, and the opening it was sent in. An upload sends no form. */
+    sent?: Record<string, unknown>;
+    opening?: object;
 }
 
 // ── Event Type Selector ──────────────────────────────────────────────────────
@@ -198,73 +206,77 @@ export function EventEditorDialog({
     const [eventType, setEventType] = useState<EventType>(
         (existingEvent?.type as EventType) ?? initialEventType ?? 'birth'
     );
-    const [date, setDate] = useState((existingEvent?.date as string) ?? '');
-    const [locationQuery, setLocationQuery] = useState(() => {
-        const loc = existingEvent?.location;
-        if (!loc) return '';
-        if (typeof loc === 'object' && loc !== null && 'name' in loc) return formatPlaceDisplay(loc as Place);
-        if (typeof loc === 'string') return loc;
-        return '';
-    });
-    const [locationPlace, setLocationPlace] = useState<Place | null>(() => {
-        const loc = existingEvent?.location;
-        if (loc && typeof loc === 'object' && 'name' in loc) return loc as Place;
-        return null;
-    });
-    const [description, setDescription] = useState((existingEvent?.description as string) ?? '');
-    const [partnerId, setPartnerId] = useState((existingEvent?.partner_id as string) ?? '');
-    const [marriageStatus, setMarriageStatus] = useState(
-        (existingEvent?.status as string) ?? 'married'
-    );
-    const [cause, setCause] = useState((existingEvent?.cause as string) ?? '');
-    const [title, setTitle] = useState((existingEvent?.title as string) ?? '');
-    const [organization, setOrganization] = useState((existingEvent?.organization as string) ?? '');
-    const [institution, setInstitution] = useState((existingEvent?.institution as string) ?? '');
-    const [degree, setDegree] = useState((existingEvent?.degree as string) ?? '');
-    const [householdId, setHouseholdId] = useState((existingEvent?.household_id as string) ?? '');
-    const [branch, setBranch] = useState((existingEvent?.branch as string) ?? '');
-    const [rank, setRank] = useState((existingEvent?.rank as string) ?? '');
-    const [siteName, setSiteName] = useState((existingEvent?.site_name as string) ?? '');
-    const [endDate, setEndDate] = useState((existingEvent?.end_date as string) ?? '');
-    const [isRange, setIsRange] = useState(Boolean(existingEvent?.end_date || existingEvent?.sort_end_date));
+    const [initial] = useState(() => eventForm(existingEvent));
+    const [date, setDate] = useState(initial.date);
+    const [locationQuery, setLocationQuery] = useState(initial.locationQuery);
+    const [locationPlace, setLocationPlace] = useState(initial.locationPlace);
+    const [description, setDescription] = useState(initial.description);
+    const [partnerId, setPartnerId] = useState(initial.partnerId);
+    const [marriageStatus, setMarriageStatus] = useState(initial.status);
+    const [cause, setCause] = useState(initial.cause);
+    const [title, setTitle] = useState(initial.title);
+    const [organization, setOrganization] = useState(initial.organization);
+    const [institution, setInstitution] = useState(initial.institution);
+    const [degree, setDegree] = useState(initial.degree);
+    const [householdId, setHouseholdId] = useState(initial.householdId);
+    const [branch, setBranch] = useState(initial.branch);
+    const [rank, setRank] = useState(initial.rank);
+    const [siteName, setSiteName] = useState(initial.siteName);
+    const [endDate, setEndDate] = useState(initial.endDate);
+    const [isRange, setIsRange] = useState(initial.isRange);
+
+    /** The event the fields were last filled from. */
+    const formEventRef = useRef(existingEvent);
+    const fillForm = (form: EventForm) => {
+        setDate(form.date);
+        setEndDate(form.endDate);
+        setIsRange(form.isRange);
+        setLocationQuery(form.locationQuery);
+        setLocationPlace(form.locationPlace);
+        setDescription(form.description);
+        setPartnerId(form.partnerId);
+        setMarriageStatus(form.status);
+        setCause(form.cause);
+        setTitle(form.title);
+        setOrganization(form.organization);
+        setInstitution(form.institution);
+        setDegree(form.degree);
+        setHouseholdId(form.householdId);
+        setBranch(form.branch);
+        setRank(form.rank);
+        setSiteName(form.siteName);
+        setEventAssets(form.assets);
+    };
 
     // Reset when the dialog opens, or opens on another event. Not when the cached event
     // merely changes (e.g. refetched after a save conflict, §5.5): that would wipe the
     // user's input.
     const resetForm = useEffectEvent(() => {
         setEventType((existingEvent?.type as EventType) ?? initialEventType ?? 'birth');
-        setDate((existingEvent?.date as string) ?? '');
-        setEndDate((existingEvent?.end_date as string) ?? '');
-        setIsRange(Boolean(existingEvent?.end_date || existingEvent?.sort_end_date));
-        const loc = existingEvent?.location;
-        if (loc && typeof loc === 'object' && 'name' in loc) {
-            setLocationQuery(formatPlaceDisplay(loc as Place));
-            setLocationPlace(loc as Place);
-        } else if (typeof loc === 'string') {
-            setLocationQuery(loc);
-            setLocationPlace(null);
-        } else {
-            setLocationQuery('');
-            setLocationPlace(null);
-        }
-        setDescription((existingEvent?.description as string) ?? '');
-        setPartnerId((existingEvent?.partner_id as string) ?? '');
-        setMarriageStatus((existingEvent?.status as string) ?? 'married');
-        setCause((existingEvent?.cause as string) ?? '');
-        setTitle((existingEvent?.title as string) ?? '');
-        setOrganization((existingEvent?.organization as string) ?? '');
-        setInstitution((existingEvent?.institution as string) ?? '');
-        setDegree((existingEvent?.degree as string) ?? '');
-        setHouseholdId((existingEvent?.household_id as string) ?? '');
-        setBranch((existingEvent?.branch as string) ?? '');
-        setRank((existingEvent?.rank as string) ?? '');
-        setSiteName((existingEvent?.site_name as string) ?? '');
-        setEventAssets((existingEvent?.assets as string[]) ?? []);
+        fillForm(eventForm(existingEvent));
+        formEventRef.current = existingEvent;
     });
     const existingEventKey = (existingEvent?.id as string | undefined) ?? existingEventIndex;
     useEffect(() => {
         if (isOpen) resetForm();
     }, [isOpen, existingEventKey, initialEventType]);
+
+    // A write made from the open dialog: the form takes what the server added to the event
+    const takeWritten = useEffectEvent(({ events, eventId, sent, opening }: WrittenEvent) => {
+        const saved = events.find(e => e.id === eventId);
+        if (!saved || openEventIdRef.current !== eventId) return;
+        const from = (opening === openingRef.current ? sent : undefined) ?? formEventRef.current ?? saved;
+        formEventRef.current = saved;
+        fillForm(takeSaved({
+            date, endDate, isRange, locationQuery, locationPlace, siteName, description, partnerId,
+            status: marriageStatus, cause, title, organization, institution, degree, householdId,
+            branch, rank, assets: eventAssets,
+        }, from, saved));
+    });
+    const [written, setWritten] = useState<WrittenEvent | null>(null);
+    useEffect(() => {
+        if (written) takeWritten(written);
+    }, [written]);
 
     const { savePerson, isPending: savingPerson } = useSavePerson();
 
@@ -668,10 +680,7 @@ export function EventEditorDialog({
                                                 { personId, eventId, file },
                                                 {
                                                     onSuccess: (result, variables) => {
-                                                        if (openEventIdRef.current === variables.eventId) {
-                                                            setEventAssets((prev) => prev.includes(result.filename)
-                                                                ? prev : [...prev, result.filename]);
-                                                        }
+                                                        setWritten({ events: result.events as WrittenEvent['events'], eventId: variables.eventId });
                                                         toast.success('File attached.');
                                                     },
                                                     onError: (error) => toastFailure('Upload failed.', error),
@@ -810,12 +819,16 @@ export function EventEditorDialog({
                                 if (lightboxFile === fn) setLightboxFile(next);
                                 if (isEdit) {
                                     const updatedEvent = { ...buildEvent(), assets: newAssets };
+                                    const opening = openingRef.current;
                                     const updatedEvents = currentEvents.map((e, i) =>
                                         i === existingEventIndex ? updatedEvent : e
                                     );
                                     savePerson(personId, { events: updatedEvents }, {
                                         success: 'Asset removed from event.',
                                         failure: 'Failed to remove asset from event.',
+                                        onSuccess: ({ events }) => {
+                                            if (existingEventId) setWritten({ events, eventId: existingEventId, sent: updatedEvent, opening });
+                                        },
                                     });
                                 }
                             }}

@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { toastFailure } from '@/shared/lib/errorToast';
 import { useUpdatePerson } from '@/shared/api/hooks';
 import { useSession } from '@/shared/api/auth';
+import type { PersonDetail } from '@/shared/api/people';
 import type { BaseVersion } from '@/shared/api/versions';
 import { notifyConflict } from '@/shared/lib/conflictToast';
 
@@ -15,7 +16,7 @@ export interface SavePersonOptions {
     subject?: string;
     /** Version the change was built from; defaults to the cached person's. */
     baseVersion?: BaseVersion;
-    onSuccess?: () => void;
+    onSuccess?: (saved: PersonDetail) => void;
     onError?: (error: unknown) => void;
 }
 
@@ -31,9 +32,9 @@ export function useSavePerson() {
 
     const savePerson = useCallback((id: string, updates: Record<string, unknown>, options: SavePersonOptions) => {
         const run = (baseVersion: BaseVersion) => mutate({ id, updates, baseVersion }, {
-            onSuccess: () => {
+            onSuccess: (saved) => {
                 if (options.success) toast.success(options.success);
-                options.onSuccess?.();
+                options.onSuccess?.(saved);
             },
             onError: (error) => {
                 const handled = notifyConflict(error, {

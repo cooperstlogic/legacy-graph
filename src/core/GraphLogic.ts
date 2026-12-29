@@ -1,6 +1,7 @@
 // src/core/GraphLogic.ts
 import Graph from 'graphology';
 import { Person } from '../schemas/PersonSchema';
+import { canBeSame, pair } from './coupleEvents';
 import { partnersOf } from './partnerIndex';
 
 export function getSiblings(graph: Graph, personId: string): string[] {
@@ -45,6 +46,16 @@ function eventsNaming(graph: Graph, personId: string, partnerId: string): Couple
 const hasDied = (graph: Graph, id: string) =>
     (graph.getNodeAttribute(id, 'data') as Person).events.some(e => e.type === 'death');
 
+/** The other person's copy of a marriage: as a save pairs them (§5.5), else the only one that can be it. */
+function copyOf(marriage: CoupleEvent, own: CoupleEvent[], others: CoupleEvent[]): CoupleEvent | undefined {
+    const pairs = pair(own, others);
+    const id = pairs.get(marriage.id);
+    if (id) return others.find(e => e.id === id);
+    const paired = new Set(pairs.values());
+    const candidates = others.filter(e => !paired.has(e.id) && canBeSame(e, marriage));
+    return candidates.length === 1 ? candidates[0] : undefined;
+}
+
 /**
  * How two people's marriage stands, from the events of both (§4.1 Couples), or null when
  * neither has a marriage with the other.
@@ -52,13 +63,18 @@ const hasDied = (graph: Graph, id: string) =>
 function coupleStatus(graph: Graph, a: string, b: string): Spouse['status'] | null {
     // An undated marriage came before the couple's dated divorce; an undated divorce ended it all
     const when = (e: CoupleEvent) => e.sort_date ?? (e.type === 'marriage' ? '' : '9999-12-31');
-    const events = [...eventsNaming(graph, a, b), ...eventsNaming(graph, b, a)];
-    const marriages = events.filter(e => e.type === 'marriage');
+    const [ofA, ofB] = [eventsNaming(graph, a, b), eventsNaming(graph, b, a)];
+    const events = [...ofA, ...ofB];
+    const [marriagesA, marriagesB] = [ofA, ofB].map(list => list.filter(e => e.type === 'marriage'));
+    const marriages = [...marriagesA, ...marriagesB];
     if (marriages.length === 0) return null;
     const last = marriages.map(when).sort().at(-1)!;
     if (events.some(e => e.type === 'divorce' && when(e) >= last)) return 'divorced';
-    // Both copies of the last marriage: one may say more than the other
-    const said = marriages.filter(e => when(e) === last).map(e => e.status);
+    // Both copies of the last marriage: one may say more than the other, also with a less exact date
+    const copies = (own: CoupleEvent[], others: CoupleEvent[]) =>
+        own.filter(e => when(e) === last).flatMap(e => [e, copyOf(e, own, others) ?? e]);
+    const said = [...copies(marriagesA, marriagesB), ...copies(marriagesB, marriagesA)]
+        .map(e => (e.type === 'marriage' ? e.status : undefined));
     if (said.includes('divorced')) return 'divorced';
     if (said.includes('widowed') || hasDied(graph, a) || hasDied(graph, b)) return 'widowed';
     return 'married';

@@ -46,7 +46,7 @@ export function partnersTouched(before: PersonEvent[], after: PersonEvent[]): st
  * show they are different ones. Files from before the copies were kept in step, and imports,
  * have copies whose ids or dates differ.
  */
-function pair(mine: CoupleEvent[], theirs: CoupleEvent[]): Map<string, string> {
+export function pair(mine: CoupleEvent[], theirs: CoupleEvent[]): Map<string, string> {
     const pairs = new Map<string, string>();
     const free = new Set(theirs);
     const take = (event: CoupleEvent, copy: CoupleEvent | undefined) => {

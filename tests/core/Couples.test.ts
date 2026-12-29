@@ -41,6 +41,29 @@ describe('couples', () => {
         expect(statuses('B')).toEqual([`A:${status}`]);
     });
 
+    it.each(['divorced', 'widowed'])('takes "%s" from either copy when their dates differ', (status) => {
+        const exact = { date: '5 May 1900', sort_date: '1900-05-05' };
+        put('A', [marriage('B', 1900, { status })]);
+        put('B', [marriage('A', 1900, exact)]);
+        put('C', [marriage('D', undefined, { id: 'c', status })]);
+        put('D', [marriage('C', 1900, { id: 'd' })]);
+        expect(statuses('A')).toEqual([`B:${status}`]);
+        expect(statuses('B')).toEqual([`A:${status}`]);
+        expect(statuses('C')).toEqual([`D:${status}`]);
+        expect(statuses('D')).toEqual([`C:${status}`]);
+    });
+
+    it('finds the last marriage\'s other copy among several, and leaves an earlier marriage\'s status out', () => {
+        const last = { id: 'last', date: '5 May 1920', sort_date: '1920-05-05' };
+        put('A', [marriage('B', 1900), marriage('B', 1920, { status: 'divorced' })]);
+        put('B', [marriage('A', 1920, last)]);
+        expect(statuses('A')).toEqual(['B:divorced']);
+        put('A', [marriage('B', 1900, { status: 'divorced' }), marriage('B', 1920)]);
+        expect(statuses('A')).toEqual(['B:married']);
+        put('A', [marriage('B', 1900, { status: 'divorced' })]);
+        expect(statuses('A')).toEqual(['B:married']);
+    });
+
     it('is divorced after a divorce, and married again after another marriage', () => {
         put('A', [marriage('B', 1900), divorce('B', 1910)]);
         put('B');

@@ -206,6 +206,14 @@ describe('Guest mode and private people', () => {
                     const found = (await request.get(`/api/search?q=${q}`).expect(200)).body;
                     expect([found.people, found.places], q).toEqual([[], []]);
                 }
+                // Nor through the stories that mention her
+                const stories = async (q: string, as?: string) => {
+                    const get = request.get(`/api/stories?q=${q}`);
+                    return (await (as ? get.set('Cookie', as) : get).expect(200)).body.stories.map((s: { id: string }) => s.id);
+                };
+                expect(await stories('Tromso')).toEqual([]);
+                expect(await stories('Oslo')).toContain('family');
+                expect(await stories('Tromso', cookie.viewer)).toContain('family');
                 const oslo = (await request.get('/api/search?q=Oslo').expect(200)).body;
                 expect(oslo.people.map((p: { id: string }) => p.id)).toEqual([ANNA]);
                 expect(oslo.places).toEqual([{ location: 'Oslo', count: 1 }]);
@@ -239,6 +247,7 @@ describe('Guest mode and private people', () => {
                 expect(JSON.stringify((await request.get('/api/map/events').expect(200)).body)).not.toContain('Tromso');
                 const found = (await request.get('/api/search?q=Tromso').expect(200)).body;
                 expect([found.people, found.places]).toEqual([[], []]);
+                expect((await request.get('/api/stories?q=Tromso').expect(200)).body.stories).toEqual([]);
                 expect(JSON.stringify((await request.get('/api/assets').expect(200)).body)).not.toContain('vows.jpg');
                 await request.get('/assets/vows.jpg').expect(404);
             } finally {

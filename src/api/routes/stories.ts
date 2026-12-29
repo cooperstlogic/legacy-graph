@@ -294,8 +294,9 @@ export async function storiesRoutes(server: FastifyInstance) {
 
             // Also resolve people whose names match the query (to find stories by tagged person).
             // Use searchPeopleIds to avoid the overhead of searching stories + places indexes.
-            const matchingPersonIds = await graphEngine.searchService.searchPeopleIds(searchQ, 1000);
-            // A guest's search must not find a story through a private person's name
+            const matchingPersonIds = await graphEngine.searchService.searchPeopleIds(searchQ, 1000, view?.withPrivatePartner);
+            // A guest's search must not find a story through a private person's name,
+            // nor through the place of a marriage with one
             if (view) for (const id of view.people) matchingPersonIds.delete(id);
 
             feedItems = feedItems.filter(s =>

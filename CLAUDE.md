@@ -125,6 +125,7 @@ client/src/
     people/      PeopleListPage, peopleList (sorts and columns by
                  width), PersonDetailPage, eventTypeConfig,
                  personPanels (desktop column layout rules),
+                 eventForm (event editor fields, and saves while open),
                  components/ (CreatePersonDialog, EventEditorDialog,
                  RelationshipEditorDialog, RelationshipSection,
                  AvatarCropDialog, PersonPanels (layout per width),

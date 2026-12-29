@@ -1,8 +1,11 @@
 // A marriage entered on one person's page is on both, and says how it stands
 // (SPECIFICATION.md §5.5 Couple events, §6.5.2–§6.5.6). Real backend, invented people.
+import fs from 'fs/promises';
+import path from 'path';
 import { test, expect, type Page } from '@playwright/test';
 
 const API = 'http://localhost:3000/api';
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 let ids: string[] = [];
 let [ada, bram] = ['', ''];
 
@@ -102,3 +105,41 @@ test('removing a spouse removes every marriage and divorce with them, from both'
         expect((await (await request.get(`${API}/people/${id}`)).json()).events).toEqual([]);
     }
 });
+
+for (const change of ['upload', 'remove'] as const) {
+    test(`a photo ${change} in the open editor keeps what only the partner's copy said on the next save`, async ({ page, request }) => {
+        const upload = async (name: string) => (await (await request.put(`${API}/people/${ada}/media`, {
+            multipart: { file: { name, mimeType: 'image/png', buffer: PNG } },
+        })).json()).filename as string;
+        const old = await upload('couple-old.png');
+        await request.put(`${API}/people/${ada}`, { data: { events: [
+            { id: 'wed', type: 'marriage', partner_id: bram, date: '1900', sort_date: '1900-01-01', description: 'Her note', assets: [old] },
+        ] } });
+        // The copies differ, as in files from before they were kept in step
+        const file = path.resolve('tests/fixtures/e2e-data/people', `${bram}.yaml`);
+        const before = await fs.readFile(file, 'utf8');
+        const after = before.replace('description: Her note', 'description: His note\n    site_name: Chapel');
+        expect(after).not.toBe(before);
+        await fs.writeFile(file, after);
+
+        await open(page, ada, 'Ada Couplesworth');
+        await page.getByRole('button', { name: /^Marriage/ }).click();
+        const description = page.getByPlaceholder('Optional notes...');
+        await expect(description).toHaveValue('Her note');
+        if (change === 'upload') {
+            await dialog(page).locator('input[type=file]').setInputFiles({ name: 'couple-new.png', mimeType: 'image/png', buffer: PNG });
+        } else {
+            await dialog(page).getByRole('button', { name: old }).first().click();
+            await page.getByRole('button', { name: /^Delete asset/ }).click();
+            await page.getByRole('button', { name: 'Remove from event' }).click();
+        }
+        await expect(description).toHaveValue('Her note\n\nHis note');
+        await dialog(page).getByRole('button', { name: 'Update' }).click();
+        await expect(dialog(page)).toHaveCount(0);
+        for (const id of [ada, bram]) {
+            const [event] = (await (await request.get(`${API}/people/${id}`)).json()).events;
+            expect(event).toMatchObject({ description: 'Her note\n\nHis note', site_name: 'Chapel' });
+            expect(event.assets).toHaveLength(change === 'upload' ? 2 : 0);
+        }
+    });
+}

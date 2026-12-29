@@ -396,8 +396,9 @@ export class SearchService {
      * Search only the person index and return matching person IDs.
      * Use this instead of `search()` when only person matching is needed (e.g. tagged-person
      * filtering in stories/assets) to avoid the extra overhead of searching stories and places.
+     * `couplePlacesOf`: people not to be found by the places of their marriages and divorces (§6.14).
      */
-    public async searchPeopleIds(query: string, limit = 1000): Promise<Set<string>> {
+    public async searchPeopleIds(query: string, limit = 1000, couplePlacesOf?: ReadonlySet<string>): Promise<Set<string>> {
         const words = query.trim().split(/\s+/).filter(Boolean);
         const perWordLimit = Math.min(Math.max(limit * 20, 200), 10_000);
         let peopleMap: Map<string, true> | null = null;
@@ -407,6 +408,7 @@ export class SearchService {
             const wordMap = new Map<string, true>();
             wordResults.forEach((fieldResult: any) => {
                 fieldResult.result.forEach((item: any) => {
+                    if (fieldResult.field === 'couplePlaces' && couplePlacesOf?.has(item.id)) return;
                     wordMap.set(item.id as string, true);
                 });
             });
