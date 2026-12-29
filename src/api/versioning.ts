@@ -107,11 +107,22 @@ export const PERSON_FILE_UNREADABLE = {
     code: 'PERSON_FILE_UNREADABLE',
 } as const;
 
+/** The commit message hint of an edit of a person. */
+export function updatePersonHint(before: SlimPerson | null, person: Person): OperationHint {
+    return {
+        kind: 'update_person',
+        subject: personDisplayName(person),
+        target: person.id,
+        detail: changedPersonFields(before, person).join(', ') || undefined,
+    };
+}
+
 /**
  * Write a full person to its file (the caller holds its lock), update the graph, and record
  * the writer. The person is parsed with `PersonSchema` first (throws when invalid, before
  * anything is written) and the parsed result is what is written: unknown fields dropped,
- * defaults filled. The graph node must exist. Returns the new version.
+ * defaults filled. The graph node must exist. Returns the new version. Only this file: a save
+ * that can change marriage or divorce events goes through `withPersonLock` (`personWrites.ts`).
  */
 export async function writePersonFile(
     services: Pick<AppServices, 'graphEngine' | 'txManager' | 'editCoordinator' | 'dataDir'>,
@@ -128,12 +139,7 @@ export async function writePersonFile(
     const label = primaryName ? `${primaryName.first} ${primaryName.last}` : id;
     const text = dumpYaml(person);
     // An edit unless the caller or the route says otherwise (create, upload, restore, ...)
-    const why: OperationHint = hint ?? currentWriteContext()?.hint ?? {
-        kind: 'update_person',
-        subject: personDisplayName(person),
-        target: id,
-        detail: changedPersonFields(oldSlim, person).join(', ') || undefined,
-    };
+    const why: OperationHint = hint ?? currentWriteContext()?.hint ?? updatePersonHint(oldSlim, person);
     await txManager.writeFile(relativePath, text, label, undefined, why);
     const version = contentVersion(text);
     editCoordinator.recordWrite(personKey(id), version, username);

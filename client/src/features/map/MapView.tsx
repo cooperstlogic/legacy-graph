@@ -5,6 +5,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 // bundling; `?worker&url` has Vite emit a self-contained worker chunk instead.
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { MapboxOverlay } from '@deck.gl/mapbox';
+import { findMapEvent, mapEventKey } from './mapEventKey';
 import type { Layer, PickingInfo } from '@deck.gl/core';
 import { Link, useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { useUIStore } from '@/shared/store/uiStore';
@@ -283,7 +284,7 @@ export function MapView() {
         if (!events.data) return;
         const id = eventParam;
         if (!id || lastOpenedEventId.current === id) return;
-        const target = events.data.events.find((e) => e.id === id);
+        const target = findMapEvent(events.data.events, id);
         if (!target) return;
         lastOpenedEventId.current = id;
         setDrawerEvents([target]);
@@ -306,10 +307,10 @@ export function MapView() {
     // Show one event's card (from a direct pick or a list selection) and deep-link it.
     const onSelectEvent = useCallback((evt: MapEvent) => {
         setDrawerActive(evt);
-        lastOpenedEventId.current = evt.id;
+        lastOpenedEventId.current = mapEventKey(evt);
         navigate({
             to: '/map',
-            search: (prev) => ({ ...prev, event: evt.id }),
+            search: (prev) => ({ ...prev, event: mapEventKey(evt) }),
             replace: true,
         });
     }, [navigate]);
@@ -346,7 +347,7 @@ export function MapView() {
             const seen = new Map<string, MapEvent>();
             for (const p of picks) {
                 const obj = p.object as MapEvent | undefined;
-                if (obj && !seen.has(obj.id)) seen.set(obj.id, obj);
+                if (obj && !seen.has(mapEventKey(obj))) seen.set(mapEventKey(obj), obj);
             }
             if (seen.size > 0) picked = [...seen.values()];
         }

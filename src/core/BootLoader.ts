@@ -4,6 +4,7 @@ import pLimit from 'p-limit';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { loadYaml } from './yaml';
+import { dropImpossibleParents } from './personLinks';
 import { PersonSchema, Person } from '../schemas/PersonSchema';
 
 export class BootLoader {
@@ -34,7 +35,7 @@ export class BootLoader {
                     const raw = loadYaml(content);
 
                     // Validate Zod Schema
-                    const data = PersonSchema.parse(raw);
+                    const data = dropImpossibleParents(PersonSchema.parse(raw));
 
                     // Validate Assets (Fsck)
                     if (data.assets && data.assets.length > 0) {

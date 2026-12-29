@@ -5,7 +5,7 @@ import * as path from 'path';
 import { saveUpload, UploadTooLargeError } from '../saveUpload';
 import { Person, PersonSchema, SlimPerson, toSlimPerson } from '../../schemas/PersonSchema';
 import { sliceTimeline, type TimelineItem, type PaginatedTimeline } from '../../core/TimelineSlicer';
-import { invalidateComputed } from '../../core/GraphLogic';
+import { dropPersonNode } from '../../core/GraphLogic';
 import type { AppInstance } from '../types';
 import { parseSortField, sortPeople } from '../peopleSort';
 import { safeChildPath } from '../../core/safePath';
@@ -14,9 +14,10 @@ import { storiesUsingAsset } from '../../core/assetRefs';
 import { ifMatchSatisfied } from '../../core/EditCoordinator';
 import {
     PERSON_FILE_UNREADABLE, loadFullPerson, personBirthYear, personDisplayName, personFilePath, personKey,
-    requestUsername, setVersionHeaders, writePersonFile,
+    requestUsername, setVersionHeaders,
 } from '../versioning';
-import { setOperationHint, type OperationHint } from '../../core/writeContext';
+import { PartnerUnreadableError, alsoChanged, impossibleLink, isLockRetry, partnerUnreadable, withPersonLock, type WriteWithPartners } from '../personWrites';
+import { setOperationHint } from '../../core/writeContext';
 import { fileHistory, parsePage } from '../../core/GitHistory';
 import { RepoChangedError, REPO_RESTORED } from '../../core/TransactionManager';
 import { hiddenStoryNodes, isGuest, guestPrivacyView, redactPersonBody, visibleFiles } from '../../core/privacy';
@@ -34,7 +35,8 @@ const isAllowedFile = (filename: string, mimetype: string) => {
 };
 
 export async function peopleRoutes(server: FastifyInstance) {
-    const { graphEngine, txManager, dataDir, editCoordinator } = (server as AppInstance).appServices;
+    const { appServices } = server as AppInstance;
+    const { graphEngine, txManager, dataDir, editCoordinator } = appServices;
 
     /** Person as `GET /api/people/:id` returns it (default timeline), for 409 bodies. */
     const personResponse = async (id: string, timeline?: TimelineItem[] | PaginatedTimeline) => {
@@ -59,10 +61,6 @@ export async function peopleRoutes(server: FastifyInstance) {
             version: loaded.version,
         };
     };
-
-    const writePerson = (
-        id: string, oldSlim: SlimPerson | null, person: Person, username: string | null, hint?: OperationHint,
-    ) => writePersonFile({ graphEngine, txManager, editCoordinator, dataDir }, id, oldSlim, person, username, hint);
 
     /** Display name of a person in the graph (for commit messages). */
     const graphName = (id: string) => personDisplayName(graphEngine.getGraph().getNodeAttributes(id).data as SlimPerson);
@@ -222,27 +220,30 @@ export async function peopleRoutes(server: FastifyInstance) {
 
             const relativePath = personKey(newPerson.id);
             const graph = graphEngine.getGraph();
+            const impossible = impossibleLink(graph, null, newPerson);
+            if (impossible) return reply.status(400).send({ error: impossible, code: 'VALIDATION_ERROR' });
             graph.addNode(newPerson.id, { type: 'person', data: toSlimPerson(newPerson) });
             graphEngine.registerPersonFile(newPerson.id, path.join(dataDir, relativePath));
-            let version: string;
+            let written: Awaited<ReturnType<WriteWithPartners>>;
             try {
                 const year = personBirthYear(newPerson);
                 const subject = `${personDisplayName(newPerson)}${year ? ` (${year})` : ''}`;
-                version = await editCoordinator.runExclusive(relativePath, () =>
-                    writePerson(newPerson.id, null, newPerson, requestUsername(request), {
+                written = await withPersonLock(appServices, newPerson.id, write =>
+                    write(null, newPerson, requestUsername(request), {
                         kind: 'create_person', subject, target: newPerson.id,
                     }));
             } catch (writeError) {
                 // No file was written: take the person back out of the graph
-                if (graph.hasNode(newPerson.id)) graph.dropNode(newPerson.id);
+                if (graph.hasNode(newPerson.id)) dropPersonNode(graph, newPerson.id);
                 graphEngine.unregisterPersonFile(newPerson.id);
                 throw writeError;
             }
 
-            setVersionHeaders(reply, version);
-            return reply.status(201).send({ ...newPerson, _version: version });
+            setVersionHeaders(reply, written.version);
+            return reply.status(201).send({ ...written.person, _version: written.version, ...alsoChanged(written) });
         } catch (error: unknown) {
             if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
+            if (error instanceof PartnerUnreadableError) return reply.status(409).send(partnerUnreadable(error));
             console.error('[API] Error creating person:', error);
             return reply.status(400).send({
                 error: 'Invalid person data',
@@ -268,7 +269,7 @@ export async function peopleRoutes(server: FastifyInstance) {
         }
 
         const relativePath = personKey(id);
-        return editCoordinator.runExclusive(relativePath, async () => {
+        return withPersonLock(appServices, id, async (write) => {
             const loaded = await loadFullPerson(graphEngine, dataDir, id);
             if (!loaded) {
                 return reply.status(404).send({ error: 'Person not found', code: 'PERSON_NOT_FOUND' });
@@ -312,11 +313,16 @@ export async function peopleRoutes(server: FastifyInstance) {
                     last_modified: new Date().toISOString(),
                 });
 
-                const version = await writePerson(id, oldSlim, person, requestUsername(request));
-                setVersionHeaders(reply, version, previous);
-                return { ...person, _version: version };
+                const impossible = impossibleLink(graph, oldSlim, person);
+                if (impossible) return reply.status(400).send({ error: impossible, code: 'VALIDATION_ERROR' });
+
+                const written = await write(oldSlim, person, requestUsername(request));
+                setVersionHeaders(reply, written.version, previous);
+                return { ...written.person, _version: written.version, ...alsoChanged(written) };
             } catch (error: unknown) {
+                if (isLockRetry(error)) throw error;
                 if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
+                if (error instanceof PartnerUnreadableError) return reply.status(409).send(partnerUnreadable(error));
                 console.error('[API] Error updating person:', error);
                 return reply.status(400).send({
                     error: 'Invalid person data',
@@ -366,35 +372,31 @@ export async function peopleRoutes(server: FastifyInstance) {
         // Remove the YAML file and stage the deletion in git (in one step: refused, before
         // anything is removed, if a full restore ran since this request started)
         const relativePath = path.join('people', `${id}.yaml`);
-        try {
-            await txManager.deleteFile(relativePath, id);
-        } catch (error: unknown) {
-            if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
-            throw error;
-        }
-
-        // Remove person's assets directory if it exists
-        try {
-            await fs.rm(personAssetsDir, { recursive: true, force: true });
-        } catch {
-            // May not exist
-        }
-
-        // Remove from graph (drops edges + search index)
-        if (graph.hasNode(id)) {
-            // Invalidate computed relationships for connected nodes before removal
-            const neighbors = graph.neighbors(id);
-            graph.dropNode(id);
-            graphEngine.searchService.removePerson(id);
-            for (const neighbor of neighbors) {
-                if (graph.hasNode(neighbor)) {
-                    invalidateComputed(graph, neighbor);
-                }
+        // Under the person's lock: a save under way, of a partner's too, would write the file again
+        return editCoordinator.runExclusive(personKey(id), async () => {
+            try {
+                await txManager.deleteFile(relativePath, id);
+            } catch (error: unknown) {
+                if (error instanceof RepoChangedError) return reply.status(409).send(REPO_RESTORED);
+                throw error;
             }
-            graphEngine.emit('graph-updated');
-        }
 
-        return { ok: true };
+            // Remove person's assets directory if it exists
+            try {
+                await fs.rm(personAssetsDir, { recursive: true, force: true });
+            } catch {
+                // May not exist
+            }
+
+            // Remove from graph (drops edges + search index)
+            if (graph.hasNode(id)) {
+                dropPersonNode(graph, id);
+                graphEngine.searchService.removePerson(id);
+                graphEngine.emit('graph-updated');
+            }
+
+            return { ok: true };
+        });
     });
 
     server.put<{
@@ -470,7 +472,7 @@ export async function peopleRoutes(server: FastifyInstance) {
             }, txManager);
 
             // Read the person only now, under its lock: the upload may have taken a while
-            const written = await editCoordinator.runExclusive(personKey(id), async () => {
+            const written = await withPersonLock(appServices, id, async (write) => {
                 const loaded = await loadFullPerson(graphEngine, dataDir, id);
                 if (!loaded) return null;
                 if (!loaded.heavyLoaded) return 'unreadable' as const;
@@ -479,7 +481,7 @@ export async function peopleRoutes(server: FastifyInstance) {
                     fullPerson.assets.push(uniqueFilename);
                 }
                 fullPerson.last_modified = new Date().toISOString();
-                const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
+                const { version } = await write(loaded.slim, fullPerson, requestUsername(request));
                 return { fullPerson, version, previous: loaded.version };
             });
             if (!written) {
@@ -534,7 +536,7 @@ export async function peopleRoutes(server: FastifyInstance) {
         setOperationHint({ kind: 'delete_media', subject: graphName(id), target: id });
 
         // Unlink from person.assets[] and persist
-        const unlinked = await editCoordinator.runExclusive(personKey(id), async () => {
+        const unlinked = await withPersonLock(appServices, id, async (write) => {
             const loaded = await loadFullPerson(graphEngine, dataDir, id);
             if (!loaded || !assetPath || !loaded.person.assets.includes(filename)) return null;
             if (!loaded.heavyLoaded) return 'unreadable' as const;
@@ -543,7 +545,7 @@ export async function peopleRoutes(server: FastifyInstance) {
                 assets: loaded.person.assets.filter(a => a !== filename),
                 last_modified: new Date().toISOString(),
             };
-            const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
+            const { version } = await write(loaded.slim, fullPerson, requestUsername(request));
             return { version, previous: loaded.version };
         });
         if (unlinked === 'unreadable') return reply.status(409).send(PERSON_FILE_UNREADABLE);
@@ -624,7 +626,7 @@ export async function peopleRoutes(server: FastifyInstance) {
 
         setOperationHint({ kind: 'unlink_asset', subject: graphName(id), target: id, detail: filename });
 
-        const result = await editCoordinator.runExclusive(personKey(id), async () => {
+        const result = await withPersonLock(appServices, id, async (write) => {
             const loaded = await loadFullPerson(graphEngine, dataDir, id);
             if (!loaded) return null;
             const current = loaded.person;
@@ -642,7 +644,7 @@ export async function peopleRoutes(server: FastifyInstance) {
                 })),
                 last_modified: new Date().toISOString(),
             };
-            const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
+            const { version } = await write(loaded.slim, fullPerson, requestUsername(request));
             return { version, previous: loaded.version };
         });
 

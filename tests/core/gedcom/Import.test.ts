@@ -384,4 +384,38 @@ describe('GedcomReader', () => {
         expect(birth!.sort_date).toBe('1873-09-28');
         expect(death!.sort_date).toBe('1889-07-25');
     });
+
+    it('gives both copies of a marriage or divorce one id, and makes no impossible links', async () => {
+        const { people } = await new GedcomReader().parse(`
+0 HEAD
+0 @I1@ INDI
+1 NAME Orla /Example/
+0 @I2@ INDI
+1 NAME Piet /Example/
+0 @I3@ INDI
+1 NAME Quin /Example/
+0 @F1@ FAM
+1 HUSB @I2@
+1 WIFE @I1@
+1 MARR
+1 DIV
+1 CHIL @I3@
+0 @F2@ FAM
+1 HUSB @I2@
+1 WIFE @I1@
+1 CHIL @I3@
+1 CHIL @I1@
+0 @F3@ FAM
+1 HUSB @I3@
+1 WIFE @I3@
+0 TRLR
+`);
+        const [orla, piet, quin] = ['Orla', 'Piet', 'Quin'].map(n => people.find(p => p.names[0].first === n)!);
+        const ids = (p: typeof orla) => p.events.map(e => `${e.type} ${e.id}`).sort();
+        expect(ids(orla)).toEqual(ids(piet));
+        expect(new Set(ids(orla)).size).toBe(3);
+        expect(quin.relationships.parents.map(p => p.id)).toEqual([piet.id, orla.id]);
+        expect(orla.relationships.parents.map(p => p.id)).toEqual([piet.id]);
+        expect(quin.events).toEqual([]);
+    });
 });

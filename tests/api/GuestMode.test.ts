@@ -187,6 +187,74 @@ describe('Guest mode and private people', () => {
             expect(stats).toMatchObject({ totalPeople: 3, totalFamilies: 0 });
         });
 
+        it('keeps what a marriage with a private person says from guests, wherever it could show', async () => {
+            const { events: original } = (await request.get(`/api/people/${ANNA}`).set('Cookie', cookie.admin).expect(200)).body;
+            const save = (events: object[]) => request.put(`/api/people/${ANNA}`).set('Cookie', cookie.admin).send({ events }).expect(200);
+            await save(original.map((e: { id: string }) => (e.id === 'm1'
+                ? { ...e, description: 'Eloped', site_name: 'Registry', location: { name: 'Tromso', lat: 69.6, lng: 18.9 } }
+                : { ...e, description: 'At home' })));
+            try {
+                const body = (await request.get(`/api/people/${ANNA}`).expect(200)).body;
+                for (const events of [body.events, body.timeline.flatMap((t: { data?: { id?: string } }) => (t.data?.id ? [t.data] : []))]) {
+                    const text = JSON.stringify(events);
+                    for (const hidden of ['Eloped', 'Registry', 'Tromso']) expect(text).not.toContain(hidden);
+                    expect(events.find((e: { id: string }) => e.id === 'm1')).toMatchObject({ type: 'marriage', date: '1925', partner_id: PRIVATE });
+                    expect(text).toContain('At home');
+                }
+                expect(JSON.stringify((await request.get('/api/map/events').expect(200)).body)).not.toContain('Tromso');
+                for (const q of ['Tromso', 'Registry']) {
+                    const found = (await request.get(`/api/search?q=${q}`).expect(200)).body;
+                    expect([found.people, found.places], q).toEqual([[], []]);
+                }
+                // Nor through the stories that mention her
+                const stories = async (q: string, as?: string) => {
+                    const get = request.get(`/api/stories?q=${q}`);
+                    return (await (as ? get.set('Cookie', as) : get).expect(200)).body.stories.map((s: { id: string }) => s.id);
+                };
+                expect(await stories('Tromso')).toEqual([]);
+                expect(await stories('Oslo')).toContain('family');
+                expect(await stories('Tromso', cookie.viewer)).toContain('family');
+                const oslo = (await request.get('/api/search?q=Oslo').expect(200)).body;
+                expect(oslo.people.map((p: { id: string }) => p.id)).toEqual([ANNA]);
+                expect(oslo.places).toEqual([{ location: 'Oslo', count: 1 }]);
+                // Signed in, all of it is there
+                const signedIn = (await request.get('/api/search?q=Tromso').set('Cookie', cookie.viewer).expect(200)).body;
+                expect(signedIn.people.map((p: { id: string }) => p.id).sort()).toEqual([ANNA, BOB].sort());
+                expect(signedIn.places).toEqual([{ location: 'Tromso', count: 2 }]);
+            } finally {
+                await save(original);
+            }
+        });
+
+        it('still keeps it from them once the private person is deleted', async () => {
+            const { events: original } = (await request.get(`/api/people/${ANNA}`).set('Cookie', cookie.admin).expect(200)).body;
+            const save = (events: object[]) => request.put(`/api/people/${ANNA}`).set('Cookie', cookie.admin).send({ events }).expect(200);
+            fs.writeFileSync(path.join(dataDir, 'assets', 'vows.jpg'), 'fake vows.jpg');
+            const eve = (await request.post('/api/people').set('Cookie', cookie.admin).send({
+                names: [{ first: 'Eve', last: 'Guestly' }], sex: 'U',
+            }).expect(201)).body.id;
+            await request.put(`/api/people/${eve}`).set('Cookie', cookie.admin).send({ private: true }).expect(200);
+            await request.put(`/api/people/${eve}`).set('Cookie', cookie.admin).send({
+                assets: ['vows.jpg'],
+                events: [{ id: 'eve', type: 'marriage', partner_id: ANNA, date: '1940', sort_date: '1940-01-01', description: 'Eloped', assets: ['vows.jpg'], location: { name: 'Tromso', lat: 69.6, lng: 18.9 } }],
+            }).expect(200);
+            try {
+                await request.delete(`/api/people/${eve}`).set('Cookie', cookie.admin).expect(200);
+                const signedIn = (await request.get(`/api/people/${ANNA}`).set('Cookie', cookie.admin).expect(200)).body;
+                expect(JSON.stringify(signedIn.events)).toContain('Eloped');
+                const text = JSON.stringify((await request.get(`/api/people/${ANNA}`).expect(200)).body);
+                for (const hidden of ['Eloped', 'Tromso', 'vows.jpg', eve]) expect(text).not.toContain(hidden);
+                expect(JSON.stringify((await request.get('/api/map/events').expect(200)).body)).not.toContain('Tromso');
+                const found = (await request.get('/api/search?q=Tromso').expect(200)).body;
+                expect([found.people, found.places]).toEqual([[], []]);
+                expect((await request.get('/api/stories?q=Tromso').expect(200)).body.stories).toEqual([]);
+                expect(JSON.stringify((await request.get('/api/assets').expect(200)).body)).not.toContain('vows.jpg');
+                await request.get('/assets/vows.jpg').expect(404);
+            } finally {
+                await save(original);
+            }
+        });
+
         it('does not walk a lineage through a private person', async () => {
             const guest = (await request.get(`/api/map/events?lineage=${CARL}`).expect(200)).body;
             expect(guest.events).toEqual([]);

@@ -1,11 +1,22 @@
 import { test, expect } from '@playwright/test';
 import { waitForDashboard } from './helpers';
 
+const API = 'http://localhost:3000/api';
+
 test.describe('CUJ 2: Search Navigation', () => {
-    test.beforeEach(async ({ page }) => {
+    let personId: string;
+
+    test.beforeEach(async ({ page, request }) => {
+        // Its own person: the fixture has nobody of this name, and other tests' imports may not have run
+        const created = await request.post(`${API}/people`, { data: { names: [{ first: 'Searchable', last: 'Bach', primary: true }], sex: 'U' } });
+        personId = (await created.json()).id;
         // Wait for the app to be ready before interacting
         await page.goto('/');
         await waitForDashboard(page);
+    });
+
+    test.afterEach(async ({ request }) => {
+        await request.delete(`${API}/people/${personId}`);
     });
 
     test('opens command palette, searches, and navigates to person detail', async ({ page }) => {
@@ -19,7 +30,7 @@ test.describe('CUJ 2: Search Navigation', () => {
         const cmdInput = page.locator('input[placeholder*="Search"]').first();
         await expect(cmdInput).toBeVisible({ timeout: 5_000 });
 
-        // 2. Type a name that exists in the fixture data
+        // 2. Type the name of the person made above
         await cmdInput.type('Bach');
 
         // 3. Wait for results (toBeVisible timeout covers debounce + network latency)

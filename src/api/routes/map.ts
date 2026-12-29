@@ -3,7 +3,7 @@ import type { AppInstance } from '../types';
 import type { SlimPerson } from '../../schemas/PersonSchema';
 import type { LegacyEvent } from '../../schemas/EventSchema';
 import { getLineage } from '../../core/GraphLogic';
-import { isGuest, guestPrivacyView, visibleFiles } from '../../core/privacy';
+import { isGuest, guestPrivacyView, hidesDetails, visibleFiles } from '../../core/privacy';
 
 interface MapEvent {
     id: string;
@@ -118,6 +118,7 @@ export async function mapRoutes(server: FastifyInstance) {
 
             for (const raw of data.events) {
                 const evt = raw as LegacyEvent;
+                if (view && hidesDetails(evt, view)) continue;
                 const loc = evt.location;
                 if (!loc || typeof loc !== 'object') continue;
                 if (typeof loc.lat !== 'number' || typeof loc.lng !== 'number') continue;

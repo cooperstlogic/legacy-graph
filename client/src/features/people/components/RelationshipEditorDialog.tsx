@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 import { toastFailure } from '@/shared/lib/errorToast';
 import { notifyConflict } from '@/shared/lib/conflictToast';
 import { useSavePerson } from '../useSavePerson';
+import { isMarriageWith, type SpouseSummary } from '../marriage';
 import { X } from 'lucide-react';
 
 const RELATIONSHIP_TYPES = ['biological', 'adopted', 'step', 'foster'] as const;
@@ -26,7 +27,7 @@ interface RelationshipEditorDialogProps {
     personId: string;
     currentParents: Array<{ id: string; type: string }>;
     currentChildIds: string[];
-    allSpouses: Array<{ id: string; status: string; sortDate: string }>;
+    allSpouses: SpouseSummary[];
     currentEvents: Array<Record<string, unknown>>;
     siblings?: string[];
 }
@@ -226,18 +227,8 @@ export function RelationshipEditorDialog({
 
         setSaving(true);
         try {
-            // Write marriage event on the current person
+            // The server saves it on the spouse too (§5.5 Couple events)
             await updatePerson.mutateAsync({ id: personId, updates: { events: [...currentEvents, buildEvent(newSpouseId)] } });
-
-            // Write the reverse marriage event on the spouse so their page shows the link too
-            const spouse = await peopleApi.getPerson(newSpouseId);
-            const spouseEvents = (spouse.events ?? []) as Array<Record<string, unknown>>;
-            const alreadyLinked = spouseEvents.some(
-                (e) => (e.type === 'marriage' || e.type === 'divorce') && e.partner_id === personId
-            );
-            if (!alreadyLinked) {
-                await updatePerson.mutateAsync({ id: newSpouseId, updates: { events: [...spouseEvents, buildEvent(personId)] }, baseVersion: spouse._version });
-            }
 
             toast.success('Spouse added.');
             setNewSpouseId('');
@@ -251,26 +242,19 @@ export function RelationshipEditorDialog({
     };
 
     const handleRemoveSpouse = async (spouseId: string) => {
-        const idx = currentEvents.reduceRight((found, e, i) =>
-            found === -1 && (e.type === 'marriage' || e.type === 'divorce') && e.partner_id === spouseId ? i : found
-        , -1);
-        if (idx === -1) { toast.error('Could not find the marriage event to remove.'); return; }
-
         setSaving(true);
         try {
-            // Remove marriage event from the current person
-            const updatedEvents = currentEvents.filter((_, i) => i !== idx);
-            await updatePerson.mutateAsync({ id: personId, updates: { events: updatedEvents } });
-
-            // Also remove the reverse event from the spouse's record
+            // Every marriage and divorce with them; the server takes them off the spouse too
+            const kept = currentEvents.filter((e) => !isMarriageWith(e, spouseId));
+            if (kept.length < currentEvents.length) {
+                await updatePerson.mutateAsync({ id: personId, updates: { events: kept } });
+            }
+            // What only the spouse's file has (a hand edit, or saved before both were kept in step)
             const spouse = await peopleApi.getPerson(spouseId);
-            const spouseEvents = (spouse.events ?? []) as Array<Record<string, unknown>>;
-            const reverseIdx = spouseEvents.reduceRight((found, e, i) =>
-                found === -1 && (e.type === 'marriage' || e.type === 'divorce') && e.partner_id === personId ? i : found
-            , -1);
-            if (reverseIdx !== -1) {
-                const updatedSpouseEvents = spouseEvents.filter((_, i) => i !== reverseIdx);
-                await updatePerson.mutateAsync({ id: spouseId, updates: { events: updatedSpouseEvents }, baseVersion: spouse._version });
+            const theirs = spouse.events.filter((e) => !isMarriageWith(e, personId));
+            if (theirs.length < spouse.events.length) {
+                await updatePerson.mutateAsync({ id: spouseId, updates: { events: theirs }, baseVersion: spouse._version });
+                queryClient.invalidateQueries({ queryKey: ['person', personId] });
             }
 
             toast.success('Spouse removed.');

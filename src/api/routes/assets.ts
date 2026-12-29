@@ -13,6 +13,7 @@ import { safeChildPath } from '../../core/safePath';
 import { isGuest, guestPrivacyView } from '../../core/privacy';
 import { contentVersion } from '../../core/EditCoordinator';
 import { setOperationHint } from '../../core/writeContext';
+import { alsoChanged, withPersonLock } from '../personWrites';
 import { PERSON_FILE_UNREADABLE, loadFullPerson, personDisplayName, personKey, requestUsername, setVersionHeaders, storyKey, writePersonFile } from '../versioning';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.heif', '.tiff', '.tif', '.svg']);
@@ -501,7 +502,7 @@ export async function assetsRoutes(server: FastifyInstance) {
             }, txManager);
 
             // Read the person only now, under its lock: the upload may have taken a while
-            const written = await editCoordinator.runExclusive(personKey(id), async () => {
+            const written = await withPersonLock((server as AppInstance).appServices, id, async (write) => {
                 const loaded = await loadFullPerson(graphEngine, dataDir, id);
                 if (!loaded || !loaded.person.events.some(e => e.id === eventId)) return null;
                 if (!loaded.heavyLoaded) return 'unreadable' as const;
@@ -516,8 +517,8 @@ export async function assetsRoutes(server: FastifyInstance) {
                         : [...loaded.person.assets, uniqueFilename],
                     last_modified: new Date().toISOString(),
                 };
-                const version = await writePerson(id, loaded.slim, fullPerson, requestUsername(request));
-                return { fullPerson, version, previous: loaded.version };
+                const result = await write(loaded.slim, fullPerson, requestUsername(request));
+                return { ...result, previous: loaded.version };
             });
             if (!written) {
                 return reply.status(404).send({ error: 'Event not found', code: 'EVENT_NOT_FOUND' });
@@ -525,7 +526,7 @@ export async function assetsRoutes(server: FastifyInstance) {
             if (written === 'unreadable') return reply.status(409).send(PERSON_FILE_UNREADABLE);
 
             setVersionHeaders(reply, written.version, written.previous);
-            return { filename: uniqueFilename, events: written.fullPerson.events, _version: written.version };
+            return { filename: uniqueFilename, events: written.person.events, _version: written.version, ...alsoChanged(written) };
         }
     );
 

@@ -160,6 +160,11 @@ function peopleChanged(queryClient: QueryClient) {
     for (const key of ['people', 'search', 'graphData', 'map/events']) queryClient.invalidateQueries({ queryKey: [key] });
 }
 
+/** Refetch the partners a save changed too (a marriage or divorce is in both files, §5.5). */
+function partnersChanged(queryClient: QueryClient, ids: string[] | undefined) {
+    for (const id of ids ?? []) queryClient.invalidateQueries({ queryKey: ['person', id] });
+}
+
 export const useCreatePerson = () => {
     const queryClient = useQueryClient();
 
@@ -355,13 +360,17 @@ export const useUpdatePerson = () => {
             }, { ifMatch: baseVersion ?? (() => cachedPersonVersion(queryClient, id)) });
             return response.json() as Promise<PersonDetail>;
         },
-        onSuccess: (data, variables) => {
+        onSuccess: ({ _also_changed, ...data }, variables) => {
+            partnersChanged(queryClient, _also_changed);
             // Show the saved data at once (keeping _computed / timeline until the refetch),
             // so a follow-up save builds on it.
             queryClient.setQueriesData<PersonDetail>({ queryKey: ['person', variables.id] }, (old) =>
                 old ? { ...old, ...data, _computed: old._computed, timeline: old.timeline } : old);
         },
         onSettled: (_data, _error, variables) => {
+            // Relatives' pages say things worked out from this person (a death makes the partner
+            // widowed): they are fetched again when next opened
+            queryClient.invalidateQueries({ queryKey: ['person'], refetchType: 'none' });
             queryClient.invalidateQueries({ queryKey: ['person', variables.id] });
             peopleChanged(queryClient);
         }
@@ -431,6 +440,7 @@ export const useUploadEventMedia = () => {
         mutationFn: ({ personId, eventId, file }: { personId: string; eventId: string; file: File }) =>
             uploadEventMedia(personId, eventId, file),
         onSuccess: (data, variables) => {
+            partnersChanged(queryClient, data._also_changed);
             // syncCachedVersions has already moved the cached version to this write's. Put the
             // write's events in the cache with it, so a save built from the cache before the
             // refetch lands still includes the upload instead of passing If-Match and dropping it.
@@ -477,8 +487,9 @@ export const useUnlinkAsset = () => {
     return useMutation({
         mutationFn: ({ personId, filename }: { personId: string; filename: string }) =>
             unlinkAssetFromPerson(personId, filename),
-        onSettled: (_data, _error, variables) => {
-            queryClient.invalidateQueries({ queryKey: ['person', variables.personId] });
+        onSettled: () => {
+            // Everyone: a file on a marriage or divorce is unlinked from the partner's copy too
+            queryClient.invalidateQueries({ queryKey: ['person'] });
             queryClient.invalidateQueries({ queryKey: ['assets'] });
         },
     });
@@ -593,7 +604,8 @@ export const useRestore = () => {
                 queryClient.invalidateQueries();
                 return;
             }
-            for (const key of [['person', result.personId], ['people'], ['search'], ['graphData'], ['stats'],
+            // Everyone: marriages and divorces are put back on the partners too
+            for (const key of [['person'], ['people'], ['search'], ['graphData'], ['stats'],
                 ['personHistory', result.personId], ['gitLog'], GIT_STATUS_QUERY_KEY]) {
                 queryClient.invalidateQueries({ queryKey: key });
             }

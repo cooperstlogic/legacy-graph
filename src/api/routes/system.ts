@@ -14,10 +14,14 @@ import {
 import { loadYaml } from '../../core/yaml';
 import { isGuest, guestPrivacyView, visibleFiles } from '../../core/privacy';
 import { safeChildPath } from '../../core/safePath';
-import { PersonSchema, toSlimPerson } from '../../schemas/PersonSchema';
+import { PersonSchema, toSlimPerson, type SlimPerson } from '../../schemas/PersonSchema';
 import {
-    loadFullPerson, personDisplayName, personFilePath, personKey, requestUsername, setVersionHeaders, writePersonFile,
+    loadFullPerson, personDisplayName, personFilePath, personKey, requestUsername, setVersionHeaders,
 } from '../versioning';
+import { withPersonLock } from '../personWrites';
+import { dropPersonNode, type Spouse } from '../../core/GraphLogic';
+import { canBeSame, isCoupleEvent, type CoupleEvent } from '../../core/coupleEvents';
+import { dropImpossibleParents } from '../../core/personLinks';
 
 /** Longest custom commit message accepted by `POST /api/system/commit`. */
 const MAX_COMMIT_MESSAGE = 1000;
@@ -27,7 +31,7 @@ const toMB = (bytes: number) => Math.round((bytes / (1024 * 1024)) * 10) / 10;
 
 export async function systemRoutes(server: FastifyInstance) {
     const services = (server as AppInstance).appServices;
-    const { graphEngine, txManager, dataDir, editCoordinator } = services;
+    const { graphEngine, txManager, dataDir } = services;
 
     /** The tree's size (graph node and edge counts) is shown only with a valid session, or
      *  with auth off: these routes are public, and guests must not learn how much is hidden
@@ -115,13 +119,9 @@ export async function systemRoutes(server: FastifyInstance) {
                     lastModified = person.last_modified;
                 }
 
-                const events = person.events || [];
-                events.forEach((e: { type: string; partner_id?: string }) => {
-                    if (e.type === 'marriage' && e.partner_id && !hidden?.has(e.partner_id)) {
-                        const pair = [nodeId, e.partner_id].sort().join(':');
-                        familyPairs.add(pair);
-                    }
-                });
+                for (const { id } of (attributes._computed?.allSpouses ?? []) as Spouse[]) {
+                    if (!hidden?.has(id)) familyPairs.add([nodeId, id].sort().join(':'));
+                }
             }
         });
 
@@ -267,7 +267,25 @@ export async function systemRoutes(server: FastifyInstance) {
             });
         }
 
-        const restored = await editCoordinator.runExclusive(personKey(id), async () => {
+        // Marriages and divorces change on the partners' pages too (§5.5 Couple events), but what a
+        // partner's own file had at that commit is not theirs to lose
+        const partnersThen = new Map<string, CoupleEvent[]>();
+        const now = graph.hasNode(id) ? (graph.getNodeAttribute(id, 'data') as SlimPerson).events : [];
+        for (const partnerId of new Set(now.filter(isCoupleEvent).map(e => e.partner_id))) {
+            if (!graph.hasNode(partnerId)) continue;
+            const oid = await resolveBlobAtCommit(dataDir, commitOid, personFilePath(graphEngine, dataDir, partnerId));
+            if (!oid) continue;
+            const file = await git.readBlob({ fs: nodeFs, dir: dataDir, oid });
+            let partner: ReturnType<typeof PersonSchema.safeParse> | undefined;
+            try {
+                partner = PersonSchema.safeParse(loadYaml(Buffer.from(file.blob).toString('utf8')));
+            } catch { /* not YAML at that commit */ }
+            if (partner?.success) partnersThen.set(partnerId, partner.data.events.filter(isCoupleEvent).filter(e => e.partner_id === id));
+        }
+        const hadThen = (partnerId: string, copy: CoupleEvent) =>
+            (partnersThen.get(partnerId) ?? []).some(e => e.type === copy.type && (e.id === copy.id || canBeSame(e, copy)));
+
+        const restored = await withPersonLock(services, id, async (write) => {
             const loaded = graph.hasNode(id) ? await loadFullPerson(graphEngine, dataDir, id) : null;
             const added = !loaded;
             if (added) {
@@ -275,17 +293,17 @@ export async function systemRoutes(server: FastifyInstance) {
                 graph.addNode(id, { type: 'person', data: toSlimPerson(parsed.data) });
                 graphEngine.registerPersonFile(id, path.join(dataDir, relativePath));
             }
-            const person = { ...parsed.data, last_modified: new Date().toISOString() };
+            const person = { ...dropImpossibleParents(parsed.data), last_modified: new Date().toISOString() };
             try {
-                const version = await writePersonFile(services, id, loaded?.slim ?? null, person, requestUsername(request), {
+                const { version } = await write(loaded?.slim ?? null, person, requestUsername(request), {
                     kind: 'update_person',
                     subject: `${personDisplayName(person)} (restored from ${shortHash})`,
                     target: id,
-                });
+                }, hadThen);
                 return { version, previous: loaded?.version ?? null };
             } catch (err) {
                 if (added && graph.hasNode(id)) {
-                    graph.dropNode(id);
+                    dropPersonNode(graph, id);
                     graphEngine.unregisterPersonFile(id);
                 }
                 throw err;
@@ -413,15 +431,14 @@ export async function systemRoutes(server: FastifyInstance) {
                 }
             }
 
-            // Spouse edges from marriage events (deduplicated)
-            const marriageEvents = (p.events ?? []).filter((e: { type: string; partner_id?: string }) => e.type === 'marriage' && e.partner_id);
-            for (const ev of marriageEvents) {
-                if (view?.people.has(ev.partner_id)) continue;
-                const [a, b] = [nodeId, ev.partner_id].sort();
+            // Spouse edges: the couples of `_computed`, each once (both partners list the other)
+            for (const spouse of (attributes._computed?.allSpouses ?? []) as Spouse[]) {
+                if (view?.people.has(spouse.id)) continue;
+                const [a, b] = [nodeId, spouse.id].sort();
                 const key = `sp:${a}:${b}`;
                 if (!edgeSet.has(key)) {
                     edgeSet.add(key);
-                    edges.push({ source: a, target: b, type: 'spouse', status: ev.status ?? 'married' });
+                    edges.push({ source: a, target: b, type: 'spouse', status: spouse.status });
                 }
             }
         });

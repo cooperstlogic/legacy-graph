@@ -4,6 +4,9 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Calendar, MapPin, ChevronRight, BookOpen, Building2 } from 'lucide-react';
 import { formatPlaceDisplay } from '@/shared/lib/places';
 import type { Place, TimelineItem, TimelineEventItem } from '@/shared/api/people';
+import { usePerson } from '@/shared/api/hooks';
+import { deriveName } from '@/shared/components/PersonChip';
+import { PRIVATE_PERSON_NAME, isPrivatePlaceholder } from '@/shared/lib/privacy';
 import { EVENT_ICONS, EVENT_LABELS } from '../eventTypeConfig';
 
 export function PersonTimeline({
@@ -100,6 +103,13 @@ export function PersonTimeline({
     );
 }
 
+/** The partner of a marriage, divorce or engagement. Text, not a link: the whole card is a button. */
+function PartnerName({ id }: { id: string }) {
+    const { data: partner } = usePerson(id);
+    const name = isPrivatePlaceholder(id) ? PRIVATE_PERSON_NAME : partner && deriveName(partner);
+    return name ? <span className="min-w-0 truncate text-sm" data-testid="event-partner">{name}</span> : null;
+}
+
 function EventRow({ item, onEdit }: { item: TimelineEventItem; onEdit?: () => void }) {
     const details = item.data;
     const eventType = (details.type as string | undefined) ?? item.type;
@@ -109,6 +119,7 @@ function EventRow({ item, onEdit }: { item: TimelineEventItem; onEdit?: () => vo
     const endDate = typeof details.end_date === 'string' && details.end_date ? details.end_date : undefined;
     const displayDate = endDate && date ? `${date} – ${endDate}` : date;
     const location = details.location;
+    const partnerId = typeof details.partner_id === 'string' ? details.partner_id : undefined;
     const siteName = typeof details.site_name === 'string' ? details.site_name : undefined;
     const description = typeof details.description === 'string' ? details.description : undefined;
 
@@ -124,6 +135,7 @@ function EventRow({ item, onEdit }: { item: TimelineEventItem; onEdit?: () => vo
             <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                     <span className="font-medium text-sm">{label}</span>
+                    {partnerId && <PartnerName id={partnerId} />}
                     {displayDate && <span className="text-xs text-muted-foreground font-mono">{displayDate}</span>}
                 </div>
                 {!!location && (

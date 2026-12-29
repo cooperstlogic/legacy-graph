@@ -96,11 +96,13 @@ export interface PersonDetail {
         currentSpouse: { id: string; status: string } | null;
         siblings: string[];
         children: string[];
-        allSpouses: Array<{ id: string; status: string; sortDate: string }>;
+        allSpouses: Array<{ id: string; status: string; sortDate: string | null }>;
     };
     last_modified: string;
     /** Version of the person file, for If-Match (§5.5). */
     _version?: string;
+    /** In the answer to a save: partners whose copy of a marriage or divorce changed with it. */
+    _also_changed?: string[];
 }
 
 export interface PaginatedPeopleResponse {
